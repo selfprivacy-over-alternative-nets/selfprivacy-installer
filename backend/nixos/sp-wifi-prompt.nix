@@ -19,7 +19,7 @@
 let
   cfg = config.spWifiPrompt;
   script = ./sp-wifi-prompt.sh;
-  path = with pkgs; [ bash coreutils gawk getent gnugrep gnused iproute2 kbd networkmanager systemd ];
+  path = with pkgs; [ bash coreutils gawk getent gnugrep gnused iproute2 iputils kbd networkmanager systemd ];
   environment = {
     SP_WIFI_AFTER = toString cfg.offlineSeconds;
     SP_WIFI_CHECK = cfg.checkAddress;

@@ -235,8 +235,11 @@ onion through Tor at its end and names it with the app's commands.
 **A new house** (`nixos/sp-wifi-prompt.nix`, dev-dashboard req 213): the server tries the cable and every wifi it has saved by
 itself; when it has had no internet for 2 minutes (no route, or cache.nixos.org's port 443 not answering), its screen shows the
 wifis in range by number (`0`: one not in the list, by its name, such as a hidden one). Pick one and type **its** password (the one
-on the router): it is saved for root only, joined by itself after every later start, and an older saved connection of that wifi
-goes. Behind the prompt the server keeps looking every minute: when a cable or a known wifi works, the prompt closes by itself and
+on the router; it shows as one `*` per character, and **Alt+S** shows it as you type, or hides it again): it is saved for root
+only, joined by itself after every later start, and an older saved connection of that wifi goes. A failed try shows
+NetworkManager's and the wifi chip's own words; a cable or wifi that is connected without internet gets a line of what the server
+sees through it (address, router, name, IPv4, IPv6). Behind the prompt the server keeps looking every minute: when a cable or a
+known wifi works, the prompt closes by itself and
 the screen shows its normal text again. This is the only thing ever typed on the server, and only when it cannot get online by
 itself; it needs a screen and a keyboard (read as a US layout). dev-dashboard's `tools/test_wifi_prompt_vm.sh --flake <backend dir>`
 tests it in a VM with simulated wifi.
