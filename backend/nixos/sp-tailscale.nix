@@ -49,7 +49,7 @@ in
     wants = [ "network-online.target" ];
     unitConfig.ConditionPathExists = "/etc/selfprivacy/tailscale";
     serviceConfig = {
-      ExecStart = "${pkgs.tailscale}/bin/tailscaled --tun=userspace-networking --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock";
+      ExecStart = "${pkgs.tailscale}/bin/tailscaled --tun=userspace-networking --statedir=/var/lib/tailscale --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock";
       RuntimeDirectory = "tailscale";    # /run/tailscale: its socket
       StateDirectory = "tailscale";      # /var/lib/tailscale: who the server is in the tailnet, and its Funnel setting
       StateDirectoryMode = "0700";
@@ -59,14 +59,17 @@ in
   };
 
   # req 234: the machine <label> — one per web address; started by selfprivacy-tailscale-join, for the addresses there are now.
-  # (--port=0: each its own UDP port, beside the main one's 41641)
+  # (--port=0: each its own UDP port, beside the main one's 41641. --statedir: where Funnel keeps the machine's HTTPS certificate —
+  # without it tailscaled has no folder for one (its log: "no TailscaleVarRoot") and Funnel ends every visit in a TLS error; the
+  # main one has it only because its state file is at Tailscale's default path, so it is named there too. Found on the first real
+  # install, 2026-12-17: a VM test has no real tailnet to fetch a certificate from)
   systemd.services."selfprivacy-tailscaled@" = {
     description = "SelfPrivacy: Tailscale, the machine %i of this server in your tailnet (its web address %i.<domain>)";
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     unitConfig.ConditionPathExists = "/etc/selfprivacy/tailscale";
     serviceConfig = {
-      ExecStart = "${pkgs.tailscale}/bin/tailscaled --tun=userspace-networking --port=0 --state=/var/lib/tailscale-machines/%i/tailscaled.state --socket=/run/tailscale-machines/%i/tailscaled.sock";
+      ExecStart = "${pkgs.tailscale}/bin/tailscaled --tun=userspace-networking --port=0 --statedir=/var/lib/tailscale-machines/%i --state=/var/lib/tailscale-machines/%i/tailscaled.state --socket=/run/tailscale-machines/%i/tailscaled.sock";
       RuntimeDirectory = "tailscale-machines/%i";
       StateDirectory = "tailscale-machines/%i";
       StateDirectoryMode = "0700";

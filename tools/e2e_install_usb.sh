@@ -22,7 +22,7 @@
 #   only, no Tor on the server at all; the app's Server ▸ Settings switches it on later) — /sp/tor, the installer's "tor" in userdata.json;
 #   and the credentials — every one the server needs (req 193: nothing typed on the server): API_TOKEN (the app's token: selfprivacy
 #   makes it; run directly, this chain makes one), WIFI_SSID + WIFI_PSK (the server on wifi), CF_TUNNEL_TOKEN (the Cloudflare
-#   tunnel starts with the server), TAILSCALE_AUTHKEY (the server's one-time key: it joins your tailnet at its first start),
+#   tunnel starts with the server), TAILSCALE_AUTHKEY (the server's key: it and its web addresses' machines join your tailnet at its first start — req 234),
 #   B2_BUCKET_ID + B2_BUCKET_NAME + B2_SERVER_KEY_ID + B2_SERVER_KEY + SP_BACKUP_MODE + SP_BACKUP_SECRET (the backups to Backblaze:
 #   switched on by the server at its first start), DUCKDNS_TOKEN (Direct IPv6 + DuckDNS: the server keeps its name's AAAA record
 #   pointed at itself). selfprivacy asks the secrets hidden, reads them from your KeePass database or makes
@@ -564,15 +564,27 @@ sp_detail "   stamped."
 
 printf '\n\n%s\n' "=========================================================="   # (req 216: the install is done; from here on, the checks of it)
 # req 217: the checks of the installed server, each one short — what they are for stays in the run's log
-if [ "$TRANSPORT" = https ]; then say "8. VERIFY https works for: $DOMAIN"
-  sp_detail "   (on your home network: the server at its address here answers for $DOMAIN — nothing public is checked yet)"
+# req 234: on the Tailscale route the server is built for your tailnet's domain (<tailnet>.ts.net), not for --domain: the checks below
+# are for that one — read on the server, where the install wrote it (it reached the install when it is a ts.net name)
+VDOM=$DOMAIN
+if [ -n "$TAILSCALE_AUTHKEY" ] && [ "$TRANSPORT" != none ]; then
+  VDOM=$(box 'jq -r .domain /etc/nixos/userdata.json' 2>/dev/null || true)
+  case "$VDOM" in
+    *?.ts.net) ;;
+    *) echo "   on the Tailscale route the server is built for your tailnet's domain (….ts.net) — its userdata.json says '${VDOM:-nothing}' (ssh -i $KEY root@$IP jq .domain /etc/nixos/userdata.json)"
+       exit 1 ;;
+  esac
+fi
+if [ "$TRANSPORT" = https ]; then say "8. VERIFY https works for: $VDOM"
+  if [ "$VDOM" != "$DOMAIN" ]; then sp_detail "   (on your home network: the server at its address here answers for $VDOM, your tailnet's domain — on the Tailscale route it has that one, not $DOMAIN; nothing public is checked yet)"
+  else sp_detail "   (on your home network: the server at its address here answers for $DOMAIN — nothing public is checked yet)"; fi
 else say "8. VERIFY over transport=$TRANSPORT"; fi
 if [ "$TRANSPORT" = none ]; then
   echo "   TRANSPORT=none — install-only; skipping the live service verify."
   exit 0
 fi
 for _ in $(seq 1 80); do   # its first start: the API takes the stick's token, the web server makes its certificate — and the API answers a little after its service says it runs
-  [ "$(box "test -s /etc/selfprivacy/secrets.json && systemctl is-active --quiet selfprivacy-api nginx && curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve api.$DOMAIN:443:127.0.0.1 https://api.$DOMAIN/api/version" 2>/dev/null)" = 200 ] && break
+  [ "$(box "test -s /etc/selfprivacy/secrets.json && systemctl is-active --quiet selfprivacy-api nginx && curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve api.$VDOM:443:127.0.0.1 https://api.$VDOM/api/version" 2>/dev/null)" = 200 ] && break
   sleep 3
 done
 # req 193: the app's token came with the stick (selfprivacy made it) — the server holds that one (compared here, never shown), and the
@@ -584,11 +596,11 @@ fi
 sp_detail "   the server holds the app's API token $THE carried (made on this computer)"
 TOKEN=$API_TOKEN
 # req 192: right after the install nothing public is proven yet — the route's make-reachable step proves the way in from the
-# internet. Here: the server at its LAN address answers for api.$DOMAIN with a certificate made for $DOMAIN (the domain went
+# internet. Here: the server at its LAN address answers for api.$VDOM with a certificate made for $VDOM (the domain went
 # into the install) and accepts its token.
 # req 218: … and answers what the app's Server ▸ Resource usage asks (the server's monitoring, on from its first start). When only that
 # does not answer (the verify's exit 4), the run goes on to the route and the second way in, and fails at its end (exit 5).
-lrc=0; SP_API_TOKEN="$TOKEN" python3 "$HERE/verify_install_native_ethernet.py" --transport https-lan --domain "$DOMAIN" --lan-ip "$IP" || lrc=$?   # (the token: not on a command line)
+lrc=0; SP_API_TOKEN="$TOKEN" python3 "$HERE/verify_install_native_ethernet.py" --transport https-lan --domain "$VDOM" --lan-ip "$IP" || lrc=$?   # (the token: not on a command line)
 case "$lrc" in
   0) ;;
   4) echo "   look on the server: ssh -i $KEY root@$IP 'jq .modules.monitoring /etc/nixos/userdata.json; systemctl status prometheus'"

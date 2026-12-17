@@ -2441,4 +2441,15 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       Funnel: the machines named, the API at the app's address and at api., Kanidm, Nextcloud, the three login requests and
       Kanidm taking them (and no other way back), the reset link and page, Nextcloud's link, the LDAP base, Tor beside it);
       `checks.tailnet-machines` (Git and Matrix switched on: git, synapse, element, mas named); `backend/tests/tailscale_join.sh`
-      (the server's join, with stand-ins for tailscale and systemctl). Not tried yet: a real stick install, a login in a browser.
+      (the server's join, with stand-ins for tailscale and systemctl).
+    - **The first real stick install (2026-12-17, late)** found two things the VM could not:
+      - the machines joined and turned Funnel on, but every visit to `api.`, `auth.`, `cloud.` ended in a TLS error: their
+        tailscaled had no folder for an HTTPS certificate (its log: *no TailscaleVarRoot*). Each now starts with
+        `--statedir=/var/lib/tailscale-machines/<label>` (the server's own with `--statedir=/var/lib/tailscale`, which it had only
+        by its default path); `server-tailnet` checks both. Tried on that server first: then the three addresses answer through
+        Funnel, the API's web login at both addresses and Nextcloud's go to Kanidm's login page at `auth.`, its reset page loads.
+      - the install line's step *VERIFY https works for* checked `--domain` (*its certificate is for \*.<tailnet>.ts.net, not
+        <domain>*), so the install failed and the route after it was not run. On the Tailscale route it now checks the domain
+        the server was built for, read in its `userdata.json` (a `….ts.net` name, or the step fails). Tried against that server:
+        verified.
+      Not tried yet: a login in a browser to the end (a user's password), Git or Matrix switched on.

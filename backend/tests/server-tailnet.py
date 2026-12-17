@@ -63,6 +63,10 @@ with subtest("each web address is named a machine of the tailnet, and the server
     env = machine.succeed("systemctl show -p Environment --value selfprivacy-tailscale-join.service")
     assert f"SP_TS_DOMAIN={DOMAIN}" in env and "SP_TS_MACHINES=" in env, env
     machine.succeed("systemctl cat selfprivacy-tailscaled@api.service | grep -q 'tailscale-machines/%i/tailscaled.state'")
+    # each one has a folder for its HTTPS certificate: without --statedir Funnel ends every visit in a TLS error ("no TailscaleVarRoot" —
+    # the first real install; this VM has no real tailnet to fetch one from)
+    machine.succeed("systemctl cat selfprivacy-tailscaled@api.service | grep -q -- '--statedir=/var/lib/tailscale-machines/%i '")
+    machine.succeed("systemctl cat selfprivacy-tailscaled.service | grep -q -- '--statedir=/var/lib/tailscale '")
     for label in ("api", "auth", "cloud"):
         machine.succeed(f"getent hosts {label}.{DOMAIN} | grep -q '^127[.]0[.]0[.]1[[:space:]]'")
 
