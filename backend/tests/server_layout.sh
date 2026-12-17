@@ -61,6 +61,14 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
       pwlogin = c.services.openssh.settings.PasswordAuthentication;
       tailscale = c.systemd.services.selfprivacy-tailscaled.unitConfig.ConditionPathExists;
       cloudflared = c.systemd.services.selfprivacy-cloudflared.unitConfig.ConditionPathExists;
+      tsjoin = c.systemd.services.selfprivacy-tailscale-join.unitConfig.ConditionPathExists;
+      tsjoinwant = c.systemd.services.selfprivacy-tailscale-join.wantedBy;
+      tsjoinexec = c.systemd.services.selfprivacy-tailscale-join.serviceConfig.ExecStart;
+      b2setup = c.systemd.services.selfprivacy-backup-setup.unitConfig.ConditionPathExists;
+      b2setupwant = c.systemd.services.selfprivacy-backup-setup.wantedBy;
+      b2setupexec = c.systemd.services.selfprivacy-backup-setup.serviceConfig.ExecStart;
+      duck = c.systemd.services.selfprivacy-duckdns.unitConfig.ConditionPathExists;
+      duckexec = c.systemd.services.selfprivacy-duckdns.serviceConfig.ExecStart;
       ordered = c.systemd.services."acme-order-renew-example.org".enable;
       tor = c.services.tor.enable;
       onions = builtins.mapAttrs (n: o: map (m: "${o.path} ${toString m.port} ${m.target.addr}:${toString m.target.port}") o.map)
@@ -89,6 +97,16 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
   [ "$(get pwlogin)" = false ] && ok "SSH: no password" || bad "SSH password login: $(get pwlogin)"
   [ "$(get tailscale)" = /etc/selfprivacy/tailscale ] && [ "$(get cloudflared)" = /etc/selfprivacy/cloudflared.env ] \
     && ok "the Tailscale and Cloudflare services wait for their files" || bad "route services: $(get tailscale) $(get cloudflared)"
+  # dev-dashboard req 193: every credential on the stick — the server joins its tailnet and switches its backups on by itself at
+  # its first start, each when the installer left the stick's file for it (and the program from altnet/ is in the system)
+  [ "$(get tsjoin)" = /etc/selfprivacy/tailscale-authkey ] && [ "$(get b2setup)" = /etc/selfprivacy/backup-setup.env ] \
+    && [ "$(get tsjoinwant)" = '["multi-user.target"]' ] && [ "$(get b2setupwant)" = '["multi-user.target"]' ] \
+    && case "$(get tsjoinexec) $(get b2setupexec)" in *sp-tailscale-join.sh*sp-backup-setup.py*) true ;; *) false ;; esac \
+    && ok "first start: the Tailscale join and the backups' switch-on wait for the stick's files (req 193)" \
+    || bad "first-start services: $(get tsjoin) $(get b2setup) $(get tsjoinwant) $(get b2setupwant) $(get tsjoinexec) $(get b2setupexec)"
+  [ "$(get duck)" = /etc/selfprivacy/duckdns.env ] && case "$(get duckexec)" in *sp-duckdns.sh*) true ;; *) false ;; esac \
+    && ok "the DuckDNS updater runs when the stick left its token (req 193), as a service of the system" \
+    || bad "DuckDNS updater: $(get duck) $(get duckexec)"
   [ "$(get ordered)" = false ] && ok "no certificate order without a DNS token" || bad "certificate order: $(get ordered)"
   ud=$(python3 -c 'import json,sys; u=json.load(open(sys.argv[1])); print(u["tor"]["enable"], u["modules"]["nextcloud"]["onion"])' "$MNT/etc/nixos/userdata.json")
   if [ "$TOR" = on ]; then

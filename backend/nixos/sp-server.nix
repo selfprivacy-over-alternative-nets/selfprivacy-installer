@@ -12,8 +12,10 @@
 #   authorized_keys             this install's public key (sp-install-key.nix: SSH by that key only)
 #
 # Credentials never enter this configuration or the nix store (which every user can read): the installer writes them onto the
-# server's disk for root only (the wifi's NetworkManager file, /etc/selfprivacy/cloudflared.env); the API's token is made here at
-# the first start.
+# server's disk for root only (the wifi's NetworkManager file, /etc/selfprivacy/cloudflared.env, the app's API token in
+# /etc/selfprivacy/secrets.json — made by dash on your computer —, Tailscale's one-time key, the backups' keys, the DuckDNS
+# token in /etc/selfprivacy/duckdns.env, which sp-duckdns.nix keeps using), and the services
+# that use them once delete them (sp-tailscale.nix, sp-backup.nix). A stick without an API token: it is made here at the first start.
 { config, lib, pkgs, ... }:
 let
   sp = config.selfprivacy;
@@ -23,7 +25,7 @@ let
   certs = [ domain "root-${domain}" ];
 in
 {
-  imports = [ ./sp-install-key.nix ./sp-cloudflared.nix ./sp-tailscale.nix ./sp-backup.nix   # sp-backup: restic + rclone, /var/dkim
+  imports = [ ./sp-install-key.nix ./sp-cloudflared.nix ./sp-tailscale.nix ./sp-backup.nix ./sp-duckdns.nix   # sp-backup: restic + rclone, /var/dkim
     ./sp-wifi-prompt.nix ];   # a new house: without internet for 2 minutes, the screen asks for a wifi (dev-dashboard req 213)
 
   # Only a test VM (backend flake: checks.x86_64-linux.server) runs without the install's key.
@@ -61,7 +63,8 @@ in
   nix.settings.substituters = lib.mkForce [ "https://cache.nixos.org/" ];
   nix.settings.trusted-public-keys = lib.mkForce [ "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=" ];
 
-  # ── The API's own token, made at the first start (dash reads it over SSH and hands it to the app) ─────────────────────────
+  # ── The API's own token: the one from the stick (dash made it, dev-dashboard req 193), which the API takes into its token store
+  # at its first start (its migration write_token_to_redis); made here only when the stick carried none ─────────────────────
   systemd.services.selfprivacy-make-api-token = {
     description = "SelfPrivacy: make this server's own API token (first start only)";
     wantedBy = [ "multi-user.target" ];

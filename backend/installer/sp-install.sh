@@ -13,7 +13,12 @@
 #                         name or serial number: from dash on your own computer, or typed on this computer's screen
 #   /sp/never-erase       the serial numbers of the disks of the computer that WROTE the stick: never offered, never erased —
 #                         a stick left in that computer cannot wipe it
-#   /sp/secrets           the names of the credentials the stick carries (CF_TUNNEL_TOKEN, WIFI_SSID, WIFI_PSK)
+#   /sp/secrets           the names of the credentials the stick carries: CF_TUNNEL_TOKEN (the Cloudflare tunnel), WIFI_SSID +
+#                         WIFI_PSK (the wifi), API_TOKEN (the app's token, made by dash), TAILSCALE_AUTHKEY (the server's one-time
+#                         key to join your tailnet), and for the backups to Backblaze B2: B2_BUCKET_ID, B2_BUCKET_NAME,
+#                         B2_SERVER_KEY_ID + B2_SERVER_KEY (a key for that bucket only), SP_BACKUP_MODE (new | attach) and
+#                         SP_BACKUP_SECRET (the backups' encryption key, which dash keeps in your KeePass database); DUCKDNS_TOKEN
+#                         (Direct IPv6 + DuckDNS: the server keeps its name's AAAA record pointed at itself)
 #   /sp/tor               `on` — the server is an onion service too (the API and Nextcloud each at an onion address of its own);
 #                         `off` — https only (the install line's --no-tor). No file: on, as every stick before req 214 did.
 #                         It becomes userdata.json's "tor" (the app's Server ▸ Settings switch changes it later)
@@ -24,7 +29,9 @@
 #
 # The install: partition the disk (UEFI: GPT with an EFI partition; BIOS: MBR), copy the configuration from the stick, add
 # the domain, the key and this machine's hardware, nixos-install /etc/nixos#default (upstream's config + nixos/sp-server.nix), put the
-# credentials in place (the Cloudflare tunnel then starts with the server; the wifi is joined), restart into the server.
+# credentials in place (the Cloudflare tunnel then starts with the server; the wifi is joined; the app's API token is the one dash
+# made; at its first start the server joins your tailnet with its one-time key and switches its backups on by itself — each key's
+# file deleted once used: nixos/sp-tailscale.nix, nixos/sp-backup.nix), restart into the server.
 #
 #   sp-install run             the install itself (the systemd service; root, and only in the live installer)
 #   sp-install console         what the screen shows: the disks, the countdown or the question, then the progress
@@ -53,7 +60,7 @@ SP=${SP_STICK_DIR:-/iso/sp}                          # what the stick was given
 RUN=${SP_RUN_DIR:-/run/sp-install}                   # the state, for the screen and for dash
 CONFIG_SRC=${SP_CONFIG_SRC:-/iso/selfprivacy-config}   # the backend flake, as the image carries it
 ATTR=${SP_CONFIG_ATTR:-default}   # backend/server/flake.nix: upstream's template names its one system `default` (req 207)
-SERVER_MODULES="sp-server.nix sp-install-key.nix sp-cloudflared.nix sp-tailscale.nix sp-backup.nix sp-wifi-prompt.nix sp-wifi-prompt.sh"   # → /etc/nixos/altnet/ (Tor: our selfprivacy-nixos-config fork's tor/tor.nix, req 214)
+SERVER_MODULES="sp-server.nix sp-install-key.nix sp-cloudflared.nix sp-tailscale.nix sp-tailscale-join.sh sp-backup.nix sp-backup-setup.py sp-duckdns.nix sp-duckdns.sh sp-wifi-prompt.nix sp-wifi-prompt.sh"   # → /etc/nixos/altnet/ (Tor: our selfprivacy-nixos-config fork's tor/tor.nix, req 214)
 STATE_VERSION=26.05
 MNT=${SP_MNT:-/mnt}
 MIN_BYTES=$((16 * 1000 * 1000 * 1000))               # a "16 GB" disk: the system, room to build it, room to grow
@@ -254,7 +261,8 @@ secrets_load(){   # the stick's block → SECRET_<name>: it must be THIS stick's
     k=${line%%=*}; v=${line#*=}
     case "$k" in
       FOR) for=$v ;;
-      CF_TUNNEL_TOKEN|WIFI_SSID|WIFI_PSK) printf -v "SECRET_$k" '%s' "$v" ;;
+      CF_TUNNEL_TOKEN|WIFI_SSID|WIFI_PSK|API_TOKEN|TAILSCALE_AUTHKEY|B2_BUCKET_ID|B2_BUCKET_NAME|B2_SERVER_KEY_ID|B2_SERVER_KEY|SP_BACKUP_MODE|SP_BACKUP_SECRET|DUCKDNS_TOKEN)
+        printf -v "SECRET_$k" '%s' "$v" ;;
     esac
   done <<< "$text"
   [ "$for" = "$fp" ] || fail "what is written after the stick's image belongs to another install (not to this stick's key) — write the stick again"
@@ -262,7 +270,28 @@ secrets_load(){   # the stick's block → SECRET_<name>: it must be THIS stick's
   for k in $want; do
     n="SECRET_$k"; [ -n "${!n:-}" ] || fail "the stick does not hold $k — write the stick again"
   done
+  secrets_check
   [ -z "${want// /}" ] || note "the stick carries: ${want% } (kept in memory; written to the server's disk at the end, then wiped off the stick)"
+}
+
+secrets_check(){   # what the stick carries has the shape each one has — looked at before anything is erased (never shown)
+  if [ -n "${SECRET_API_TOKEN:-}" ] && ! [[ "$SECRET_API_TOKEN" =~ ^[A-Za-z0-9_-]{32,256}$ ]]; then
+    fail "the stick's API token is not one (32 to 256 letters, digits, - and _) — write the stick again"
+  fi
+  if [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ] && ! [[ "$SECRET_TAILSCALE_AUTHKEY" =~ ^tskey-[A-Za-z0-9_-]+$ ]]; then
+    fail "the stick's Tailscale key is not one (tskey-…) — write the stick again"
+  fi
+  if [ -n "${SECRET_DUCKDNS_TOKEN:-}" ] && ! [[ "$SECRET_DUCKDNS_TOKEN" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    fail "the stick's DuckDNS token is not one (8-4-4-4-12 hex digits) — write the stick again"
+  fi
+  local b k n
+  b="${SECRET_B2_BUCKET_ID:-}${SECRET_B2_BUCKET_NAME:-}${SECRET_B2_SERVER_KEY_ID:-}${SECRET_B2_SERVER_KEY:-}${SECRET_SP_BACKUP_MODE:-}${SECRET_SP_BACKUP_SECRET:-}"
+  if [ -n "$b" ]; then
+    for k in B2_BUCKET_ID B2_BUCKET_NAME B2_SERVER_KEY_ID B2_SERVER_KEY SP_BACKUP_MODE SP_BACKUP_SECRET; do
+      n="SECRET_$k"; [ -n "${!n:-}" ] || fail "the stick carries the backups' settings without $k — write the stick again"
+    done
+    case "$SECRET_SP_BACKUP_MODE" in new|attach) ;; *) fail "the stick's SP_BACKUP_MODE is neither new nor attach — write the stick again" ;; esac
+  fi
 }
 
 wifi_file(){   # <file>: the NetworkManager connection of the stick's wifi (its password inside: root only)
@@ -296,6 +325,34 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
     log "   ✓ the Cloudflare tunnel's token is on the server's disk (only root reads it)"
     if starts_with_server selfprivacy-cloudflared.service; then log "   ✓ the Cloudflare tunnel starts with the server"
     else log "   (that the Cloudflare tunnel starts with the server could not be looked at in the installed system)"; fi
+  fi
+  if [ -n "${SECRET_API_TOKEN:-}" ]; then   # the app's token, made by dash: the API takes it into its token store at its first start
+    ( umask 077; printf '{"api":{"token":"%s"}}\n' "$SECRET_API_TOKEN" > "$MNT/etc/selfprivacy/secrets.json" )
+    log "   ✓ the app's API token, made on your computer, is on the server's disk (only root reads it)"
+  fi
+  if [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ]; then   # nixos/sp-tailscale.nix: the route's service, and the join at the first start
+    printf '%s\n' "the Tailscale route: selfprivacy-tailscaled starts with the server (dev-dashboard req 203)" > "$MNT/etc/selfprivacy/tailscale"
+    ( umask 077; printf '%s\n' "$SECRET_TAILSCALE_AUTHKEY" > "$MNT/etc/selfprivacy/tailscale-authkey" )
+    log "   ✓ the server's one-time Tailscale key is on the server's disk (only root reads it): at its first start the server joins"
+    log "     your tailnet with it and switches Funnel on, then the key is deleted"
+    if starts_with_server selfprivacy-tailscale-join.service; then log "   ✓ the server joins your tailnet by itself when it starts"
+    else log "   (that the server joins your tailnet when it starts could not be looked at in the installed system)"; fi
+  fi
+  if [ -n "${SECRET_B2_SERVER_KEY:-}" ]; then   # nixos/sp-backup.nix: the backups switched on at the first start
+    ( umask 077; printf 'SP_BACKUP_MODE=%s\nB2_BUCKET_ID=%s\nB2_BUCKET_NAME=%s\nB2_SERVER_KEY_ID=%s\nB2_SERVER_KEY=%s\nSP_BACKUP_SECRET=%s\n' \
+        "$SECRET_SP_BACKUP_MODE" "$SECRET_B2_BUCKET_ID" "$SECRET_B2_BUCKET_NAME" "$SECRET_B2_SERVER_KEY_ID" "$SECRET_B2_SERVER_KEY" \
+        "$SECRET_SP_BACKUP_SECRET" > "$MNT/etc/selfprivacy/backup-setup.env" )
+    log "   ✓ the server's Backblaze key and the backups' encryption key are on the server's disk (only root reads them): at its"
+    log "     first start the server switches its backups to $SECRET_B2_BUCKET_NAME on, then that file is deleted"
+    if starts_with_server selfprivacy-backup-setup.service; then log "   ✓ the server switches its backups on by itself when it starts"
+    else log "   (that the server switches its backups on when it starts could not be looked at in the installed system)"; fi
+  fi
+  if [ -n "${SECRET_DUCKDNS_TOKEN:-}" ]; then   # nixos/sp-duckdns.nix: the name's AAAA record kept on this server, every 5 minutes
+    ( umask 077; printf 'DUCKDNS_TOKEN=%s\n' "$SECRET_DUCKDNS_TOKEN" > "$MNT/etc/selfprivacy/duckdns.env" )
+    log "   ✓ the DuckDNS token is on the server's disk (only root reads it): the server keeps its name's AAAA record pointed at"
+    log "     itself, every 5 minutes"
+    if starts_with_server selfprivacy-duckdns.service; then log "   ✓ the server keeps its DuckDNS name up to date by itself when it starts"
+    else log "   (that the server keeps its DuckDNS name up to date when it starts could not be looked at in the installed system)"; fi
   fi
   picked=$(picked_wifis)
   if [ -n "${SECRET_WIFI_SSID:-}" ] && ! cut -d'|' -f2- <<< "$picked" | grep -qxF -- "$SECRET_WIFI_SSID"; then
