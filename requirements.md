@@ -2372,6 +2372,10 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       CI, the flake references, `bootstrap.sh`.
     - **A run going on is seen under the new name.** `./dash publish` (the tests) waits for an install from the installer's clone
       too (`selfprivacy install`, which writes into the tests' results).
+    - **A build made before the rename is started anew.** CMake keeps the folder it made the app's Linux build in
+      (`CMAKE_CACHEFILE_DIR`) and refuses to build elsewhere ("Unable to generate build files" — the user's first
+      `./selfprivacy app` after the rename, 2026-12-17): `./selfprivacy app` (and the L3 run) remove a `build/linux` made in
+      another folder before Flutter builds, as they remove one another compiler configured (req 199).
     - **Not changed:** the recordings made before 2026-12-17 show `./dash run install …` being typed; they show the new line once
       they are made again (`cd selfprivacy-tests && ./dash record all`).
 

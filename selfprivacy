@@ -5205,17 +5205,28 @@ def clear_stale_linux_build(app, cxx, whose):
     Flutter). CMake keeps the compiler and every library path it found in its cache for good, so a build after the
     other toolchain's links a hybrid host/Nix binary (a hidden build input, req 91), or — once Nix has collected the
     store paths the cache names — cannot even generate its build files. `cxx` = that `clang++` ("" = not known: any
-    cache is stale); `whose` words it ("this shell's"). Returns the message it printed, or None (kept, or none)."""
+    cache is stale); `whose` words it ("this shell's"). Returns the message it printed, or None (kept, or none).
+    Also a cache made in ANOTHER folder (its CMAKE_CACHEFILE_DIR): the clone was moved or renamed since — the repo renames of
+    2026-12-17 (req 232: Manager-Ubuntu-SelfPrivacy-Over-Tor → selfprivacy-installer) — and CMake refuses to build with it
+    ("Unable to generate build files")."""
     for cache in sorted(glob.glob(os.path.join(app, "build", "linux", "*", "*", "CMakeCache.txt"))):
         with open(cache, errors="replace") as f:
-            m = re.search(r"^CMAKE_CXX_COMPILER:\w+=(.*)$", f.read(), re.M)
+            text = f.read()
+        m = re.search(r"^CMAKE_CXX_COMPILER:\w+=(.*)$", text, re.M)
         had = m.group(1).strip() if m else ""
-        if not cxx or (m and had != cxx):
+        w = re.search(r"^CMAKE_CACHEFILE_DIR:\w+=(.*)$", text, re.M)
+        made_in = w.group(1).strip() if w else ""
+        if made_in and os.path.realpath(made_in) != os.path.realpath(os.path.dirname(cache)):
+            msg = (f"{AMBER}stale Linux build dir{OFF} — {os.path.relpath(cache, app)} was made in another folder ({made_in}): "
+                   f"this clone was moved or renamed since, and CMake builds in the folder it was made in only: removing build/linux")
+        elif not cxx or (m and had != cxx):
             msg = (f"{AMBER}stale Linux build dir{OFF} — {os.path.relpath(cache, app)} was configured with "
                    f"{had or 'no compiler it names'}, not {whose} {cxx or 'clang++ (none found)'}: removing build/linux")
-            print(msg)
-            shutil.rmtree(os.path.join(app, "build", "linux"), ignore_errors=True)
-            return msg
+        else:
+            continue
+        print(msg)
+        shutil.rmtree(os.path.join(app, "build", "linux"), ignore_errors=True)
+        return msg
     return None
 
 

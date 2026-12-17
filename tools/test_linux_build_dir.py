@@ -77,6 +77,21 @@ with tempfile.TemporaryDirectory() as TMP:
     msg, out, there = clear(app_with({"x64/debug": None}), HOST)
     check("a cache without CMAKE_CXX_COMPILER, clang++ known: kept (as before)", there and msg is None)
 
+    print("== 3b. a cache made in another folder (the clone moved or renamed: 2026-12-17, Manager-… → selfprivacy-installer) is stale")
+    def app_made_in(where_of):   # where_of(the cache's own folder) → the CMAKE_CACHEFILE_DIR it names
+        app = app_with({"x64/debug": HOST})
+        cache = os.path.join(app, "build", "linux", "x64", "debug", "CMakeCache.txt")
+        open(cache, "a").write(f"CMAKE_CACHEFILE_DIR:INTERNAL={where_of(os.path.dirname(cache))}\n")
+        return app
+    app = app_made_in(lambda here: here.replace(os.sep + "build" + os.sep, os.sep + "old-name" + os.sep + "build" + os.sep, 1))
+    msg, out, there = clear(app, HOST)
+    check("same compiler, made in another folder: build/linux removed, and the folder it was made in said",
+          not there and msg and "another folder" in out and "old-name" in out, out.strip())
+    msg, out, there = clear(app_made_in(lambda here: here), HOST)
+    check("made in this very folder, same compiler: kept, nothing said", there and msg is None and out == "")
+    msg, out, there = clear(app_made_in(lambda here: here + os.sep), HOST)
+    check("…the same folder written another way (a trailing /): kept", there and msg is None)
+
     print("== 4. `./selfprivacy app` clears it before Flutter builds, then builds the app (req 217: flutter build linux --debug) and starts it")
     saved = (d._flutter_app_dir, d.shutil.which, d.subprocess.run, d.api_token_accepted)
     try:
