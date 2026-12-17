@@ -249,6 +249,23 @@ What dev-dashboard reads over SSH while the stick installs: `sp-install status` 
 `sp-install disks`, `sp-install answer <the disk's name or serial number>`, `sp-install follow [line]` (its last line says how the
 install ended and whether the stick could be wiped: `stick=used` or `stick=kept`).
 
+## Method 4 — the same installer, started over the network (no stick)
+
+`packages.x86_64-linux.netboot` is the stick's installer — the same modules (`installerModules` in `flake.nix`), the same
+`installer/sp-install.sh`, the same sources in its store — for a computer that starts from the network: `bzImage`, `initrd` (the whole
+live system, loaded into the computer's memory: about 700 MB, the stick's without the firmware of wifi and graphics cards and without
+the channel — a computer on a cable needs neither, the installed server gets its firmware), iPXE (`ipxe.efi` for UEFI, `undionly.kpxe`
+for a BIOS, with `installer/netboot-embed.ipxe` built in: it fetches the boot script from the computer that answered, port 8079),
+`cmdline`, `selfprivacy-config/` (the configuration it installs) and the `dnsmasq` that serves it. dev-dashboard's LAN-cable and wifi install
+lines serve these files from your computer (`tools/netboot_serve.py`); `nix build .#packages.x86_64-linux.netboot` builds them.
+
+What a stick carries comes another way (`nixos/sp-netboot.nix`): the install's public key on the kernel command line
+(`sp.key=<the key line, base64>`, in the boot script dev-dashboard serves), which becomes `/iso/sp/authorized_keys` before
+`sp-install-key` runs — SSH then takes that key only, and never the plain image's empty password, not even without a key. Nothing
+else is there at the start: the installer waits and erases nothing until dev-dashboard has found it by that key, copied `/sp`'s
+files and the credentials block (as the file `/iso/sp/block`, into its memory) over SSH, and started `sp-autoinstall`.
+`/iso/selfprivacy-config` is the flake in its store. The stick's image is unchanged by this: the ISO's system is the very one it was.
+
 ## Viewing Backend Logs
 
 > The commands below assume the **Method 1 (VirtualBox)** VM and reach it over SSH. For a **Method 2

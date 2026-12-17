@@ -819,6 +819,95 @@ EOFLAKE
         # 3. Most email providers block Tor exit nodes
         # For Tor-based messaging, use Matrix instead.
       };
+
+      # The live installer, ONE definition for both ways it starts (dev-dashboard verify item 58): from a stick (the ISO,
+      # packages.default) and over the network (packages.netboot: dev-dashboard's LAN-cable and wifi install lines). What it
+      # trusts, what it runs, what it carries is the same; only the media differ.
+      installerStore = [ selfprivacy-api.packages.${system}.default pkgs.python312Packages.huey ]
+        # … and the sources the installed server's flake (server/flake.lock) names: the same revisions as this flake's
+        # inputs (checks.server-pins), so the same store paths. nixos-install finds them here and fetches none of them —
+        # nothing goes to GitHub (our fork of upstream's configuration, its Nextcloud module) during the install.
+        ++ [ nixpkgs.outPath selfprivacy-api.outPath selfprivacy-nixos-config.outPath ];
+      # The API's Python closure (installerStore) is built HERE when the image is made, so the server builds none of it: the
+      # API uses python312Packages, of which cache.nixos.org holds only part (upstream's servers fetch the rest from their own
+      # cache.selfprivacy.org). Without this the server compiled strawberry-graphql, cross-web and their test inputs itself,
+      # and a timing test failed on a slower machine (2026-12-10, blessed: 1.73 s > 1.15 s). nixos-install takes what the live
+      # system's store already holds. huey: the API worker's environment adds it (the API's nixos/module.nix).
+      # (a list, the files first: in this order the image is the very one it was before the netboot output came)
+      installerModules = [ ./nixos/sp-install-key.nix ./nixos/sp-autoinstall.nix ({ pkgs, lib, ... }: {
+        # A stick written by dev-dashboard's USB chain carries that install's public key at /sp/authorized_keys:
+        # the live installer then trusts only that key over SSH (nixos/sp-install-key.nix).
+        spInstallKey.iso = true;
+        # … and the domain at /sp/domain: the stick then installs SelfPrivacy for it by itself, after ONE answer — the
+        # disk to erase (nixos/sp-autoinstall.nix, installer/sp-install.sh). Without that file nothing changes.
+        spAutoInstall.enable = true;
+
+        # The live installer never imports a ZFS pool as its root (its root is the image itself), so the coming default
+        # (false from 26.11 on) changes nothing here — and nixpkgs stops warning about it every time the image is evaluated.
+        boot.zfs.forceImportRoot = false;
+
+        # Enable SSH with empty password for automated install
+        services.openssh = {
+          enable = true;
+          settings = {
+            PermitRootLogin = "yes";
+            PermitEmptyPasswords = "yes";
+          };
+        };
+
+        # Allow empty passwords through PAM
+        security.pam.services.sshd.allowNullPassword = true;
+
+        # Set root to have no password
+        users.users.root = {
+          initialHashedPassword = "";
+          password = null;
+        };
+
+        services.getty.helpLine = lib.mkForce ''
+
+          =====================================================
+          SelfPrivacy Tor Installer ISO - Real Backend
+          A stick written by dash: no password works here,
+          SSH takes that install's key only.
+          (A plain image without a key: SSH as root, no password.)
+          =====================================================
+        '';
+
+        environment.systemPackages = with pkgs; [ git vim parted ];
+      }) ];
+
+      installerIso = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = [
+          "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
+        ] ++ installerModules ++ [
+          {
+            # Include the selfprivacy flake config in the ISO
+            isoImage.contents = [
+              {
+                source = self;
+                target = "/selfprivacy-config";
+              }
+            ];
+            isoImage.storeContents = installerStore;
+          }
+        ];
+      };
+
+      installerNetboot = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = [
+          "${nixpkgs}/nixos/modules/installer/netboot/netboot-minimal.nix"
+        ] ++ installerModules ++ [
+          ./nixos/sp-netboot.nix
+          {
+            spNetboot.enable = true;
+            spNetboot.configSource = self;   # /iso/selfprivacy-config, as on the stick
+            netboot.storeContents = installerStore;
+          }
+        ];
+      };
     in
     {
       # Minimal NixOS module for a NixOS host of your own (README §1B).
@@ -924,74 +1013,29 @@ EOFLAKE
       };
 
       # Build ISO installer
-      packages.${system}.default = (nixpkgs.lib.nixosSystem {
-        inherit system;
-        modules = [
-          "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
-          ./nixos/sp-install-key.nix
-          ./nixos/sp-autoinstall.nix
-          ({ pkgs, lib, modulesPath, ... }: {
-            # A stick written by dev-dashboard's USB chain carries that install's public key at /sp/authorized_keys:
-            # the live installer then trusts only that key over SSH (nixos/sp-install-key.nix).
-            spInstallKey.iso = true;
-            # … and the domain at /sp/domain: the stick then installs SelfPrivacy for it by itself, after ONE answer — the
-            # disk to erase (nixos/sp-autoinstall.nix, installer/sp-install.sh). Without that file nothing changes.
-            spAutoInstall.enable = true;
-            # Include the selfprivacy flake config in the ISO
-            isoImage.contents = [
-              {
-                source = self;
-                target = "/selfprivacy-config";
-              }
-            ];
+      packages.${system} = {
+      default = installerIso.config.system.build.isoImage;
 
-            # The API's Python closure, built HERE when the image is made, so the server builds none of it: the API uses
-            # python312Packages, of which cache.nixos.org holds only part (upstream's servers fetch the rest from their own
-            # cache.selfprivacy.org). Without this the server compiled strawberry-graphql, cross-web and their test inputs
-            # itself, and a timing test failed on a slower machine (2026-12-10, blessed: 1.73 s > 1.15 s). nixos-install
-            # takes what the live system's store already holds. huey: the API worker's environment adds it (the API's nixos/module.nix).
-            isoImage.storeContents = [ selfprivacy-api.packages.${system}.default pkgs.python312Packages.huey ]
-              # … and the sources the installed server's flake (server/flake.lock) names: the same revisions as this flake's
-              # inputs (checks.server-pins), so the same store paths. nixos-install finds them here and fetches none of them —
-              # nothing goes to GitHub (our fork of upstream's configuration, its Nextcloud module) during the install.
-              ++ [ nixpkgs.outPath selfprivacy-api.outPath selfprivacy-nixos-config.outPath ];
-
-            # The live installer never imports a ZFS pool as its root (its root is the image itself), so the coming default
-            # (false from 26.11 on) changes nothing here — and nixpkgs stops warning about it every time the image is evaluated.
-            boot.zfs.forceImportRoot = false;
-
-            # Enable SSH with empty password for automated install
-            services.openssh = {
-              enable = true;
-              settings = {
-                PermitRootLogin = "yes";
-                PermitEmptyPasswords = "yes";
-              };
-            };
-
-            # Allow empty passwords through PAM
-            security.pam.services.sshd.allowNullPassword = true;
-
-            # Set root to have no password
-            users.users.root = {
-              initialHashedPassword = "";
-              password = null;
-            };
-
-            services.getty.helpLine = lib.mkForce ''
-
-              =====================================================
-              SelfPrivacy Tor Installer ISO - Real Backend
-              A stick written by dash: no password works here,
-              SSH takes that install's key only.
-              (A plain image without a key: SSH as root, no password.)
-              =====================================================
-            '';
-
-            environment.systemPackages = with pkgs; [ git vim parted ];
-          })
-        ];
-      }).config.system.build.isoImage;
+      # The same installer, started over the network (dev-dashboard verify item 58: the LAN-cable and wifi install lines). dash
+      # serves these files from your computer: iPXE (ipxe.efi for UEFI, undionly.kpxe for a BIOS) gets an address and fetches
+      # dash's boot script (installer/netboot-embed.ipxe), which loads bzImage + initrd (the whole live system, as nixpkgs'
+      # netboot does) with the kernel command line in `cmdline` plus dash's sp.key=… (nixos/sp-netboot.nix).
+      netboot = let
+        cfg = installerNetboot.config;
+        cmdline = "init=${cfg.system.build.toplevel}/init initrd=initrd ${toString cfg.boot.kernelParams}";
+        ipxe = pkgs.ipxe.override { embedScript = ./installer/netboot-embed.ipxe; };
+      in pkgs.linkFarm "sp-installer-netboot" [
+        { name = "bzImage"; path = "${cfg.system.build.kernel}/${cfg.system.boot.loader.kernelFile}"; }
+        { name = "initrd"; path = "${cfg.system.build.netbootRamdisk}/initrd"; }
+        { name = "ipxe.efi"; path = "${ipxe}/ipxe.efi"; }
+        { name = "undionly.kpxe"; path = "${ipxe}/undionly.kpxe"; }
+        { name = "cmdline"; path = pkgs.writeText "cmdline" cmdline; }
+        # what dash looks at before it starts anything (as it looks into the stick's image): the configuration this installer installs
+        { name = "selfprivacy-config"; path = self; }
+        # the DHCP + TFTP server dash runs for the boot, this one (Ubuntu's own is held to its folders by AppArmor)
+        { name = "dnsmasq"; path = "${pkgs.dnsmasq}/bin/dnsmasq"; }
+      ];
+      };
 
     };
 }

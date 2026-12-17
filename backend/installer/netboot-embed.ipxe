@@ -1,0 +1,17 @@
+#!ipxe
+# Built into the ipxe.efi / undionly.kpxe dash serves (flake.nix packages.netboot; dev-dashboard verify item 58).
+# Get an address, then dash's boot script from the computer that answered the network boot. On a direct cable dash is the DHCP
+# server itself (next-server). Next to your router's DHCP dash answers as a proxy: its address is then in proxydhcp/ — or, when
+# the network card's own firmware already asked the boot server (PXE boot server discovery), in pxebs/. next-server comes last:
+# a router's DHCP may name itself there. Port 8079: dash's boot files.
+echo SelfPrivacy: asking for dash's boot script ...
+:again
+dhcp || goto wait
+echo SelfPrivacy: DHCP from ${dhcp-server}; boot server: proxy ${proxydhcp/next-server} / pxe ${pxebs/next-server} / next ${next-server}
+isset ${proxydhcp/next-server} && chain http://${proxydhcp/next-server}:8079/boot.ipxe ||
+isset ${pxebs/next-server} && chain http://${pxebs/next-server}:8079/boot.ipxe ||
+isset ${next-server} && chain http://${next-server}:8079/boot.ipxe ||
+:wait
+echo SelfPrivacy: no answer from dash on your computer - trying again in 5 seconds
+sleep 5
+goto again

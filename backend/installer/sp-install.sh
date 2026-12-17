@@ -86,6 +86,14 @@ set_state(){   # <state> <what it means, for a person> [quiet: its line in the l
 nap_open(){ local f; f="$RUN/nap.$$.$RANDOM"; mkfifo -m 600 "$f" 2>/dev/null && exec 7<>"$f"; rm -f "$f"; }
 nap(){ read -r -t "$1" -u 7 _ 2>/dev/null || { [ "$?" -gt 128 ] || sleep "$1"; }; }
 fail(){ set_state failed "$*"; exit 1; }
+# Started over the network (dev-dashboard's LAN-cable and wifi install lines; nixos/sp-netboot.nix) there is no stick: dash copies
+# /sp over SSH and sends the credentials as the FILE $SP/block (in this computer's memory, root only) — what a stick carries after
+# its image. The words then name the installer and the install line, never a stick. (/iso/netboot: made at its start.)
+on_net(){ [ -e "${SP%/*}/netboot" ] || [ -f "$SP/block" ]; }
+it(){ if on_net; then echo "the installer"; else echo "the stick"; fi; }
+its(){ if on_net; then echo "the installer's"; else echo "the stick's"; fi; }
+again(){ if on_net; then echo "start the install line on your own computer again"; else echo "write the stick again"; fi; }
+start_again(){ if on_net; then echo "Start the install line on your own computer again"; else echo "Start this computer from the stick again"; fi; }
 human(){ awk -v n="$1" 'BEGIN{ split("B KB MB GB TB", u, " "); i = 1; while (n >= 1024 && i < 5) { n /= 1024; i++ }; if (i == 1) printf "%d %s", n, u[i]; else printf "%.1f %s", n, u[i] }'; }
 firmware(){ if [ -d /sys/firmware/efi/efivars ]; then echo uefi; else echo bios; fi; }
 field(){ lsblk -dn -o "$1" "$2" 2>/dev/null | head -1 | sed 's/^ *//; s/ *$//' | tr -d '|'; }   # one value of one device
@@ -238,6 +246,14 @@ image_bytes(){   # <device>: how long the installer image on it is — from the 
 
 block_find(){   # → "<device> <MiB offset> <fresh|done>": the stick's block — the first MiB boundary after the image that starts with a mark
   local d dev iso start off head
+  if on_net; then   # (over the network: the file dash sent, read and marked the same way)
+    head=$(head -c 16 "$SP/block" 2>/dev/null | tr -d '\000' | head -1 || true)
+    case "$head" in
+      "$SECRETS_MAGIC") printf '%s 0 fresh\n' "$SP/block"; return 0 ;;
+      "$DONE_MAGIC") printf '%s 0 done\n' "$SP/block"; return 0 ;;
+    esac
+    return 1
+  fi
   if [ -n "${SP_BOOT_DEV:-}" ]; then dev=$SP_BOOT_DEV   # (the test: an image file stands in for the stick)
   else d=$(boot_disk); [ -n "$d" ] || return 1; dev=/dev/$d; [ -b "$dev" ] || return 1; fi
   iso=$(image_bytes "$dev") || return 1
@@ -265,32 +281,32 @@ secrets_load(){   # the stick's block → SECRET_<name>: it must be THIS stick's
         printf -v "SECRET_$k" '%s' "$v" ;;
     esac
   done <<< "$text"
-  [ "$for" = "$fp" ] || fail "what is written after the stick's image belongs to another install (not to this stick's key) — write the stick again"
+  [ "$for" = "$fp" ] || fail "$(if on_net; then echo "the credentials dash sent belong to another install (not to this installer's key)"; else echo "what is written after the stick's image belongs to another install (not to this stick's key)"; fi) — $(again)"
   want=$(tr '\n' ' ' < "$SP/secrets" 2>/dev/null || true)
   for k in $want; do
-    n="SECRET_$k"; [ -n "${!n:-}" ] || fail "the stick does not hold $k — write the stick again"
+    n="SECRET_$k"; [ -n "${!n:-}" ] || fail "$(it) does not hold $k — $(again)"
   done
   secrets_check
-  [ -z "${want// /}" ] || note "the stick carries: ${want% } (kept in memory; written to the server's disk at the end, then wiped off the stick)"
+  [ -z "${want// /}" ] || note "$(it) carries: ${want% } (kept in memory; written to the server's disk at the end, then wiped off $(it))"
 }
 
 secrets_check(){   # what the stick carries has the shape each one has — looked at before anything is erased (never shown)
   if [ -n "${SECRET_API_TOKEN:-}" ] && ! [[ "$SECRET_API_TOKEN" =~ ^[A-Za-z0-9_-]{32,256}$ ]]; then
-    fail "the stick's API token is not one (32 to 256 letters, digits, - and _) — write the stick again"
+    fail "$(its) API token is not one (32 to 256 letters, digits, - and _) — $(again)"
   fi
   if [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ] && ! [[ "$SECRET_TAILSCALE_AUTHKEY" =~ ^tskey-[A-Za-z0-9_-]+$ ]]; then
-    fail "the stick's Tailscale key is not one (tskey-…) — write the stick again"
+    fail "$(its) Tailscale key is not one (tskey-…) — $(again)"
   fi
   if [ -n "${SECRET_DUCKDNS_TOKEN:-}" ] && ! [[ "$SECRET_DUCKDNS_TOKEN" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
-    fail "the stick's DuckDNS token is not one (8-4-4-4-12 hex digits) — write the stick again"
+    fail "$(its) DuckDNS token is not one (8-4-4-4-12 hex digits) — $(again)"
   fi
   local b k n
   b="${SECRET_B2_BUCKET_ID:-}${SECRET_B2_BUCKET_NAME:-}${SECRET_B2_SERVER_KEY_ID:-}${SECRET_B2_SERVER_KEY:-}${SECRET_SP_BACKUP_MODE:-}${SECRET_SP_BACKUP_SECRET:-}"
   if [ -n "$b" ]; then
     for k in B2_BUCKET_ID B2_BUCKET_NAME B2_SERVER_KEY_ID B2_SERVER_KEY SP_BACKUP_MODE SP_BACKUP_SECRET; do
-      n="SECRET_$k"; [ -n "${!n:-}" ] || fail "the stick carries the backups' settings without $k — write the stick again"
+      n="SECRET_$k"; [ -n "${!n:-}" ] || fail "$(it) carries the backups' settings without $k — $(again)"
     done
-    case "$SECRET_SP_BACKUP_MODE" in new|attach) ;; *) fail "the stick's SP_BACKUP_MODE is neither new nor attach — write the stick again" ;; esac
+    case "$SECRET_SP_BACKUP_MODE" in new|attach) ;; *) fail "$(its) SP_BACKUP_MODE is neither new nor attach — $(again)" ;; esac
   fi
 }
 
@@ -376,12 +392,17 @@ stick_done(){   # the stick has done its install: its credentials are wiped off 
   if printf '%s\nFOR=%s\n' "$DONE_MAGIC" "$fp" | dd of="$BLOCK_DEV" bs=1M seek="$BLOCK_OFF" count=1 iflag=fullblock conv=notrunc,sync,fsync status=none 2>/dev/null \
      && { blockdev --flushbufs "$BLOCK_DEV" 2>/dev/null || true; [ "$(block_find)" = "$BLOCK_DEV $BLOCK_OFF done" ]; }; then
     echo used > "$RUN/stick"
-    log "   ✓ the stick is marked as used"
-    log "   ✓ the stick's credentials are erased"
-    log "   ✓ the stick never erases a disk again (to install again, write it again)"
+    if on_net; then
+      log "   ✓ the credentials dash sent are erased (they were in this computer's memory only)"
+    else
+      log "   ✓ the stick is marked as used"
+      log "   ✓ the stick's credentials are erased"
+      log "   ✓ the stick never erases a disk again (to install again, write it again)"
+    fi
   else
     echo kept > "$RUN/stick"
-    log "   WARNING: the stick could not be written ($BLOCK_DEV): it still holds its credentials and would install again — erase it yourself before it lies around"
+    if on_net; then log "   WARNING: the credentials dash sent could not be erased ($BLOCK_DEV): they are gone once this computer restarts"
+    else log "   WARNING: the stick could not be written ($BLOCK_DEV): it still holds its credentials and would install again — erase it yourself before it lies around"; fi
   fi
 }
 
@@ -408,7 +429,11 @@ wait_stick_out(){   # the stick started again on the computer it has installed: 
     while [ -e "/sys/block/$d" ]; do read -r -t 1 -u 9 _ || true; done
     echo b > /proc/sysrq-trigger
   fi
-  set_state pull-stick "SelfPrivacy for $DOMAIN is already on this computer's disk, but it started from the installer again: take the installer out and restart the computer"
+  if on_net; then
+    set_state pull-stick "SelfPrivacy for $DOMAIN is already on this computer's disk, but it started from the network again: restart it — the install line on your computer serves its installer only once, so it then starts from its own disk"
+  else
+    set_state pull-stick "SelfPrivacy for $DOMAIN is already on this computer's disk, but it started from the installer again: take the installer out and restart the computer"
+  fi
   while :; do sleep 3600; done
 }
 
@@ -480,12 +505,12 @@ wait_online(){
 same_disk(){   # right before the erase the chosen disk is looked at once more: still offered, and still THAT disk under its name
   local now name size what holds why serial wwn
   list_disks
-  now=$(row_of "${CHOSEN%%|*}") || fail "the chosen disk ${CHOSEN%%|*} is not there any more — nothing erased. Start this computer from the stick again"
+  now=$(row_of "${CHOSEN%%|*}") || fail "the chosen disk ${CHOSEN%%|*} is not there any more — nothing erased. $(start_again)"
   IFS='|' read -r name size what holds why serial wwn <<< "$now"
-  [ "$name" = "${CHOSEN%%|*}" ] || fail "the chosen disk ${CHOSEN%%|*} is not there any more — nothing erased. Start this computer from the stick again"
+  [ "$name" = "${CHOSEN%%|*}" ] || fail "the chosen disk ${CHOSEN%%|*} is not there any more — nothing erased. $(start_again)"
   [ -z "$why" ] || fail "$name is $why — nothing erased"
   [ "$(ident "$now")" = "$(ident "$CHOSEN")" ] \
-    || fail "the name $name now belongs to another disk than the one that was chosen (disks were added or taken out since) — nothing erased. Start this computer from the stick again"
+    || fail "the name $name now belongs to another disk than the one that was chosen (disks were added or taken out since) — nothing erased. $(start_again)"
 }
 
 must(){   # <what it is, for a person> <command…>: a step of the erase that has to work. When it does not, what the command
@@ -615,7 +640,7 @@ tor_setting(){
   case "$v" in
     on) echo true ;;
     off) echo false ;;
-    *) fail "the stick's /sp/tor says '$v': only on or off — write the stick again" ;;
+    *) fail "$(its) /sp/tor says '$v': only on or off — $(again)" ;;
   esac
 }
 
@@ -656,12 +681,12 @@ check_start(){
     case "$mp" in /) id=$(fs_id "$ROOT") ;; *) [ -n "$ESP" ] || continue; id=$(fs_id "$ESP") ;; esac
     dev=$(awk -v m="$mp" '$2 == m { print $1; exit }' <<< "$tab")
     [ -n "$id" ] && [ "$dev" = "/dev/disk/by-uuid/$id" ] \
-      || fail "the system just installed would look for $mp on ${dev:-nothing} when it starts, but the file system made for it has the ID ${id:-(unreadable)}: it would not start — stopped before the restart (a fault of this installer, not of your computer; the stick can be used again)"
+      || fail "the system just installed would look for $mp on ${dev:-nothing} when it starts, but the file system made for it has the ID ${id:-(unreadable)}: it would not start — stopped before the restart (a fault of this installer, not of your computer; $(if on_net; then echo "the install line can be run again"; else echo "the stick can be used again"; fi))"
   done
   while read -r dev mp _; do
     case "$dev" in /dev/disk/by-uuid/*|UUID=*) ;; *) continue ;; esac
     case "$mp" in /) continue ;; /boot) [ -z "$ESP" ] || continue ;; esac
-    fail "the system just installed would wait for $dev ($mp) when it starts, which this installer did not make: it would not start — stopped before the restart (a fault of this installer, not of your computer; the stick can be used again)"
+    fail "the system just installed would wait for $dev ($mp) when it starts, which this installer did not make: it would not start — stopped before the restart (a fault of this installer, not of your computer; $(if on_net; then echo "the install line can be run again"; else echo "the stick can be used again"; fi))"
   done <<< "$tab"
   log "   ✓ checked: what the server waits for at its start (/${ESP:+ and /boot}) is on this disk, under those IDs"
 }
@@ -712,7 +737,7 @@ do_install(){
   if [ -n "$ESP" ]; then mkdir -p "$MNT/boot"; must "opening the new EFI partition ($ESP)" mount -o umask=0077 "$ESP" "$MNT/boot"; fi
   check_target "$size"
 
-  log "-- 3/6  the configuration from the stick, for $DOMAIN, with this install's key and this computer's hardware"
+  log "-- 3/6  the configuration from $(it), for $DOMAIN, with this install's key and this computer's hardware"
   if [ "$FW" = bios ]; then   # GRUB goes on the disk itself; a by-id name stays the same when disk letters change
     for l in /dev/disk/by-id/*; do
       case "$l" in *-part*) continue ;; esac
@@ -759,15 +784,15 @@ cmd_run(){
   [ "$(id -u)" = 0 ] || { echo "sp-install run: root only" >&2; exit 1; }
   # Only ever in the live installer the stick started (its root is in memory) — never on an installed computer.
   if [ ! -d /iso ] || [ "$(findmnt -n -o FSTYPE / 2>/dev/null)" != tmpfs ]; then
-    echo "sp-install run: this is not the live installer from the stick — nothing done" >&2; exit 1
+    echo "sp-install run: this is not the live installer (from the stick or over the network) — nothing done" >&2; exit 1
   fi
   mkdir -p "$RUN"; chmod 700 "$RUN"
   rm -f "$RUN/choice" "$RUN/choice-row" "$RUN/stick" "$RUN/state" "$RUN/detail"; : > "$RUN/log"
   trap 'rc=$?; trap - EXIT; if [ "$rc" != 0 ] && [ "$(state)" != failed ]; then set_state failed "the install stopped (exit $rc) — the lines above say why"; fi; swapoff -a 2>/dev/null || true; exit "$rc"' EXIT
-  set_state starting "reading what the stick was given" quiet
-  DOMAIN=$(read_domain) || fail "the stick's domain file ($SP/domain) holds no domain name"
-  [ -s "$SP/authorized_keys" ] || fail "the stick holds no install key ($SP/authorized_keys)"
-  [ -f "$CONFIG_SRC/server/flake.nix" ] && [ -f "$CONFIG_SRC/nixos/sp-server.nix" ] || fail "the stick's image has no configuration for a real computer ($CONFIG_SRC/server/flake.nix, $CONFIG_SRC/nixos/sp-server.nix)"
+  set_state starting "reading what $(it) was given" quiet
+  DOMAIN=$(read_domain) || fail "$(its) domain file ($SP/domain) holds no domain name"
+  [ -s "$SP/authorized_keys" ] || fail "$(it) holds no install key ($SP/authorized_keys)"
+  [ -f "$CONFIG_SRC/server/flake.nix" ] && [ -f "$CONFIG_SRC/nixos/sp-server.nix" ] || fail "$(its) image has no configuration for a real computer ($CONFIG_SRC/server/flake.nix, $CONFIG_SRC/nixos/sp-server.nix)"
   FW=$(firmware)
   note "SelfPrivacy installer — for $DOMAIN, on a $FW computer"
   list_disks      # (first: it waits until this computer's disks are all there)
@@ -776,8 +801,10 @@ cmd_run(){
   BLOCK=$(block_find) || BLOCK=""
   case "${BLOCK##* }" in
     fresh) ;;
-    done) fail "this stick has done its install (on another computer — or this computer's disk was changed since): it erases nothing any more. To install again, write the stick again" ;;
-    *) fail "this stick was not written completely (what dev-dashboard writes after the image is missing): nothing is erased. Write the stick again" ;;
+    done) if on_net; then fail "this installer has done its install: it erases nothing any more. To install again, $(again)"; fi
+          fail "this stick has done its install (on another computer — or this computer's disk was changed since): it erases nothing any more. To install again, write the stick again" ;;
+    *) if on_net; then fail "the installer was not given its credentials (dash sends them before the install starts): nothing is erased. To install, $(again)"; fi
+       fail "this stick was not written completely (what dev-dashboard writes after the image is missing): nothing is erased. Write the stick again" ;;
   esac
   secrets_load
 
@@ -794,12 +821,12 @@ cmd_run(){
     list_disks    # looked at again: a disk that showed up meanwhile changes what the stick may decide by itself
     if again=$(rule_row) && [ "${again%%|*}" = "$name" ] && [ "$(ident "$again")" = "$(ident "$row")" ]; then CHOSEN=$again; printf '%s\n' "$name" > "$RUN/choice"
       log "   ✓ countdown over — $name is erased once the internet is there"
-    else log "this computer's disks changed while the stick waited: it does not choose by itself any more"; sed 's/^/~ /' "$RUN/disks" >> "$RUN/log"; fi
+    else log "this computer's disks changed while $(it) waited: it does not choose by itself any more"; sed 's/^/~ /' "$RUN/disks" >> "$RUN/log"; fi
   else
     case "$RULE" in
-      only) log "this computer has more than one internal disk: the stick cannot choose by itself" ;;
+      only) log "this computer has more than one internal disk: $(it) cannot choose by itself" ;;
       ask|"") ;;
-      *) log "this stick was written for the disk with the serial number $RULE: this computer shows no such disk that SelfPrivacy can go on" ;;
+      *) log "$(if on_net; then echo "the install line names the disk"; else echo "this stick was written for the disk"; fi) with the serial number $RULE: this computer shows no such disk that SelfPrivacy can go on" ;;
     esac
   fi
   if [ -z "$CHOSEN" ]; then
@@ -826,7 +853,8 @@ remove_stick(){
   local d left
   d=$(boot_disk)
   if [ -z "$d" ] || [ "$(field TYPE "/dev/$d")" != disk ] || [ ! -e "$SYS/block/$d" ]; then
-    set_state installed "SelfPrivacy for $DOMAIN is on $DISK — restarting from it (the stick can come out)"
+    if on_net; then set_state installed "SelfPrivacy for $DOMAIN is on $DISK — restarting from it"
+    else set_state installed "SelfPrivacy for $DOMAIN is on $DISK — restarting from it (the stick can come out)"; fi
     sleep 8; systemctl reboot; return 0   # (8 s: time for the screen and dash to read the last lines)
   fi
   nap_open
@@ -942,7 +970,8 @@ cmd_console(){   # the screen of the computer being installed
         nap 2 ;;
       failed)
         echo; echo "${K_BAD}The install did NOT finish: $(scr < "$RUN/detail" 2>/dev/null || true)${K_0}"
-        echo "To try again: switch this computer off and start it from the stick again."
+        if on_net; then echo "To try again: start the install line on your own computer again, then restart this computer."
+        else echo "To try again: switch this computer off and start it from the stick again."; fi
         echo "(Everything it printed: sp-install follow)"
         return 1 ;;
       *) nap 2 ;;
