@@ -60,10 +60,6 @@ ask_yn() {
     [[ "$answer" =~ ^[Yy] ]]
 }
 
-do_ssh() {
-    sshpass -p '' ssh -tt $SSH_OPTS -p $SSH_PORT root@localhost "$@"
-}
-
 do_ssh_cmd() {
     sshpass -p '' ssh -n $SSH_OPTS -p $SSH_PORT root@localhost "$@"
 }

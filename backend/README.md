@@ -161,11 +161,11 @@ the exported module into your own system configuration:
 ```nix
 # flake input:
 #   manager.url = "github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend";
+#   selfprivacy-api.url = "git+https://github.com/selfprivacy-over-alternative-nets/selfprivacy-api.git?ref=tor-support";
 {
   imports = [ manager.nixosModules.default ];   # Tor HS + selfprivacy-api + worker + redis + nginx
-  # Required module arg — the SelfPrivacy API package derivation:
-  _module.args.selfprivacy-api-package =
-    manager.packages.x86_64-linux.selfprivacy-graphql-api;
+  # Required module arg — the SelfPrivacy API package (the same one flake.nix uses):
+  _module.args.selfprivacy-api-package = selfprivacy-api.packages.x86_64-linux.default;
 }
 ```
 
@@ -176,12 +176,9 @@ Notes:
 - The module (`nixos/selfprivacy-tor-core.nix`) provides only the core stack. It does **not** bundle
   the full Nextcloud/Forgejo/Matrix/Jitsi service set — those are defined in `flake.nix` for the VM
   and must be added to your own config if you want them.
-- There is also `nixosModules.https` (`nixos/selfprivacy-https-core.nix`) for domain-based HTTPS
-  instead of Tor.
 - The module does not seed an API token; provision one in your own config. The VM's demo token in
   `flake.nix` (`/etc/selfprivacy/secrets.json`) is for testing only.
-- This path is exercised mainly by the automated NixOS VM tests — see
-  [`selfprivacy-tor-tests`](../../selfprivacy-tor-tests/README.md).
+- No test of this project runs this path (the tested backends are Method 1's VM and Method 3's stick).
 
 For a native host, run the log/status/`curl` commands below **directly on the host** (drop the
 `sshpass -p '' ssh -p 2222 root@localhost` prefix).

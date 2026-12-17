@@ -47,28 +47,23 @@ cd Manager-Ubuntu-SelfPrivacy-Over-Tor
 
 ### 1A. Backend on Ubuntu (VirtualBox) — scripted
 
-This is the main, fully-automated path (scenarios **S.A**). It builds/downloads a NixOS image, runs
-it in a VirtualBox VM, starts the Tor hidden service, and prints your credentials.
+This is the main, fully-automated path (scenarios **S.A**). It builds a NixOS image, runs it in a
+VirtualBox VM, starts the Tor hidden service, and prints your credentials. (There is no prebuilt
+image to download yet: the script's *download* choice finds no release and builds instead.)
 
 **Quick start (TL;DR):**
 
 ```bash
 ./scripts/requirements.sh          # install VirtualBox, sshpass, tor (once)
-cd backend && ./build-and-run.sh   # build/download image, create VM, start Tor, print credentials
+cd backend && ./build-and-run.sh   # build the image, create VM, start Tor, print credentials
 ./build-and-run.sh --info          # reprint credentials (.onion + passwords) anytime
 ```
 
 Re-running `./build-and-run.sh` on an existing VM offers options to restart, regenerate the
 `.onion`, or reinstall.
 
-**Walkthrough (same flow, with visuals).** The GIFs below show the exact same steps as the quick
-start — pick download or build:
-
-Download the prebuilt image (~2 min):
-
-![Setup Tor Demo](demo/setup-tor-demo.gif)
-
-Build from source (~30 min):
+**Walkthrough (same flow, with visuals).** The GIF below shows the same steps as the quick start,
+building from source (~30 min):
 
 ![Setup Tor Demo Build](demo/setup-tor-demo-build.gif)
 
@@ -83,19 +78,19 @@ is no wrapper script for this — you import the exported NixOS module into your
 ```nix
 # In your flake.nix inputs:
 #   manager.url = "github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend";
+#   selfprivacy-api.url = "git+https://github.com/selfprivacy-over-alternative-nets/selfprivacy-api.git?ref=tor-support";
 # In your nixosSystem modules:
 {
   imports = [ manager.nixosModules.default ];   # Tor HS + selfprivacy-api + nginx path routing
-  # Required module arg — the API package (see backend/flake.nix for how it's built):
-  _module.args.selfprivacy-api-package = manager.packages.x86_64-linux.selfprivacy-graphql-api;
+  # Required module arg — the API package (the same one backend/flake.nix uses):
+  _module.args.selfprivacy-api-package = selfprivacy-api.packages.x86_64-linux.default;
 }
 ```
 
 Then `nixos-rebuild switch`. The module (`backend/nixos/selfprivacy-tor-core.nix`) provides the Tor
 hidden service, the SelfPrivacy API + worker, Redis, a self-signed TLS cert, and nginx path routing.
 It does **not** bundle the full Nextcloud/Forgejo/Matrix/Jitsi stacks — those live in the Manager's
-`backend/flake.nix` VM config; add them to your own config as needed. There is also a
-`nixosModules.https` variant for domain-based HTTPS instead of Tor.
+`backend/flake.nix` VM config; add them to your own config as needed.
 
 After a rebuild, read your `.onion` on the NixOS host with:
 
@@ -107,8 +102,8 @@ The module does not seed an API token — provision one however your config does
 config in `backend/flake.nix` seeds a **demo** token into `/etc/selfprivacy/secrets.json` as an
 example; do not reuse it in production.)
 
-> This path is not covered by the one-command script and is validated mainly by the automated NixOS
-> VM tests (see [selfprivacy-tor-tests](../selfprivacy-tor-tests/README.md)). Treat it as advanced.
+> This path is not covered by the one-command script, and no test of this project runs it (the tested
+> backends are the VirtualBox VM and the USB stick). Treat it as advanced.
 
 ---
 

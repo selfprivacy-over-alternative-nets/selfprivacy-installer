@@ -1,6 +1,5 @@
 # Minimal NixOS module for SelfPrivacy public HTTPS backend.
-# Used by the Manager's nixosConfigurations AND exported as nixosModules.https
-# so the selfprivacy-tor-tests nixosTest can import it directly.
+# Imported by path: selfprivacy-tor-tests' https-integration test and dev-dashboard's tools/test_backup_vm.sh.
 #
 # Provides:
 #   - selfprivacy-api + huey worker + redis

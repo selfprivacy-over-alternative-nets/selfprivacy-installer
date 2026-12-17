@@ -23,12 +23,8 @@
     };
   };
 
-  # Integrated services for Tor operation (no SSO required):
-  # - monitoring (Prometheus + exporters)
-  # - jitsi-meet (video conferencing)
-  #
-  # Services requiring SSO (will need auth bypass for Tor):
-  # - nextcloud, gitea, matrix, bitwarden, pleroma
+  # The Tor VM (nixosConfigurations.selfprivacy-tor-vm) runs monitoring, Jitsi Meet, Nextcloud, Forgejo and Matrix
+  # (selfprivacyTorModule below). A server installed from the USB stick is configured by server/flake.nix instead.
 
   outputs = { self, nixpkgs, selfprivacy-api, selfprivacy-nixos-config }:
     let
@@ -46,7 +42,6 @@
 
       matrixIcon = ''<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 520"><path d="M13.7,11.9v496.2h35.7V520H0V0h49.4v11.9H13.7z"/><path d="M166.3,169.2v25.1h0.7c6.7-9.6,14.8-17,24.2-22.2c9.4-5.3,20.3-7.9,32.5-7.9c11.7,0,22.4,2.3,32.1,6.8c9.7,4.5,17,12.6,22.1,24c5.5-8.1,13-15.3,22.4-21.5c9.4-6.2,20.6-9.3,33.5-9.3c9.8,0,18.9,1.2,27.3,3.6c8.4,2.4,15.5,6.2,21.5,11.5c6,5.3,10.6,12.1,14,20.6c3.3,8.5,5,18.7,5,30.7v124.1h-50.9V249.6c0-6.2-0.2-12.1-0.7-17.6c-0.5-5.5-1.8-10.3-3.9-14.3c-2.2-4.1-5.3-7.3-9.5-9.7c-4.2-2.4-9.9-3.6-17-3.6c-7.2,0-13,1.4-17.4,4.1c-4.4,2.8-7.9,6.3-10.4,10.8c-2.5,4.4-4.2,9.4-5,15.1c-0.8,5.6-1.3,11.3-1.3,17v103.3h-50.9v-104c0-5.5-0.1-10.9-0.4-16.3c-0.2-5.4-1.3-10.3-3.1-14.9c-1.8-4.5-4.8-8.2-9-10.9c-4.2-2.7-10.3-4.1-18.5-4.1c-2.4,0-5.6,0.5-9.5,1.6c-3.9,1.1-7.8,3.1-11.5,6.1c-3.7,3-6.9,7.3-9.5,12.9c-2.6,5.6-3.9,13-3.9,22.1v107.6h-50.9V169.2H166.3z"/><path d="M506.3,508.1V11.9h-35.7V0H520v520h-49.4v-11.9H506.3z"/></svg>'';
 
-      mailIcon = ''<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M13.3333 2.66675H2.66665C1.93331 2.66675 1.33998 3.26675 1.33998 4.00008L1.33331 12.0001C1.33331 12.7334 1.93331 13.3334 2.66665 13.3334H13.3333C14.0666 13.3334 14.6666 12.7334 14.6666 12.0001V4.00008C14.6666 3.26675 14.0666 2.66675 13.3333 2.66675ZM13.3333 12.0001H2.66665V5.33341L7.99998 8.66675L13.3333 5.33341V12.0001ZM7.99998 7.33341L2.66665 4.00008H13.3333L7.99998 7.33341Z" fill="black"/></svg>'';
 
       # Service metadata JSON generator - creates /etc/sp-modules/{service-id} content
       mkServiceMeta = { id, name, description, svgIcon, isMovable ? false, isRequired ? false,
@@ -153,7 +148,7 @@
         # Core (Tor hidden service, redis, selfprivacy-api + huey worker, self-signed
         # cert-gen, the base onion nginx vhost + shared service routes, and the
         # firewall) is provided by the shared file module — the same one that
-        # pcname-deploy and nixosModules.default consume. Only the full service
+        # the LAN-cable deployer and nixosModules.default consume. Only the full service
         # stacks and the VM-specific nginx locations remain inline below.
         imports = [ ./nixos/selfprivacy-tor-core.nix ];
 
@@ -826,73 +821,9 @@ EOFLAKE
       };
     in
     {
-      # Minimal NixOS module for external consumers (e.g. selfprivacy-tor-tests).
+      # Minimal NixOS module for a NixOS host of your own (README §1B).
       # Requires selfprivacy-api-package to be passed via specialArgs or _module.args.
       nixosModules.default = import ./nixos/selfprivacy-tor-core.nix;
-
-      # Minimal NixOS module for public HTTPS operation (non-Tor).
-      # Requires: selfprivacy-api-package, selfprivacy-domain via specialArgs or _module.args.
-      # Uses a self-signed cert by default; production users should configure security.acme.
-      nixosModules.https = import ./nixos/selfprivacy-https-core.nix;
-
-      # NixOS configuration for HTTPS VM (set your domain in specialArgs).
-      # For production: add security.acme configuration and remove the
-      # selfprivacy-generate-https-cert service override.
-      nixosConfigurations.selfprivacy-https-vm = nixpkgs.lib.nixosSystem {
-        inherit system;
-        specialArgs = {
-          selfprivacy-api-package = selfprivacy-api.packages.${system}.default;
-          # Replace with your actual public domain:
-          selfprivacy-domain = "example.com";
-        };
-        modules = [
-          (import ./nixos/selfprivacy-https-core.nix)
-          ./nixos/sp-install-key.nix
-          ({ modulesPath, pkgs, lib, ... }: {
-            # an `authorized_keys` file next to flake.nix (copied from the stick at install time) = SSH by that key only
-            spInstallKey.installed = true;
-            imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
-            system.stateVersion = "25.11";
-            networking.hostName = "selfprivacy-https";
-
-            boot.loader.grub.enable = true;
-            boot.loader.grub.device = "/dev/sda";
-            fileSystems."/" = {
-              device = "/dev/disk/by-label/nixos";
-              fsType = "ext4";
-            };
-            virtualisation.virtualbox.guest.enable = true;
-
-            users.users.root = {
-              initialHashedPassword = "";
-              password = null;
-            };
-            services.openssh = {
-              enable = true;
-              settings = {
-                PermitRootLogin = "yes";
-                PermitEmptyPasswords = "yes";
-              };
-            };
-            security.pam.services.sshd.allowNullPassword = true;
-
-            services.getty.helpLine = lib.mkForce ''
-
-              =====================================================
-              SelfPrivacy HTTPS VM
-
-              API:  https://api.example.com/api/version
-              GraphQL:  https://api.example.com/graphql
-
-              Certs: /etc/ssl/selfprivacy-https/  (self-signed)
-              For production: configure security.acme
-
-              Default login: root (no password)
-              =====================================================
-            '';
-          })
-        ];
-      };
 
       # NixOS configuration for installation
       nixosConfigurations.selfprivacy-tor-vm = nixpkgs.lib.nixosSystem {
@@ -1018,7 +949,7 @@ EOFLAKE
             # python312Packages, of which cache.nixos.org holds only part (upstream's servers fetch the rest from their own
             # cache.selfprivacy.org). Without this the server compiled strawberry-graphql, cross-web and their test inputs
             # itself, and a timing test failed on a slower machine (2026-12-10, blessed: 1.73 s > 1.15 s). nixos-install
-            # takes what the live system's store already holds. huey: the worker's environment adds it (selfprivacy-https-core.nix).
+            # takes what the live system's store already holds. huey: the API worker's environment adds it (the API's nixos/module.nix).
             isoImage.storeContents = [ selfprivacy-api.packages.${system}.default pkgs.python312Packages.huey ]
               # … and the sources the installed server's flake (server/flake.lock) names: the same revisions as this flake's
               # inputs (checks.server-pins), so the same store paths. nixos-install finds them here and fetches none of them —
