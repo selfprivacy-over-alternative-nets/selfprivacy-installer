@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests dash's install arguments (req 190) without a stick, a box or the network: `--to-usb <path>` resolves to the
+"""Tests selfprivacy's install arguments (req 190) without a stick, a box or the network: `--to-usb <path>` resolves to the
 removable drive behind that path (never a drive holding the system), the overview names it AND the other removable
 drives, the confirm re-asks until the drive's name is typed (blank aborts), the setup is derived (usb-0a, usb-0d, an
 explicit --on may agree but never contradict), the transport follows --domain, the domain is checked (a DuckDNS name
@@ -11,20 +11,20 @@ and only after a passing install with an address. req 193: the stick carries the
 password is asked once, `--disk` says which of the server's disks the stick erases, and no secret is ever in the written-out
 command. Every probe is mocked (lsblk, DNS, ssh-keygen, the terminal, the runs, keepassxc-cli); writes nothing — but, where
 keepassxc-cli is installed, one throwaway database in a temp folder, to check the real program's answers.
-  python3 tools/test_install_args.py ./dash"""
+  python3 tools/test_install_args.py ./selfprivacy"""
 import importlib.machinery, importlib.util, datetime, glob, json, os, socket, sys
-sys.dont_write_bytecode = True   # no __pycache__ next to dash
-path = sys.argv[1] if len(sys.argv) > 1 else "./dash"
-loader = importlib.machinery.SourceFileLoader("dash", path)
-spec = importlib.util.spec_from_loader("dash", loader)
+sys.dont_write_bytecode = True   # no __pycache__ next to selfprivacy
+path = sys.argv[1] if len(sys.argv) > 1 else "./selfprivacy"
+loader = importlib.machinery.SourceFileLoader("selfprivacy", path)
+spec = importlib.util.spec_from_loader("selfprivacy", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
 # (the repo split of 2026-12-17) checks below run the tests' entries (L1 / L3) as the step beside an install: the tests' catalog
-# (selfprivacy-tor-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
-_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tor-tests"), "catalog.json")
+# (selfprivacy-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
+_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tests"), "catalog.json")
 if getattr(d, "TESTS_CATALOG", None) is None:
     if not os.path.isfile(_tc):
-        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tor-tests beside this one)")
+        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tests beside this one)")
         sys.exit(0)
     d.TESTS_CATALOG = _tc
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
@@ -175,12 +175,12 @@ check("…three answers that are not ERASE: nothing written, no fourth question"
 env = dict(kv.split("=", 1) for kv in prep["env"])
 check("the chain gets the drive, the confirmation, the domain, the transport, the key and the flakes from git",
       env.get("USB_DEV") == "/dev/mmcblk0" and env.get("USB_CONFIRMED") == "/dev/mmcblk0" and env.get("DOMAIN") == "yourname.duckdns.org"
-      and env.get("TRANSPORT") == "https" and env.get("KEY") == kp and env.get("ISO_FLAKE", "").startswith("github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets")
+      and env.get("TRANSPORT") == "https" and env.get("KEY") == kp and env.get("ISO_FLAKE", "").startswith("github:selfprivacy-over-alternative-nets/selfprivacy-installer")
       and env.get("FLAKE", "").startswith("github:"), str(env))
 check("a fresh key was generated for this install", calls == [kp], str(calls))
 check("the run is filed under usb-0a and runs install.usb-0a", prep["on"] == "usb-0a" and prep["ids"] == ["install.usb-0a"], str((prep["on"], prep["ids"])))
 full = prep["cmd_full"]
-check("the fully written-out command names every value", all(s in full for s in ("./dash run install.usb-0a --on usb-0a", f"--to-usb {MNT}", "--domain yourname.duckdns.org", f"--key {kp}",
+check("the fully written-out command names every value", all(s in full for s in ("./selfprivacy run install.usb-0a --on usb-0a", f"--to-usb {MNT}", "--domain yourname.duckdns.org", f"--key {kp}",
                                                                                    "--env USB_DEV=/dev/mmcblk0", "--env TRANSPORT=https", "--env ISO_FLAKE=github:", "--env FLAKE=github:")), full)
 check("…and no address, token or password", "192." not in full and "token" not in full.lower(), full)
 # blank = abort
@@ -245,7 +245,7 @@ for bad_in, why in (("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", "dots"), ("hel
     v, msg = d.cf_tunnel_token(bad_in)
     check(f"refused ({why}): {bad_in[:24]}…", v is None and why in (msg or ""), str(msg))
 check("no word of a refusal repeats the pasted token", all(FAKE[:30] not in (d.cf_tunnel_token(FAKE[:60])[1] or "") for _ in [0]))
-# ---- req 206: the Cloudflare API token's shape (dash makes the tunnel and fetches its token itself) ----
+# ---- req 206: the Cloudflare API token's shape (selfprivacy makes the tunnel and fetches its token itself) ----
 APITOK = "cfut_" + "TESTtokenAbCdEfGhIjKlMnOpQrStUvWxYz012345" + "a1B2c3"   # made up; in halves, so the scan stays quiet
 LEGACY = "TESTlegacy" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123"
 check("an API token (cfut_…, cfat_…) is taken as it is; so is one of the kind made before 2026 (40 characters)",
@@ -296,7 +296,7 @@ for rr, nn, setup, why in (("cloudflare", "nope", "usb-0a", "no make-reachable e
     check(f"--reach {rr} --name {nn} on {setup} is refused ({why})", t3 is None and why in o.getvalue(), o.getvalue())
 full = d.reach_cmd_full("reach.cloudflare-buy", "usb-0a", "198.51.100.7", [f"KEY={kp}", "DOMAIN=example.org", f"CF_TUNNEL_TOKEN={FAKE}", f"CF_API_TOKEN={APITOK}"])
 check("the make-reachable run's written-out command: its setup, the found address, the key, the domain — never the token",
-      full == f"./dash run reach.cloudflare-buy --on usb-0a --ip 198.51.100.7 --key {kp} --env DOMAIN=example.org", full)
+      full == f"./selfprivacy run reach.cloudflare-buy --on usb-0a --ip 198.51.100.7 --key {kp} --env DOMAIN=example.org", full)
 red = d.redact_cmdline(f"x --cf-tunnel-token {FAKE} --env CF_TUNNEL_TOKEN={FAKE} {FAKE}")
 check("a tunnel token is redacted wherever it shows (flag, env, bare)", FAKE not in red and FAKE[:20] not in red, red)
 red = d.redact_cmdline(f"x --env CF_API_TOKEN={APITOK} {APITOK}")
@@ -381,12 +381,12 @@ try:
           not any(kv.startswith("SP_IMAGE_NEEDS") for kv in i_k.get("extra_env") or []), str([kv.split("=")[0] for kv in i_k.get("extra_env") or []]))
     _logs = sorted(glob.glob(os.path.join(d.RUN_LOGS, "*.log")), key=os.path.getmtime)
     _log = open(_logs[-1]).read() if _logs else ""
-    check("…and dash says so in the run's log (req 216: not on the screen), without the token", "the stick carries CF_TUNNEL_TOKEN to the server" in _log
+    check("…and selfprivacy says so in the run's log (req 216: not on the screen), without the token", "the stick carries CF_TUNNEL_TOKEN to the server" in _log
           and FAKE not in _log and APITOK not in _log, _log[:400])
     check("…the route runs on the server the chain found, with the install's key, the domain and the token",
           r_k.get("ip") == "198.51.100.7" and r_k.get("method") == "usb-0a" and f"KEY={kp}" in r_k.get("extra_env", []) and f"CF_TUNNEL_TOKEN={FAKE}" in r_k.get("extra_env", []), str(r_k))
-    check("…recorded with its written-out command, without the token", r_k.get("cmd_full", "").startswith("./dash run reach.cloudflare-buy --on usb-0a --ip 198.51.100.7") and FAKE not in r_k.get("cmd_full", ""), r_k.get("cmd_full"))
-    check("…and neither token is anywhere in what dash printed", FAKE not in o and FAKE[:20] not in o and APITOK not in o and APITOK[:12] not in o)
+    check("…recorded with its written-out command, without the token", r_k.get("cmd_full", "").startswith("./selfprivacy run reach.cloudflare-buy --on usb-0a --ip 198.51.100.7") and FAKE not in r_k.get("cmd_full", ""), r_k.get("cmd_full"))
+    check("…and neither token is anywhere in what selfprivacy printed", FAKE not in o and FAKE[:20] not in o and APITOK not in o and APITOK[:12] not in o)
     check("…nor the API token in what the route got", not any(kv.startswith("CF_API_TOKEN=") for kv in r_k.get("extra_env", [])), str(r_k.get("extra_env")))
     check("…and before anything was asked or run, the settings at Cloudflare and the registrar were looked at (req 196)", CF_LOOKS == [("example.org", [], 0)], str(CF_LOOKS))
     CF_READY = False
@@ -399,7 +399,7 @@ try:
     check("req 206: a set-up that stops (a ✗, or a no) stops the run: nothing run, the stick not written", calls_run == [] and len(CF_SETUPS) == n_setups + 1, str(calls_run))
     CF_SETUP_OK = True
     o = run(status="fail")
-    check("a failed install runs no route, and says the command to run once it is installed", [c[0] for c in calls_run] == ["install.usb-0a"] and "./dash run reach.cloudflare-buy --on usb-0a --ip <BOX_LAN_IP>" in o, o[-300:])
+    check("a failed install runs no route, and says the command to run once it is installed", [c[0] for c in calls_run] == ["install.usb-0a"] and "./selfprivacy run reach.cloudflare-buy --on usb-0a --ip <BOX_LAN_IP>" in o, o[-300:])
     o = run(found=False)
     check("no address reported → no route, the command to run instead", [c[0] for c in calls_run] == ["install.usb-0a"] and "<BOX_LAN_IP>" in o and FAKE not in o, o[-300:])
     # req 193: with a wifi, its password is asked too (hidden) and goes to the install's chain; neither secret is printed
@@ -412,7 +412,7 @@ try:
     check("a wifi install asks the wifi's password too; the chain gets the wifi, its password and the token (all for the stick)",
           i_id == "install.usb-0d" and "WIFI_SSID=HomeWifi" in ie and "WIFI_PSK=wifi-pass-123" in ie and f"CF_TUNNEL_TOKEN={FAKE}" in ie, str([kv.split("=")[0] for kv in ie]))
     check("…the route gets the token but not the wifi's password", f"CF_TUNNEL_TOKEN={FAKE}" in r_k.get("extra_env", []) and not any(kv.startswith("WIFI_PSK=") for kv in r_k.get("extra_env", [])), str(r_k.get("extra_env")))
-    check("…and neither secret is in what dash printed", "wifi-pass-123" not in o and FAKE not in o, o[-300:])
+    check("…and neither secret is in what selfprivacy printed", "wifi-pass-123" not in o and FAKE not in o, o[-300:])
     prep = prep_plain
 finally:
     d.run_entry, d.install_run_prep, getpass.getpass, sys.stdin, d.cloudflare_first, d.cloudflare_setup = saved
@@ -587,7 +587,7 @@ full = r["cmd_full"] if r else ""
 check("the full command of a USB install names the wifi, the disk, the database and the route",
       all(t in full for t in ("--wifi HomeWifi", "--disk only", "--keepass /home/me/secrets.kdbx", "--reach cloudflare --name buy")), full)
 check("…and no secret: not the wifi's password, not the token, not even their names", all(t not in full for t in ("wifi-pass-123", FAKE, APITOK, "WIFI_PSK", "CF_TUNNEL_TOKEN", "CF_API_TOKEN", "redacted")), full)
-check("the secrets dash never prints, logs or records are named in one place", {"CF_TUNNEL_TOKEN", "CF_API_TOKEN", "WIFI_PSK", "API_TOKEN", "SP_KEEPASS_PASSWORD"} <= set(d.SECRET_ENV))
+check("the secrets selfprivacy never prints, logs or records are named in one place", {"CF_TUNNEL_TOKEN", "CF_API_TOKEN", "WIFI_PSK", "API_TOKEN", "SP_KEEPASS_PASSWORD"} <= set(d.SECRET_ENV))
 check("usb-0c's line names its setup (the default with --wifi is usb-0d)", (d.entry_by_id(cat, "install.usb").get("wifi_args_by_setup") or {}).get("usb-0c") == " --on usb-0c --wifi <SSID>")
 # ---- a long step's progress: one bar on a terminal, a line at every tenth elsewhere and in the log ----
 class Out(io.StringIO):
@@ -745,7 +745,7 @@ check("…so the step's own early check has nothing to refuse (no checkout looke
       d.entry_state(RCB, [], setup="usb-0d") == ({}, [], [], [])
       and d.checks_first(types.SimpleNamespace(to_usb=None, env=[], ids=["reach.cloudflare-buy"], on="usb-0d", allow_dirty=False), cat,
                          out=lines.append) is True)
-src = open(os.path.join(d.ROOT, "dash"), encoding="utf-8").read()
+src = open(os.path.join(d.ROOT, "selfprivacy"), encoding="utf-8").read()
 check("…run_entry: the old 'stale-box' refusal is gone; a changed server is refused as server-changed (forced: flagged), the looks recorded (box_newer)",
       "stale-box{OFF}" not in src and "server-changed{OFF}" in src and 'f.append("server-changed")' in src and 'base["box_newer"]' in src
       and "state_refusals(entry[\"id\"], _g_behind, _g_dirty, _g_drift, _g_pins)" in src)
@@ -773,8 +773,8 @@ with tempfile.TemporaryDirectory() as g:      # github_side on a real checkout w
 #      the stick (the server joins with it at its first start), the token never ====
 def tsk(kind):      # a made-up key of Tailscale's shape, put together here: no line of this file holds the shape of a real one
     return "tskey-" + (kind + "-" if kind else "") + "kTESTtest1" + "CNTRL-" + "a1B2c3D4e5F6g7H8" * 2
-TSK = tsk("auth")          # the server's one-time auth key — the one dash makes now
-TOK = tsk("api")           # your API access token — the one dash asks
+TSK = tsk("auth")          # the server's one-time auth key — the one selfprivacy makes now
+TOK = tsk("api")           # your API access token — the one selfprivacy asks
 TSE = d.entry_by_id(cat, "reach.tailscale")
 TSA = (TSE.get("asks") or [{}])[0]
 check("the catalog's reach.tailscale asks for TAILSCALE_API_TOKEN — checked as an API access token, kept off the stick, with its KeePass entry",
@@ -785,9 +785,9 @@ check("…it says what the token does, where it is made, that it stays on this c
       and not TSA.get("blank") and "run out" in TSA.get("once", ""))
 check("…and neither its command, its line in the matrix nor its how-to puts a key or the token on a command line",
       all(x not in TSE[k] for x in ("TAILSCALE_AUTHKEY", "TAILSCALE_API_TOKEN", "--auth", "tskey-api-k") for k in ("cmd", "cmd_template", "run")), TSE["cmd_template"])
-check("…the how-to shows the one line of a USB install", "./dash run install --to-usb <USB_STICK_PATH> --domain selfprivacy.box --reach tailscale" in TSE["run"])
-check("the token and the auth key are secrets dash never prints, logs or records", {"TAILSCALE_AUTHKEY", "TAILSCALE_API_TOKEN"} <= set(d.SECRET_ENV))
-# ---- the auth key's shape (dash checks the key Tailscale's API made, before it hands it on) ----
+check("…the how-to shows the one line of a USB install", "./selfprivacy install --to-usb <USB_STICK_PATH> --domain selfprivacy.box --reach tailscale" in TSE["run"])
+check("the token and the auth key are secrets selfprivacy never prints, logs or records", {"TAILSCALE_AUTHKEY", "TAILSCALE_API_TOKEN"} <= set(d.SECRET_ENV))
+# ---- the auth key's shape (selfprivacy checks the key Tailscale's API made, before it hands it on) ----
 check("an auth key is taken as it is", d.ts_authkey(TSK) == (TSK, None) and d.ts_authkey(f"  {TSK}\n") == (TSK, None))
 check("the whole command Tailscale shows is cut down to its key", d.ts_authkey(f"tailscale up --auth-key={TSK}") == (TSK, None))
 for bad_in, why in ((tsk("api"), "an API access token"), (TSK[:30], "not one whole auth key"), ("", "nothing was given")):
@@ -796,7 +796,7 @@ for bad_in, why in ((tsk("api"), "an API access token"), (TSK[:30], "not one who
 # ---- the token's shape (whether Tailscale takes it, the set-up asks Tailscale) ----
 check("an API access token is taken as it is, or cut out of what was pasted with it", d.ts_apitoken(TOK) == (TOK, None) and d.ts_apitoken(f"  {TOK}\n") == (TOK, None)
       and d.ts_apitoken(f'curl -u "{TOK}:" https://api.tailscale.com/api/v2/tailnet/-/devices') == (TOK, None))
-for bad_in, why in ((TSK, "dash makes the server's auth key itself"), (tsk("client"), "an OAuth client's secret"), (TOK[:30], "not one whole API access token"),
+for bad_in, why in ((TSK, "selfprivacy makes the server's auth key itself"), (tsk("client"), "an OAuth client's secret"), (TOK[:30], "not one whole API access token"),
                     (TOK + "-more", "not one whole API access token"), ("tskey-api-", "only letters, digits and dashes"), ("hello world", "no tskey-"),
                     ("", "nothing was given"), (FAKE, "no tskey-")):
     v, msg = d.ts_apitoken(bad_in)
@@ -809,8 +809,8 @@ answers = ["not a key", TSK, TOK]
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     env = d.ask_secrets(TSE, ["KEY=/k"], ask_secret=lambda p: answers.pop(0), isatty=True, fresh=True)
-check("a wrong paste re-asks (an auth key pasted: dash makes that one now), the right one is kept", env == ["KEY=/k", f"TAILSCALE_API_TOKEN={TOK}"] and answers == []
-      and "dash makes the server's auth key itself" in out.getvalue(), out.getvalue())
+check("a wrong paste re-asks (an auth key pasted: selfprivacy makes that one now), the right one is kept", env == ["KEY=/k", f"TAILSCALE_API_TOKEN={TOK}"] and answers == []
+      and "selfprivacy makes the server's auth key itself" in out.getvalue(), out.getvalue())
 check("…the terminal shows its length, never the token; before the question: what it does", TOK not in out.getvalue() and "a1B2c3D4" not in out.getvalue()
       and f"{len(TOK)} characters" in out.getvalue() and "Your Tailscale API access token" in out.getvalue(), out.getvalue())
 with contextlib.redirect_stdout(io.StringIO()):
@@ -862,7 +862,7 @@ r = d.tailscale_setup(ua, TSE, [f"TAILSCALE_API_TOKEN={TOK}"], fresh=True, run=t
 txt = d.strip_ansi("\n".join(o))
 check("a set-up with something to put right stops the run: no key made, the stick not written, the line to run again",
       r is None and TSMINT == [] and d._TS_MINTED == [] and "/dev/sdz not written, no disk erased" in txt
-      and "./dash run install --to-usb /dev/sdz --domain selfprivacy.box --reach tailscale" in txt, txt)
+      and "./selfprivacy install --to-usb /dev/sdz --domain selfprivacy.box --reach tailscale" in txt, txt)
 o = []
 r = d.tailscale_setup(ua, TSE, [f"TAILSCALE_API_TOKEN={TOK}"], fresh=True, run=ts_run(0), mint=ts_mint(1, ""), out=o.append)
 check("no key from the API: the run stops, with Tailscale's words", r is None and "HTTP 403" in "\n".join(o) and d._TS_MINTED == [], "\n".join(o))
@@ -872,7 +872,7 @@ check("the step on its own: set up without --fresh (a machine named selfprivacy 
       and TSRUN[0][0][2:] == ["setup"], str(TSRUN))
 d._TS_MINTED.clear()
 check("an entry without api_setup: its env as it was", d.tailscale_setup(ua, d.entry_by_id(cat, "reach.cloudflare-trycf"), ["X=1"], fresh=True, run=never, mint=never) == ["X=1"])
-# ---- req 206: one door for the route's company's API; dash's cloudflare_setup with its tool stood in for ----
+# ---- req 206: one door for the route's company's API; selfprivacy's cloudflare_setup with its tool stood in for ----
 _seen = []
 _saved_api = (d.cloudflare_setup, d.tailscale_setup)
 d.cloudflare_setup = lambda a, e, env, fresh, **k: _seen.append(("cloudflare", e["id"], fresh)) or env
@@ -909,7 +909,7 @@ for what, args_ in (("setup says ✗ (or you said no)", (1, 0, FAKE, ())), ("no 
                            argv=["run", "install", "--to-usb", "/dev/sdz", "--domain", "example.org", "--reach", "cloudflare", "--name", "buy"])
     txt = d.strip_ansi("\n".join(o))
     check(f"cloudflare_setup, {what}: None — the run stops before the stick is written", r is None and (("/dev/sdz not written" in txt
-          and "./dash run install --to-usb /dev/sdz --domain example.org --reach cloudflare --name buy" in txt) or "could not be fetched" in txt), txt)
+          and "./selfprivacy install --to-usb /dev/sdz --domain example.org --reach cloudflare --name buy" in txt) or "could not be fetched" in txt), txt)
 calls, run_, fetch, look_ = cf_tools(0, 0, FAKE, ())
 d.cloudflare_setup(types.SimpleNamespace(to_usb=None, domain=None), CFE, ["DOMAIN=example.net", f"CF_API_TOKEN={APITOK}"], fresh=False, run=run_, fetch=fetch, look=look_, out=lambda x: None)
 check("the step on its own: setup without --fresh (the server's tunnel is kept), the domain from --env DOMAIN", calls[0][1] == ["setup", "--domain", "example.net"], str(calls))
@@ -927,10 +927,10 @@ o = io.StringIO()
 with contextlib.redirect_stdout(o):
     t3 = d.install_reach_prep(reach_args("tailscale", None), {**prep_ts, "on": "cable-0a"}, cat, ask_secret=never, isatty=True)
 check("--reach tailscale on a cable install is refused, with the route's own line for afterwards (no domain of yours: Tailscale names the server)",
-      t3 is None and "./dash run reach.tailscale --on cable-0a --ip <BOX_LAN_IP> --key <SSH_KEY>" in o.getvalue() and "DOMAIN" not in o.getvalue(), o.getvalue())
+      t3 is None and "./selfprivacy run reach.tailscale --on cable-0a --ip <BOX_LAN_IP> --key <SSH_KEY>" in o.getvalue() and "DOMAIN" not in o.getvalue(), o.getvalue())
 full = d.reach_cmd_full("reach.tailscale", "usb-0a", "198.51.100.7", [f"KEY={kp}", f"TAILSCALE_AUTHKEY={TSK}", f"TAILSCALE_API_TOKEN={TOK}"])
-check("the make-reachable run's written-out command: its setup, the found address, the key — never the auth key dash made, never the token",
-      full == f"./dash run reach.tailscale --on usb-0a --ip 198.51.100.7 --key {kp}", full)
+check("the make-reachable run's written-out command: its setup, the found address, the key — never the auth key selfprivacy made, never the token",
+      full == f"./selfprivacy run reach.tailscale --on usb-0a --ip 198.51.100.7 --key {kp}", full)
 check("an install line's plan with --reach tailscale: the install, then reach.tailscale",
       [e["id"] for e, _ in d.run_plan(types.SimpleNamespace(to_usb="/dev/sdz", domain="selfprivacy.box", wifi="HomeWifi", on=None, env=[], reach="tailscale", name=None, ids=["install"]), cat)]
       == ["install.usb-0d", "reach.tailscale"])
@@ -981,22 +981,22 @@ try:
     check("…req 193: the install's chain gets the server's one-time key (the stick carries it), never the token",
           f"TAILSCALE_AUTHKEY={TSK}" in (i_k.get("extra_env") or []) and not any("TAILSCALE_API_TOKEN" in kv or TOK in kv for kv in i_k.get("extra_env") or []),
           str([kv.split("=")[0] for kv in i_k.get("extra_env") or []]))
-    check("…and the app's API token, made by dash (64 hex): the stick carries that too",
+    check("…and the app's API token, made by selfprivacy (64 hex): the stick carries that too",
           any(__import__("re").fullmatch(r"API_TOKEN=[0-9a-f]{64}", kv) for kv in i_k.get("extra_env") or []), str([kv.split("=")[0] for kv in i_k.get("extra_env") or []]))
     check("…the chain is told what the image must carry for this route — the Tailscale service and its first-start join — and looks before it writes the stick (req 203)",
           "SP_IMAGE_NEEDS=nixos/sp-tailscale.nix,nixos/sp-tailscale-join.sh" in (i_k.get("extra_env") or []) and "SP_IMAGE_NEEDS_FOR=reach.tailscale" in (i_k.get("extra_env") or []),
           str([kv for kv in i_k.get("extra_env") or [] if kv.startswith("SP_IMAGE")]))
     _logs = sorted(glob.glob(os.path.join(d.RUN_LOGS, "*.log")), key=os.path.getmtime)
     _log = open(_logs[-1]).read() if _logs else ""
-    check("…and dash says so in the run's log (the stick carries the key), and no longer that a key waits in this run's memory",
+    check("…and selfprivacy says so in the run's log (the stick carries the key), and no longer that a key waits in this run's memory",
           "the stick carries TAILSCALE_AUTHKEY to the server" in _log + o and "is not put on the stick" not in _log + o and TSK not in _log, (_log + o)[:900])
     check("…the install without --reach (it is the next run's) and without the guided finish", i_k.get("reach") is None and i_k.get("finish") is False, str(i_k.get("reach")))
     check("…the route runs on the server the chain found, with the install's key — only to look (SP_TS_ON_STICK): neither the key nor the token goes over SSH",
           r_k.get("ip") == "198.51.100.7" and r_k.get("method") == "usb-0a" and f"KEY={kp}" in r_k.get("extra_env", []) and "SP_TS_ON_STICK=1" in r_k.get("extra_env", [])
           and not any(kv.startswith(("TAILSCALE_API_TOKEN=", "TAILSCALE_AUTHKEY=")) for kv in r_k.get("extra_env", [])), str([kv.split("=")[0] for kv in r_k.get("extra_env") or []]))
-    check("…recorded with its written-out command, without the key or the token", r_k.get("cmd_full", "").startswith("./dash run reach.tailscale --on usb-0a --ip 198.51.100.7")
+    check("…recorded with its written-out command, without the key or the token", r_k.get("cmd_full", "").startswith("./selfprivacy run reach.tailscale --on usb-0a --ip 198.51.100.7")
           and "tskey" not in r_k.get("cmd_full", "") and "TAILSCALE" not in r_k.get("cmd_full", ""), r_k.get("cmd_full"))
-    check("…and neither the key nor the token is in what dash printed", TSK not in o and TOK not in o and "a1B2c3D4" not in o)
+    check("…and neither the key nor the token is in what selfprivacy printed", TSK not in o and TOK not in o and "a1B2c3D4" not in o)
     TS_READY = False
     n = getpass_calls[0]; TS_SETUPS.clear()
     o = run_ts()
@@ -1009,7 +1009,7 @@ try:
     TS_SET_OK = True
     o = run_ts(status="fail")
     check("a failed install runs no route, and says the command to run once it is installed (the token is asked again there)",
-          [c[0] for c in calls_run] == ["install.usb-0a"] and "./dash run reach.tailscale --on usb-0a --ip <BOX_LAN_IP>" in o and "asked again" in o and TSK not in o, o[-300:])
+          [c[0] for c in calls_run] == ["install.usb-0a"] and "./selfprivacy run reach.tailscale --on usb-0a --ip <BOX_LAN_IP>" in o and "asked again" in o and TSK not in o, o[-300:])
     o = run_ts(found=False)
     check("no address reported → no route, the command to run instead", [c[0] for c in calls_run] == ["install.usb-0a"] and "<BOX_LAN_IP>" in o and TSK not in o, o[-300:])
     prep_ts_plain = prep_ts
@@ -1020,7 +1020,7 @@ try:
     check("a wifi install: the wifi's password is asked too and rides on the stick with the server's key — the token still does not",
           i_id == "install.usb-0d" and "WIFI_PSK=wifi-pass-123" in ie and f"TAILSCALE_AUTHKEY={TSK}" in ie and not any("TAILSCALE_API_TOKEN" in kv for kv in ie)
           and not any(kv.startswith(("WIFI_PSK=", "TAILSCALE_AUTHKEY=")) for kv in r_k.get("extra_env", [])), str(([kv.split("=")[0] for kv in ie], [kv.split("=")[0] for kv in r_k.get("extra_env") or []])))
-    check("…and no secret is in what dash printed", "wifi-pass-123" not in o and TSK not in o and TOK not in o, o[-300:])
+    check("…and no secret is in what selfprivacy printed", "wifi-pass-123" not in o and TSK not in o and TOK not in o, o[-300:])
     # req 193 + verify item 60: Direct IPv6 + DuckDNS — the DuckDNS token rides on the stick too; the server's own updater
     # (backend sp-duckdns.nix) uses it from its first start, and the route's step only looks (SP_DUCKDNS_ON_STICK)
     prep_ts = dict(prep_ts_plain, env=[kv if not kv.startswith("DOMAIN=") else "DOMAIN=yourname.duckdns.org" for kv in prep_ts_plain["env"]])
@@ -1038,7 +1038,7 @@ try:
           str(([kv.split("=")[0] for kv in re_], r_k.get("cmd_full"))))
     _logs = sorted(glob.glob(os.path.join(d.RUN_LOGS, "*.log")), key=os.path.getmtime)
     _log = open(_logs[-1]).read() if _logs else ""
-    check("…dash says the stick carries it; the token is in neither what dash printed nor the run's log",
+    check("…selfprivacy says the stick carries it; the token is in neither what selfprivacy printed nor the run's log",
           "DUCKDNS_TOKEN" in (_log + o) and "the stick carries" in (_log + o) and DDT not in o and DDT not in _log, (_log + o)[-600:])
     prep_ts = prep_ts_plain
 finally:
@@ -1102,7 +1102,7 @@ try:
     check("…the last step only looks (tools/check_backup.py) with the bucket and the server's key — the encryption key does not go along",
           (calls_run[-1][1].get("cmd") or "").startswith("python3 tools/check_backup.py") and "B2_SERVER_KEY=SERVERKEYmadeup" in be
           and not any(kv.startswith("SP_BACKUP_SECRET=") for kv in be), str((calls_run[-1][1].get("cmd"), [kv.split("=")[0] for kv in be])))
-    check("…and no secret in what dash printed", ENC not in o and "SERVERKEYmadeup" not in o and "APPKEY" not in o and TSK not in o, o[-400:])
+    check("…and no secret in what selfprivacy printed", ENC not in o and "SERVERKEYmadeup" not in o and "APPKEY" not in o and TSK not in o, o[-400:])
     check("…the server key is the server's once the chain found the installed server: not deleted when the run ends",
           not any(x[2] == "k1" for x in d._B2_MINTED), str(d._B2_MINTED))
 
@@ -1123,7 +1123,7 @@ try:
           [c[0] for c in calls_run][-1] == "backup.backblaze" and not any(x[2] == "k1" for x in d._B2_MINTED), str(d._B2_MINTED))
     o = line_again({"status": "fail", "exit_code": 1, "found": {"IP": "198.51.100.7"}})
     check("…an install that found its server but failed later (e.g. the tunnel): the look is not run, the key stays (the server has it), "
-          "and dash says the server switches its backups on by itself",
+          "and selfprivacy says the server switches its backups on by itself",
           [c[0] for c in calls_run] == ["install.usb-0a"] and not any(x[2] == "k1" for x in d._B2_MINTED)
           and "has the stick's Backblaze keys on its disk" in o and "--ip 198.51.100.7" in o, d.strip_ansi(o)[-500:])
     o = line_again({"status": "fail", "exit_code": 1})
@@ -1168,7 +1168,7 @@ _e2e = open(os.path.join(d.ROOT, "tools/e2e_install_usb.sh")).read()
 _said = [m.group(1) for m in _re.finditer(r'(?:^\s*|[;{|]\s*|then |else (?:echo; )?)say "([^"]*)"', _e2e, _re.M)]
 _said = [x.replace("${C_OK}✓${C_STEP}", "✓") for x in _said]
 _heads = [h for h in dict.fromkeys(d.CHAIN_HEADS + d.CHAIN_HEADS_NET + d.CHAIN_HEADS_TUNNEL) if not h.startswith("## ")]
-check("every heading the chain shows (its `say` lines) is one of dash's CHAIN_HEADS (a stick's, CHAIN_HEADS_NET over the network), and each of those is said",
+check("every heading the chain shows (its `say` lines) is one of selfprivacy's CHAIN_HEADS (a stick's, CHAIN_HEADS_NET over the network), and each of those is said",
       all(any(x.startswith(h) for h in _heads) for x in _said) and all(any(x.startswith(h) for x in _said) for h in _heads),
       [x for x in _said if not any(x.startswith(h) for h in _heads)] or [h for h in _heads if not any(x.startswith(h) for x in _said)])
 _inst = os.environ.get("SP_INSTALL_SH") or os.path.join(d.ENGINE_ROOT, "backend", "installer", "sp-install.sh")
@@ -1199,7 +1199,7 @@ _lib = os.path.join(d.ROOT, "tools/install_lib.sh")
 _r = _sp.run(["timeout", "20", "bash", "-c", f'. "{_lib}"; SP_PROGRESS_ALL=1; sp_countdown 2 "Waiting {{t}}"; '
               'x=$(f(){ sleep 0.1 & pids=($!); wait "${pids[@]}"; echo swept; }; f); sleep 2.5; sp_countdown_end; echo "$x"; '
               'SP_PROGRESS_ALL=; sp_countdown 2 quiet; echo "tick=${SP_TICK:-none}"'], capture_output=True, text=True)
-check("the chain's countdown: a '[sp-wait]' line a second under dash, down to 0; none without dash or a terminal",
+check("the chain's countdown: a '[sp-wait]' line a second under selfprivacy, down to 0; none without selfprivacy or a terminal",
       _r.stdout.splitlines() == ["[sp-wait] 2 2 Waiting {t}", "[sp-wait] 1 2 Waiting {t}", "[sp-wait] 0 2 Waiting {t}", "swept", "tick=none"],
       _r.stdout + _r.stderr)
 check("…the stick says it restarts: the chain stops following it and counts down 5 minutes to the installed server",
@@ -1237,7 +1237,7 @@ check("the folder first (its path pasted), then only the tag, typed after the na
       got == _want and _ASKED == ["   Folder for it (paste its path): ", "   selfprivacy_example_org_2026-12-12_"], (got, _ASKED))
 check("…short (the user, 2026-12-12: 'Way to verbose'): one line before the questions, the name not written out twice",
       said == "   All the server's passwords (its API token, its onion address, the keys this line asks) go into a KeePass database.", said)
-check("…no save window any more ('The gui annoyed me'): dash opens none", "save_dialog" not in open(path).read()
+check("…no save window any more ('The gui annoyed me'): selfprivacy opens none", "save_dialog" not in open(path).read()
       and "zenity" not in open(path).read() and "kdialog" not in open(path).read())
 got, said = _choose([_kt, "home.kdbx"])
 check("…the tag typed with .kdbx after it: the same name", got == _want, (got, said))
@@ -1325,7 +1325,7 @@ check("--over-cable enp0s31f6 --domain …: install.cable-0a, nothing asked (no 
       and e1.get("NETBOOT_FLAKE", "").endswith("#packages.x86_64-linux.netboot") and "ISO_FLAKE" not in e1 and "USB_DEV" not in e1
       and "MAC" not in e1 and "IP" not in e1 and calls == [kp] and e1.get("TARGET_DISK") == "only" and e1.get("FLAKE", "").startswith("github:"), str(e1))
 check("…every value written out: --over-cable enp0s31f6, the setup, --disk only, the key, the flakes",
-      r is not None and all(x in r["cmd_full"] for x in ("./dash run install.cable-0a --on cable-0a", "--over-cable enp0s31f6", "--domain yourname.duckdns.org",
+      r is not None and all(x in r["cmd_full"] for x in ("./selfprivacy run install.cable-0a --on cable-0a", "--over-cable enp0s31f6", "--domain yourname.duckdns.org",
                                                          "--disk only", f"--key {kp}", "--env INSTALL_VIA=cable", "--env NETBOOT_PORT=enp0s31f6",
                                                          "--env NETBOOT_FLAKE=github:")) and "--to-usb" not in r["cmd_full"], r and r["cmd_full"])
 c2 = A(); c2.__dict__.update(dict(c1.__dict__, over_cable=None, over_wifi="wlp0s20f3", wifi="HomeWifi", env=[]))
@@ -1355,8 +1355,8 @@ check("nothing done yet, in the line's words: a stick 'not written', the network
       and d.nothing_done(_line(to_usb=None)) == "nothing sent to the server")
 for _eid, _flag in (("install.cable", "--over-cable <NETWORK_PORT>"), ("install.wifi", "--over-wifi <WIFI_PORT>")):
     _e = next(x for x in cat["installs"] if x["id"] == _eid)
-    check(f"the catalog's {_eid}: the stick's chain, its line `./dash run install {_flag} --domain <YOUR_DOMAIN>` — no key, MAC, address or local flake",
-          _e["cmd"] == "tools/e2e_install_usb.sh" and _e["cmd_template"] == f"./dash run install {_flag} --domain <YOUR_DOMAIN>{{wifi}}"
+    check(f"the catalog's {_eid}: the stick's chain, its line `./selfprivacy install {_flag} --domain <YOUR_DOMAIN>` — no key, MAC, address or local flake",
+          _e["cmd"] == "tools/e2e_install_usb.sh" and _e["cmd_template"] == f"./selfprivacy install {_flag} --domain <YOUR_DOMAIN>{{wifi}}"
           and _e.get("wifi_args") == " --wifi <SSID>" and "--key" not in _e["cmd_template"]
           and not any(x in _e["cmd_template"] + _e["run"] for x in ("MAC", "--ip <", "PATH_TO_DEPLOY_FLAKE"))
           and [a["env"] for a in _e.get("asks") or []] == ["WIFI_PSK"], _e["cmd_template"])
@@ -1365,7 +1365,7 @@ _old = lambda ids, **kw: d.old_install_form(_line(**dict(dict(to_usb=None, ids=i
 _o = [_old(["install.cable-0a"], env=["MAC=00:11:22:33:44:55", "DOMAIN=x.org"]), _old(["install.cable-0b"]), _old(["install.wifi-0d"]),
       _old(["install.cable"]), _old(["install.lan-setup-0d"])]
 check("the old form (`run install.cable-0a --ip … --key … --env MAC=…`) is refused before anything runs, with the line that does it now "
-      "(the wifi a setup needs filled in; a legacy id too)", _o[0] and "./dash run install --over-cable <NETWORK_PORT> --domain <YOUR_DOMAIN>" in _o[0]
+      "(the wifi a setup needs filled in; a legacy id too)", _o[0] and "./selfprivacy install --over-cable <NETWORK_PORT> --domain <YOUR_DOMAIN>" in _o[0]
       and "--wifi" not in _o[0].split("\n")[0] and "--on cable-0b --wifi <SSID>" in _o[1] and "--over-wifi <WIFI_PORT>" in _o[2] and "--wifi <SSID>" in _o[2]
       and "--over-cable" in _o[3] and "--over-cable" in _o[4] and "--wifi <SSID>" in _o[4], _o)
 check("…but not a line, a stick's run, another run, or a test that hands the chain INSTALL_VIA itself",

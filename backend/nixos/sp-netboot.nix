@@ -1,12 +1,12 @@
 # The live installer started over the network (dev-dashboard verify item 58: the LAN-cable and wifi install lines, like the stick's
-# — req 190): the SAME installer as the stick's image (flake.nix: installerModules), booted by iPXE from dash on your computer
+# — req 190): the SAME installer as the stick's image (flake.nix: installerModules), booted by iPXE from selfprivacy on your computer
 # instead of from a stick. What a stick carries comes another way:
 #
-#   the install's public key   on the kernel command line, `sp.key=<the key line, base64>` (dash writes it into the boot script it
+#   the install's public key   on the kernel command line, `sp.key=<the key line, base64>` (selfprivacy writes it into the boot script it
 #                              serves, a fresh key for every install). It becomes /iso/sp/authorized_keys before sp-install-key runs,
 #                              so the live installer trusts that key only, exactly as on a stick. A network-booted installer NEVER
 #                              takes an empty password over SSH (the plain ISO does): without the key nobody gets in at all.
-#   /sp/domain, disk, …        not at boot: dash finds the computer that booted, connects with that key, shows you which one it is,
+#   /sp/domain, disk, …        not at boot: selfprivacy finds the computer that booted, connects with that key, shows you which one it is,
 #   + the credentials          and only then copies /sp's files and the credentials (/iso/sp/block, the stick's block as a file)
 #                              over SSH and starts the install (`systemctl start sp-autoinstall`). Until then this installer erases
 #                              nothing: started over the network by mistake, it only waits.
@@ -18,7 +18,7 @@ let
   cfg = config.spNetboot;
 in {
   options.spNetboot = {
-    enable = lib.mkEnableOption "the live installer started over the network by dash (key on the kernel command line)";
+    enable = lib.mkEnableOption "the live installer started over the network by selfprivacy (key on the kernel command line)";
     configSource = lib.mkOption {
       type = lib.types.path;
       description = "The backend flake the installer copies onto the new disk (what /iso/selfprivacy-config is on a stick).";
@@ -30,12 +30,12 @@ in {
       "d /iso 0755 root root -"
       "d /iso/sp 0700 root root -"
       "L+ /iso/selfprivacy-config - - - - ${cfg.configSource}"
-      # installer/sp-install.sh: started over the network — its words name the installer and dash's install line, never a stick
-      "f /iso/netboot 0644 root root - started over the network by dash"
+      # installer/sp-install.sh: started over the network — its words name the installer and selfprivacy's install line, never a stick
+      "f /iso/netboot 0644 root root - started over the network by selfprivacy"
     ];
 
     systemd.services.sp-netboot-key = {
-      description = "SelfPrivacy: the install key from the kernel command line (started over the network by dash)";
+      description = "SelfPrivacy: the install key from the kernel command line (started over the network by selfprivacy)";
       wantedBy = [ "multi-user.target" ];
       before = [ "sp-install-key.service" "sshd.service" ];
       after = [ "local-fs.target" "systemd-tmpfiles-setup.service" ];
@@ -80,7 +80,7 @@ in {
 
       =====================================================
       SelfPrivacy installer — started over the network
-      by dash on your computer. It waits for dash: dash
+      by selfprivacy on your computer. It waits for selfprivacy: selfprivacy
       shows you this computer, then sends what the
       install needs. Until then nothing is erased.
       =====================================================

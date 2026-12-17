@@ -15,7 +15,7 @@
 #                                             the file it came in: Tailscale and Backblaze (the real ones) refuse made-up keys, and
 #                                             the server says so (state=rejected / state=failed) at once; the DuckDNS updater keeps
 #                                             its token (root only) and, the name being example.org, sends nothing (state=failed). The app's API token is always the test's own
-#                                             (made here as dash makes it): the server must take it from the stick
+#                                             (made here as selfprivacy makes it): the server must take it from the stick
 #                             [--two-disks]   the VM has two internal disks: the stick is written for the serial number of the first
 #                                             (TARGET_DISK=<serial number>) and takes that one by itself, whatever its name is this start
 #                             [--screen-answer]  with --two-disks: the stick is told `only`, finds two disks and asks; nobody types at the
@@ -37,7 +37,7 @@
 #                                             Nextcloud's own (req 214) answer through the real Tor network from this computer
 #                             [--tag <name>]  names the VM and the work folder (default: the firmware), so two runs can go side by side
 #                             [--keep]        leave the VM and its disks (default: removed at the end)
-# Not through dash: no record is written. The domain is example.org, never yours. It takes 20 to 50 minutes and about 18 GB under
+# Not through selfprivacy: no record is written. The domain is example.org, never yours. It takes 20 to 50 minutes and about 18 GB under
 # ~/.cache/sp-usb-vm/<firmware>/ (images live on disk, not in /tmp).
 # The host-only network needs VirtualBox's DHCP server (VBoxManage list dhcpservers); the VM's first card is NAT (the internet).
 set -uo pipefail
@@ -68,7 +68,7 @@ DN='sd[a-z]'; [ -z "$NVME" ] || DN='nvme[0-9]n[0-9]'   # the internal disk's nam
 VM="sp-usb-test-$TAG"; WORK="$HOME/.cache/sp-usb-vm/$TAG"
 SSHO="-o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=6"
 FAKE_TOKEN="eyJhIjoidGVzdC1vbmx5IiwidCI6Im5vdC1hLXJlYWwtdHVubmVsIiwicyI6InRlc3Qtb25seS1ub3QtYS1zZWNyZXQifQ"   # {"a":"test-only","t":"not-a-real-tunnel","s":"test-only-not-a-secret"}
-APITOK=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')   # the app's API token, made as dash makes it (req 193: on the stick, always)
+APITOK=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')   # the app's API token, made as selfprivacy makes it (req 193: on the stick, always)
 FAKE_TSKEY="tskey-auth"-"kTEST0only-NotARealKey0madeUpForTheTest0"   # --creds: made up (in halves: the push scan stays quiet)
 FAKE_DDKEY="0000aaaa-0000-4000-8000-$(od -An -tx1 -N6 /dev/urandom | tr -d ' \n')"   # --creds: a made-up DuckDNS token
 FAKE_B2KEY="K000NotARealKeyMadeUpForTheTest0000"; FAKE_ENC="made-up-encryption-key-for-the-test-$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
@@ -132,7 +132,7 @@ t0=$(date +%s)
   export API_TOKEN="$APITOK"
   [ -z "$CREDS" ] || export TAILSCALE_AUTHKEY="$FAKE_TSKEY" SP_BACKUP_MODE=new B2_BUCKET_ID=0000test0only0bucket000 B2_BUCKET_NAME=sp-example-org-test \
     B2_SERVER_KEY_ID=000test0only0key0000000001 B2_SERVER_KEY="$FAKE_B2KEY" SP_BACKUP_SECRET="$FAKE_ENC" DUCKDNS_TOKEN="$FAKE_DDKEY"
-  [ -z "$NOTOR" ] || export TOR=off                                   # (dash: --no-tor, req 214)
+  [ -z "$NOTOR" ] || export TOR=off                                   # (selfprivacy: --no-tor, req 214)
   [ -z "$TWO" ] || [ -n "$SCREEN" ] || export TARGET_DISK="$SER1"     # (given before the server ever started: its 40 GB disk, by serial number — its name differs from start to start)
   exec bash "$HERE/e2e_install_usb.sh" ) > "$WORK/chain.log" 2>&1 < /dev/null &
 CH=$!

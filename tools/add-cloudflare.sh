@@ -32,10 +32,10 @@ set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/onion_lib.sh"    # sp_onion_way: the onion route — Tor, the second way in (req 209)
 
 PLAN=0; KEY=""; IP=""; METHOD=""; DOMAIN_KIND=""; DOMAIN=""; CF_MODE=""; NGROK_TOKEN=""
-CF_TUNNEL_TOKEN="${CF_TUNNEL_TOKEN:-}"   # req 192: the tunnel token comes in the environment (dash asks it hidden), never on a command line
+CF_TUNNEL_TOKEN="${CF_TUNNEL_TOKEN:-}"   # req 192: the tunnel token comes in the environment (selfprivacy asks it hidden), never on a command line
 PINGGY_TOKEN=""; LT_SUBDOMAIN=""; DOMAIN_SOURCE=""
-DUCKDNS_TOKEN="${DUCKDNS_TOKEN:-}"   # verify item 60: the DuckDNS token comes in the environment too (dash asks it hidden), never on a command line
-TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"   # req 198: the auth key comes in the environment too (dash asks it hidden), never on a command line
+DUCKDNS_TOKEN="${DUCKDNS_TOKEN:-}"   # verify item 60: the DuckDNS token comes in the environment too (selfprivacy asks it hidden), never on a command line
+TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"   # req 198: the auth key comes in the environment too (selfprivacy asks it hidden), never on a command line
 DEFAULT_DOMAIN=""; SETUP="${SP_SETUP:-cable-0a}"; EXPERT_MODE=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -69,13 +69,13 @@ fi
 
 # interactive = is a terminal attached at all (stdout may be captured in --plan, so test /dev/tty)
 INTERACTIVE=0; if { true >/dev/tty; } 2>/dev/null; then INTERACTIVE=1; fi
-# under `./dash run reach.<row>` every input is on the command line (req 172) and a prompt could not show
-# through dash's line-by-line relay — so never ask, fail fast on a missing value instead
+# under `./selfprivacy run reach.<row>` every input is on the command line (req 172) and a prompt could not show
+# through selfprivacy's line-by-line relay — so never ask, fail fast on a missing value instead
 [ "${SP_NONINTERACTIVE:-0}" = 1 ] && INTERACTIVE=0
 
 G=$'\e[32m'; C=$'\e[36m'; B=$'\e[1m'; R=$'\e[31m'; Y=$'\e[33m'; GR=$'\e[90m'; X=$'\e[0m'
-# req 217: run by dash in an install line (its run log, SP_RUN_LOG) the step shows the short version: what only repeats what the
-# install's own steps showed goes into the run's log ("[sp-detail] " lines — dash puts them there), and a heading shows only once a
+# req 217: run by selfprivacy in an install line (its run log, SP_RUN_LOG) the step shows the short version: what only repeats what the
+# install's own steps showed goes into the run's log ("[sp-detail] " lines — selfprivacy puts them there), and a heading shows only once a
 # line under it does (say_quiet). On its own, or in any other run, everything shows, as before.
 BRIEF=""; [ -n "${SP_RUN_LOG:-}" ] && BRIEF=1
 HEAD=""   # a heading said with say_quiet that has not shown yet
@@ -107,7 +107,7 @@ putfile(){ ssh $SSHO "root@$IP" "cat > '$1'"; }
 NIXX="nix --extra-experimental-features 'nix-command flakes'"
 SUBS=(api auth cloud git matrix meet)   # auth: Kanidm, the logins of Nextcloud and the app's users (req 207)
 # Any step that leaves the route NOT working records why; the script then exits non-zero at the end, so a
-# `./dash run reach.<row>` (or finish_box_setup's step 8) never records a half-applied route as a success.
+# `./selfprivacy run reach.<row>` (or finish_box_setup's step 8) never records a half-applied route as a success.
 APPLY_FAILED=""
 fail_later(){ APPLY_FAILED="${APPLY_FAILED:+$APPLY_FAILED; }$1"; }
 
@@ -363,11 +363,11 @@ _appdir(){ local root d; root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev
     [ -f "$d/pubspec.yaml" ] && { echo "$d"; return; }; done; }
 print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
   # The token is printed as a command that READS it over SSH, never as its value (it would land in the
-  # terminal transcript and in a dash run log, which ./dash publish commits).
+  # terminal transcript and in a selfprivacy run log, which ./dash publish commits).
   tok=$(token_cmd "$k" "$IP")
   if [ "${SP_APP_AT_END:-}" = 1 ]; then
-    # Run by dash: the app's commands (this computer, then the phone's .apk) are the last lines of the whole run, after the
-    # install's and this step's results (req 201) — dash takes this line, shows it nowhere and records it nowhere.
+    # Run by selfprivacy: the app's commands (this computer, then the phone's .apk) are the last lines of the whole run, after the
+    # install's and this step's results (req 201) — selfprivacy takes this line, shows it nowhere and records it nowhere.
     # req 217: … and so is the integration test's command — the line carries what it needs (setup=, then l3=run|report and the
     # matrix row's flags, or l3=none)
     local cfn0=0 l3=none r=""; [ "$CF_MODE" = named ] && cfn0=1
@@ -378,25 +378,25 @@ print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
     printf '[dash-app] host=%s apex=1 ip=%s key=%s setup=%s l3=%s%s\n' "$host" "$IP" "$k" "$SETUP" "$l3" "$r"
     return 0
   else
-    # Lead with the `./dash app` command (works from anywhere; all args explicit) — that's the launcher.
-    msg ""; msg "${GR}Open the app from anywhere (run from your installer (Manager) checkout; the token is read from the box over SSH on its LAN — elsewhere paste it from your password manager):${X}"
-    msg "   ${B}./dash app --domain $host --apex --token $tok${X}"
+    # Lead with the `./selfprivacy app` command (works from anywhere; all args explicit) — that's the launcher.
+    msg ""; msg "${GR}Open the app from anywhere (run from your installer's checkout, selfprivacy-installer; the token is read from the box over SSH on its LAN — elsewhere paste it from your password manager):${X}"
+    msg "   ${B}./selfprivacy app --domain $host --apex --token $tok${X}"
     if [ -n "$app" ]; then
-      msg "${GR}   …or directly, without ./dash (from the Flutter app dir):${X}"
+      msg "${GR}   …or directly, without ./selfprivacy (from the Flutter app dir):${X}"
       msg "   ${B}cd $app && flutter run -d linux --dart-define=HTTPS_DOMAIN=$host --dart-define=HTTPS_APEX=1 --dart-define=API_TOKEN=$tok${X}"
     fi
     msg "${GR}Build the app for an Android phone (an .apk that talks to the same server; it says how to put it on the phone):${X}"
-    msg "   ${B}./dash apk --domain $host --apex --token $tok${X}"
+    msg "   ${B}./selfprivacy apk --domain $host --apex --token $tok${X}"
   fi
   # The matching matrix row = the setup diagram's Reach (+ Name) for this method (tools/net_lib.sh reach_args).
   local cfn=0 where=above; [ "$CF_MODE" = named ] && cfn=1; [ "${SP_APP_AT_END:-}" = 1 ] && where="at the end of this run"
   if ! reach_in_diagram "$METHOD"; then
-    msg "${GR}($METHOD has no view in the setup diagram, so no test-matrix row — use the ./dash app command $where.)${X}"
+    msg "${GR}($METHOD has no view in the setup diagram, so no test-matrix row — use the ./selfprivacy app command $where.)${X}"
   elif reach_l3_wired "$METHOD" "$cfn"; then
     msg "${GR}Integration test:${X}"
     msg "   ${B}./dash run L3.connect.desktop --on $SETUP $(reach_args "$METHOD" "$cfn" "$DOMAIN") --ip $IP --key $k --token $tok${X}"
   else
-    msg "${GR}Integration test: dash has no automated L3 over a one-hostname tunnel yet — drive the app with the ./dash app command $where, then log it:${X}"
+    msg "${GR}Integration test: selfprivacy has no automated L3 over a one-hostname tunnel yet — drive the app with the ./selfprivacy app command $where, then log it:${X}"
     msg "   ${B}./dash report L3.connect.desktop --status <pass|fail> --duration <seconds> --on $SETUP $(reach_args "$METHOD" "$cfn" "$DOMAIN") --ip $IP --key $k${X}"
   fi; }
 # WAIT until the box actually answers over the PUBLIC internet — "serving on the box" is not the same as
@@ -405,7 +405,7 @@ print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
 # progress and a generous ceiling, so a non-technical user just waits and never debugs DNS. (req 149)
 # Returns 0 when reachable, 1 on timeout. SP_REACH_TIMEOUT overrides the ceiling (seconds; default 600).
 wait_reachable(){ local host="$1" path="${2:-/}" t0=$SECONDS ceil=$(( SECONDS + ${SP_REACH_TIMEOUT:-600} )) n=0 code reason wait=10 most
-  # req 217: under a heading of its own (numbered on from the install's steps when dash gives SP_STEP), one line a look
+  # req 217: under a heading of its own (numbered on from the install's steps when selfprivacy gives SP_STEP), one line a look
   most=$(( ${SP_REACH_TIMEOUT:-600} >= 120 ? ${SP_REACH_TIMEOUT:-600} / 60 : 0 )); [ "$most" -gt 0 ] && most="$most minutes" || most="${SP_REACH_TIMEOUT:-600} s"
   say "${SP_STEP:+$SP_STEP. }Verify ${host#api.} is reachable from the internet (max $most)"
   detail "${GR}   A brand-new address can take a few minutes to go live — this is automatic, just wait.${X}"
@@ -430,7 +430,7 @@ wait_reachable(){ local host="$1" path="${2:-/}" t0=$SECONDS ceil=$(( SECONDS + 
     sleep "$wait"; [ "$wait" -lt 30 ] && wait=$((wait+5))
   done; }
 
-# Under `./dash run reach.<row>` (non-interactive) a route only counts once the API answers from the public
+# Under `./selfprivacy run reach.<row>` (non-interactive) a route only counts once the API answers from the public
 # internet on the same endpoint the install verifier checks — printed instructions or a started service are not proof
 # (req 130). Interactive runs keep their guided flow.
 prove_public(){ [ "$INTERACTIVE" = 1 ] && return 0   # $2 (optional) = what to check when it isn't reachable
@@ -450,7 +450,7 @@ case "$METHOD" in
       # the tunnel once in the Cloudflare Zero Trust dashboard (on your laptop) and paste its connector
       # TOKEN here; we install cloudflared on the box and run it with that token, all over SSH.
       if [ -z "$CF_TUNNEL_TOKEN" ] && [ "$INTERACTIVE" = 1 ]; then   # asked hidden (req 192), re-asked until given (req 142)
-        msg "${GR}(run through dash, this step makes the tunnel, its routes and its token itself, with ONE Cloudflare API token: req 206)${X}"
+        msg "${GR}(run through selfprivacy, this step makes the tunnel, its routes and its token itself, with ONE Cloudflare API token: req 206)${X}"
         while :; do CF_TUNNEL_TOKEN=$(ask_secret "Cloudflare tunnel token (dash.cloudflare.com ▸ Networking ▸ Tunnels ▸ Create a tunnel ▸ the install command's eyJ… part; hidden): ")
           [ -n "$CF_TUNNEL_TOKEN" ] && break; msg "${Y}  this can't be empty — paste the token (Ctrl-C aborts)${X}"; done
       fi
@@ -538,7 +538,7 @@ case "$METHOD" in
       msg "  Install it again from a stick made now — the same line: that image has the service, and it starts with the server."
       exit 1
     fi
-    # req 193: on a USB-stick install the stick carried the server's one-time key (SP_TS_ON_STICK=1, dash): the server joined your
+    # req 193: on a USB-stick install the stick carried the server's one-time key (SP_TS_ON_STICK=1, selfprivacy): the server joined your
     # tailnet by itself at its first start and switched Funnel on (the backend's selfprivacy-tailscale-join) — this step only looks.
     # It waits for that service to be done, and shows what it did (/var/lib/selfprivacy/tailscale-join: never a secret).
     if [ "${SP_TS_ON_STICK:-}" = 1 ]; then
@@ -555,8 +555,8 @@ case "$METHOD" in
         needs-approval) msg "${Y}the server joined your tailnet, and waits for your approval${X}" ;;
         *) msg "${R}the server did not join your tailnet with the stick's key${X}${_jst:+ ($_jst)}${_jwhy:+: $_jwhy}"
            msg "  ${GR}(ssh -i $KEY root@$IP journalctl -u selfprivacy-tailscale-join)${X}"
-           msg "  Join it with a new key — dash makes it through your API token and hands it to the server over SSH:"
-           msg "    ./dash run reach.tailscale --on ${SETUP:-<SETUP>} --ip $IP --key $KEY"
+           msg "  Join it with a new key — selfprivacy makes it through your API token and hands it to the server over SSH:"
+           msg "    ./selfprivacy run reach.tailscale --on ${SETUP:-<SETUP>} --ip $IP --key $KEY"
            exit 1 ;;
       esac
     fi
@@ -586,7 +586,7 @@ case "$METHOD" in
       msg "  Your tailnet has device approval switched on, and this auth key was not made ${B}Pre-approved${X}."
       msg "  Approve the server: ${C}https://login.tailscale.com/admin/machines${X} ▸ the machine with the badge ${B}Needs approval${X} ▸ its menu ▸ ${B}Approve${X}"
       if [ "$INTERACTIVE" != 1 ]; then
-        msg "${Y}Then run this step again (the server is registered: the key dash makes for that run goes unused).${X}"; exit 3
+        msg "${Y}Then run this step again (the server is registered: the key selfprivacy makes for that run goes unused).${X}"; exit 3
       fi
       while [ "$(ts_state)" = NeedsMachineAuth ]; do ask "  ▸ press ENTER once you've approved it: " >/dev/null; done
     }
@@ -605,9 +605,9 @@ case "$METHOD" in
         msg "     ${Y}A key works ONLY ONCE — generate a NEW one for every box you set up.${X} ${GR}(Tick ${X}${B}Reusable${X}${GR} when generating if you'll set up several.)${X}"
         msg ""
       fi
-      if [ -z "$TAILSCALE_AUTHKEY" ] && [ "$INTERACTIVE" != 1 ]; then   # req 198: under dash the key's question may be left blank — right only for a server that has joined
+      if [ -z "$TAILSCALE_AUTHKEY" ] && [ "$INTERACTIVE" != 1 ]; then   # req 198: under selfprivacy the key's question may be left blank — right only for a server that has joined
         msg "${R}The server is not in your tailnet yet, and no Tailscale auth key was given.${X}"
-        msg "  Run this step again through dash: with your API access token it makes the server's one-time key itself (req 202)."
+        msg "  Run this step again through selfprivacy: with your API access token it makes the server's one-time key itself (req 202)."
         exit 2
       fi
       while :; do
@@ -642,7 +642,7 @@ case "$METHOD" in
           msg "  ${GR}• See the real reason on the box: ${X}${GR}ssh root@$IP journalctl -u selfprivacy-tailscaled -n 20${X}"
         fi
         if [ "$INTERACTIVE" != 1 ]; then
-          msg "${Y}Put the above right and run this step again — dash makes a NEW auth key for it (the install is not repeated).${X}"; exit 1
+          msg "${Y}Put the above right and run this step again — selfprivacy makes a NEW auth key for it (the install is not repeated).${X}"; exit 1
         fi
         msg ""
         TAILSCALE_AUTHKEY=""   # wipe the key and re-prompt in place
@@ -679,7 +679,7 @@ case "$METHOD" in
       msg "  ${B}2.${X} Delete ${B}ALL${X} machines named ${B}selfprivacy${X} / ${B}selfprivacy-N${X} — ${B}including this ${C}$TSLABEL${X} (row menu → ${B}Delete${X})."
       msg "     ${GR}A brand-new Tailscale account has none of these; only repeated re-installs create them.${X}"
       if [ "$INTERACTIVE" != 1 ]; then
-        msg "${Y}Delete them all at the link above, then run this step again — dash makes a NEW auth key for it (the one just used is spent; the install is not repeated).${X}"
+        msg "${Y}Delete them all at the link above, then run this step again — selfprivacy makes a NEW auth key for it (the one just used is spent; the install is not repeated).${X}"
         exit 3
       fi
       ask "  ▸ press ENTER once you've deleted them — I'll re-join and VERIFY the clean name: " >/dev/null
@@ -701,7 +701,7 @@ case "$METHOD" in
     # cap fires and `funnel status` below confirms the live URL.
     FUNNEL="timeout 25 $TS --socket=$SOCK funnel --bg https+insecure://localhost:443"
     _fout=$(box "$FUNNEL" 2>&1)
-    # req 202: under dash your tailnet's policy was given Funnel's line just before (tools/ts_api.py) — a change the server may
+    # req 202: under selfprivacy your tailnet's policy was given Funnel's line just before (tools/ts_api.py) — a change the server may
     # see a moment later: look again a few times before saying Funnel is off
     if [ "$INTERACTIVE" != 1 ]; then
       for _ in 1 2 3; do printf '%s' "$_fout" | grep -qiE 'not enabled|to enable' || break; sleep "${SP_TS_POLL:-5}"; _fout=$(box "$FUNNEL" 2>&1); done
@@ -716,7 +716,7 @@ case "$METHOD" in
       msg "     ${GR}If the page has nothing to click, first open ${X}${C}https://login.tailscale.com/admin/dns${X}${GR}, turn on ${X}${B}HTTPS Certificates${X}${GR}, then reopen the link above.${X}"
       msg ""
       if [ "$INTERACTIVE" != 1 ]; then
-        msg "${Y}Click Enable Funnel at the link above, then run this step again (the server is in your tailnet: the key dash makes for that run goes unused).${X}"; exit 3
+        msg "${Y}Click Enable Funnel at the link above, then run this step again (the server is in your tailnet: the key selfprivacy makes for that run goes unused).${X}"; exit 3
       fi
       _ans=$(ask "  ▸ press ENTER once you've clicked Enable Funnel (or type s then ENTER to skip): ")
       [ "${_ans,,}" = s ] && { msg "${Y}skipped — once Funnel is enabled, finish by running this ${B}on THIS laptop${X}${Y}:${X} ${GR}ssh root@$IP $FUNNEL${X}"; fail_later "Funnel skipped"; break; }
@@ -789,7 +789,7 @@ EOF
       install_service duckdns-aaaa-sp "/bin/sh /root/duckdns-aaaa.sh"
       msg "${G}✓ AAAA ${B}$DOMAIN${G} → $V6 (auto-updated every 5 min via DuckDNS).${X}"
     else
-      msg "Set an ${B}AAAA${X} record ${B}$DOMAIN → $V6${X} at your DNS host (DuckDNS: the token in the environment, DUCKDNS_TOKEN — dash asks it hidden — puts an updater on the server)."
+      msg "Set an ${B}AAAA${X} record ${B}$DOMAIN → $V6${X} at your DNS host (DuckDNS: the token in the environment, DUCKDNS_TOKEN — selfprivacy asks it hidden — puts an updater on the server)."
     fi
     fi
     msg "${GR}Cert: the box runs Let's Encrypt for $DOMAIN itself (HTTP-01 over :80 opened in the router as above, or DNS-01). Visitors need IPv6 too.${X}"
@@ -824,4 +824,4 @@ EOF
   *) msg "${R}--method must be cloudflare | tailscale | ipv6 | ngrok | pinggy | localtunnel | router | none${X}"; exit 2;;
 esac
 if [ -n "$APPLY_FAILED" ]; then say "4/4  NOT done ($METHOD): $APPLY_FAILED"; exit 1; fi
-if [ -n "$BRIEF" ]; then detail "== 4/4  done ($METHOD) =="; else say "4/4  done ($METHOD)"; fi   # (req 217: in an install line dash says it)
+if [ -n "$BRIEF" ]; then detail "== 4/4  done ($METHOD) =="; else say "4/4  done ($METHOD)"; fi   # (req 217: in an install line selfprivacy says it)

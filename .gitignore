@@ -43,7 +43,7 @@ backend/authorized_keys
 backend/hardware-configuration.nix
 backend/boot-device
 
-# the installer's dash (the repo split of 2026-12-17): a run's record, log and screen when no tests' clone is beside this one,
+# the installer's selfprivacy (the repo split of 2026-12-17): a run's record, log and screen when no tests' clone is beside this one,
 # its local state — never in git
 /data/
 /logs/

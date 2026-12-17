@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # req 205: the backups to Backblaze B2, end to end, without a Backblaze account. Three NixOS VMs on the nixpkgs the server is
 # built from (the backend flake's lock): `b2` plays Backblaze (tools/b2_standin.py — B2's native API, as Backblaze answers it)
-# AND this computer (dash's tools/b2_api.py and the step tools/add_backup.py, which reaches the servers over SSH as it does a
+# AND this computer (selfprivacy's tools/b2_api.py and the step tools/add_backup.py, which reaches the servers over SSH as it does a
 # real one); `server1` and `server2` run the real API (the backend flake's pin) with the backend's selfprivacy-https-core.nix
 # and nixos/sp-backup.nix — restic and rclone as the server has them; only rclone's B2 address points at the stand-in.
 #   1. this computer: the key looked at; the bucket of example.org made (private); a key limited to it made for server1
@@ -13,11 +13,11 @@
 #      off there; server1's key is deleted
 #   4. server2 restores server1's snapshot through its API: server1's file is back
 #   req 193 (nothing typed on the server, every credential on the USB stick): the stick carries the bucket, the server's key and
-#   the backups' encryption key (dash made it and keeps it in KeePass before the stick is written); the installer puts them in
+#   the backups' encryption key (selfprivacy made it and keeps it in KeePass before the stick is written); the installer puts them in
 #   /etc/selfprivacy/backup-setup.env (root only), the server switches its backups on BY ITSELF at its first start (the
 #   backend's nixos/sp-backup.nix: selfprivacy-backup-setup) and deletes the file; the install line's step only looks
 #   (tools/check_backup.py, over SSH and at "Backblaze" with the server's key). Here the file is put where the installer puts it:
-#   5. server3, a fresh server, new backups (the bucket of another domain): a server key Backblaze refuses (as one dash deleted)
+#   5. server3, a fresh server, new backups (the bucket of another domain): a server key Backblaze refuses (as one selfprivacy deleted)
 #      fails at once; with the right one the repository is made with OUR key, every day, a first snapshot; the file gone; no key
 #      in its journal; the step's look passes
 #   6. server1 gets a stick's file for that bucket: refused (it backs up to server1's bucket already — not moved); its backups'
@@ -203,12 +203,12 @@ in pkgs.testers.runNixOSTest {
         assert key["key"] not in out, "the server's key was shown"
         return rc, out
 
-    # 5. server3: new backups from the stick, with the encryption key dash made (and keeps in KeePass)
+    # 5. server3: new backups from the stick, with the encryption key selfprivacy made (and keeps in KeePass)
     bucket3 = setup("example.net")
     assert bucket3["made"] and not bucket3["repo"], bucket3
     key3 = mint(bucket3)
-    enc = secrets.token_urlsafe(256)    # as dash makes it (backblaze_setup, on_stick)
-    got = stick(server3, "new", bucket3, dict(key3, key="0" * len(key3["key"])), enc)   # a key Backblaze refuses (one dash deleted)
+    enc = secrets.token_urlsafe(256)    # as selfprivacy makes it (backblaze_setup, on_stick)
+    got = stick(server3, "new", bucket3, dict(key3, key="0" * len(key3["key"])), enc)   # a key Backblaze refuses (one selfprivacy deleted)
     assert got.get("state") == "failed" and "refuses the server's key" in got.get("why", "-"), got
     got = stick(server3, "new", bucket3, key3, enc)
     assert (got.get("state"), got.get("mode"), got.get("snapshots")) == ("ok", "new", "1"), got

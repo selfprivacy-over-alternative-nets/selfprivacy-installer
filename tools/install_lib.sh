@@ -16,10 +16,10 @@
 #   sp_unmount_all     <disk>                       unmount every mounted partition of the stick before it is written; a program that
 #                                                still has it open (a file manager's window) is named and waited for — never forced
 #   sp_verify_written  <iso> <disk>                 read the stick back: it must hold the image byte for byte
-#   sp_show_init                                    once per script: colours (a terminal, or SP_COLOR=1 from dash; NO_COLOR and SP_COLOR=0
+#   sp_show_init                                    once per script: colours (a terminal, or SP_COLOR=1 from selfprivacy; NO_COLOR and SP_COLOR=0
 #                                                switch them off) and how progress is drawn
 #   sp_progress        <done> <total> <what…>       one progress report: a bar redrawn in place on a terminal; elsewhere a
-#                                                "[sp-progress] <percent> <done> <total> <what>" line, from which dash draws the bar
+#                                                "[sp-progress] <percent> <done> <total> <what>" line, from which selfprivacy draws the bar
 #   sp_progress_end                                 the bar gives way to the next line
 #   sp_countdown       <seconds> <text…>            a wait you can see (req 216): the text with the time left, counted down beside the
 #                                                wait — "{t}" in the text is where the time goes (else after it); sp_countdown_end stops it
@@ -30,8 +30,8 @@
 #                                                (mksquashfs, xorriso) only in the file $SP_DETAIL, a warning or an error as it is
 #   sp_stick_reset / sp_stick_line <line>           what the stick prints while it installs, as the watching computer shows it: the steps
 #                                                in colour, and the thousand lines of nixos-install's fetching and building as ONE
-#                                                progress bar (every line is kept in the file $SP_DETAIL, or in dash's run log)
-#   sp_detail          <line>                       req 216: a line for the run's log only — under dash (SP_RUN_LOG) marked "[sp-detail] "
+#                                                progress bar (every line is kept in the file $SP_DETAIL, or in selfprivacy's run log)
+#   sp_detail          <line>                       req 216: a line for the run's log only — under selfprivacy (SP_RUN_LOG) marked "[sp-detail] "
 #                                                for it; on its own the chain prints it, as before
 #   sp_good            <line>                       a step that went right: "   ✓ <line>", the ✓ green when colours are on
 #   sp_discover_by_key <key> [seconds] [want] [ip]  the one host on the LAN that accepts this install's key → "IP MAC" (req 190);
@@ -121,7 +121,7 @@ sp_write_block(){   # ONE block of 1 MiB after the image (the first MiB boundary
 }
 
 # ── what a run shows: colour and progress ──────────────────────────────────────────────────────────────────────────────────────
-sp_show_init(){   # Colour: on a terminal, or when dash says so (SP_COLOR=1 — dash relays this script's lines to its own terminal);
+sp_show_init(){   # Colour: on a terminal, or when selfprivacy says so (SP_COLOR=1 — selfprivacy relays this script's lines to its own terminal);
   # never with SP_COLOR=0 or NO_COLOR. The bar: drawn in place when this script itself writes to a terminal.
   local on=""
   case "${SP_COLOR:-}" in
@@ -137,7 +137,7 @@ sp_show_init(){   # Colour: on a terminal, or when dash says so (SP_COLOR=1 — 
   SP_COLS=${COLUMNS:-}; [ -n "$SP_COLS" ] || SP_COLS=$(tput cols 2>/dev/null || echo 80)
 }
 
-sp_progress(){   # <done> <total> <what…>. Without a terminal: one line per percent (SP_PROGRESS_ALL=1: one per report — dash sets it,
+sp_progress(){   # <done> <total> <what…>. Without a terminal: one line per percent (SP_PROGRESS_ALL=1: one per report — selfprivacy sets it,
   local d="$1" t="$2" pct fill w what   # so the bar it draws names every part as it comes)
   shift 2; what="$*"
   [ "$t" -gt 0 ] 2>/dev/null || return 0
@@ -157,8 +157,8 @@ sp_progress(){   # <done> <total> <what…>. Without a terminal: one line per pe
 
 sp_progress_end(){ if [ -n "${SP_BAR_OPEN:-}" ]; then printf '\r\033[K'; SP_BAR_OPEN=""; fi; SP_BAR_LAST=""; }
 
-# The countdown runs beside the wait, in the background, one tick a second: under dash on a terminal (SP_PROGRESS_ALL) as
-# "[sp-wait] <seconds left> <seconds at most> <text>" lines, which dash draws in place like the bar; on a terminal of this script's
+# The countdown runs beside the wait, in the background, one tick a second: under selfprivacy on a terminal (SP_PROGRESS_ALL) as
+# "[sp-wait] <seconds left> <seconds at most> <text>" lines, which selfprivacy draws in place like the bar; on a terminal of this script's
 # own, the line itself; elsewhere (a pipe, a file) nothing — the line said once the wait is over is enough. It stops with the
 # script too. (A plain `wait` inside $(…) spins for ever while this runs in the script — bash 5.3: wait for your own children by
 # their numbers.)
@@ -204,7 +204,7 @@ sp_dd_bar(){   # <total bytes> <what…>: dd writes "<bytes> bytes (…) copied,
 sp_dur(){ local s="$1"; if [ "$s" -lt 90 ]; then printf '%ss' "$s"; else printf '%sm%02ds' $(( s / 60 )) $(( s % 60 )); fi; }
 
 sp_domain_look(){   # <domain>: what DNS says of the name the stick installs for — one line; 1 = refuse (an unclaimed DuckDNS name).
-  # selfprivacy.box is the placeholder an install line names where the ROUTE gives the server its public name (dash's PLACEHOLDER_DOMAIN:
+  # selfprivacy.box is the placeholder an install line names where the ROUTE gives the server its public name (selfprivacy's PLACEHOLDER_DOMAIN:
   # Tailscale, Cloudflare's quick tunnel): never looked up — it is no name of yours, and "does not resolve yet, a typo?" would mislead
   local d="${1,,}"
   if [ "$d" = selfprivacy.box ]; then
@@ -265,7 +265,7 @@ sp_stick_line(){   # <line>: one line of what the stick prints while it installs
   # nixos-install first says what it will do — "these 276 derivations will be built:", "these 698 paths will be fetched (…)", each
   # with its list — and then prints one line per part ("copying path '…'", "building '…'"): a thousand lines and more. Here that is
   # ONE progress bar (parts done of parts announced); every other line shows as it is, the stick's steps in colour. Nothing is lost:
-  # every line goes into $SP_DETAIL — or, under dash (req 216), each line the screen does not show goes into the run's log.
+  # every line goes into $SP_DETAIL — or, under selfprivacy (req 216), each line the screen does not show goes into the run's log.
   # req 216: the stick marks its notes "~ " (and nixos-install's own lines: the screen shows the bar and the stick's ✓), a heading
   # "## ", and reports a countdown of its own as "[sp-progress] …" (it redraws here, as a bar).
   local l="$1" n p c="" q="" pct t what
@@ -329,7 +329,7 @@ sp_stick_line(){   # <line>: one line of what the stick prints while it installs
   printf '   %s%s%s\n' "$c" "$l" "${c:+${C_0:-}}"
 }
 
-sp_stick_keep(){ [ -z "${SP_RUN_LOG:-}" ] || printf '[sp-detail] %s\n' "   $1"; }   # (a line of the stick the screen does not show: for dash's run log)
+sp_stick_keep(){ [ -z "${SP_RUN_LOG:-}" ] || printf '[sp-detail] %s\n' "   $1"; }   # (a line of the stick the screen does not show: for selfprivacy's run log)
 
 sp_holders(){   # <mount point>: the programs that have something of it open, as this user sees them — "nautilus (pid 1234), bash (pid 99)"
   lsof +f -- "$1" 2>/dev/null | awk 'NR > 1 { print $1 " (pid " $2 ")" }' | sort -u | paste -sd, - | sed 's/,/, /g'

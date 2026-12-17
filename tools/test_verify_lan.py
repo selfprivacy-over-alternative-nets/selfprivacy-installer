@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the token given in the environment (SP_API_TOKEN) → VERIFIED", r.returncode == 0 and "VERIFIED" in r.stdout and "token=<64 chars>" in r.stdout, r.stdout)
     argv = open(os.path.join(tmp, "argv.log")).read() if os.path.exists(os.path.join(tmp, "argv.log")) else ""
     check("…and it is on none of curl's command lines (curl reads the header from its input)", "graphql" in argv and TOKEN not in argv, argv)
-    # req 217: run by the install line (dash's run log): the checks under "Verify …" headings, what they are for in the log only
+    # req 217: run by the install line (selfprivacy's run log): the checks under "Verify …" headings, what they are for in the log only
     runlog_f = os.path.join(tmp, "run.log")
     r = subprocess.run([sys.executable, VERIFY, "--transport", "https-lan", "--domain", "example.org", "--lan-ip", "127.0.0.1",
                         "--lan-port", str(good.server_address[1])], capture_output=True, text=True, timeout=120,

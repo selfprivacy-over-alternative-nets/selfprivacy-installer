@@ -4,9 +4,9 @@ that is blocked on this network, that cannot be asked at all; the app on this co
 out, and logged in to a made-up tailnet in each state that matters (everything in place, MagicDNS / HTTPS certificates /
 Funnel off, a machine named like the server left from an earlier install, an app too old to tell); what is said and where
 to click; and that nothing of the tailnet is kept or printed (its name, an address, who is logged in). Then the wiring in
-dash: the look comes before any question, stops the run when something is to be put right, and lets it go on when this
+selfprivacy: the look comes before any question, stops the run when something is to be put right, and lets it go on when this
 computer could not see the tailnet. Every value here is made up. Writes nothing.
-  python3 tools/test_ts_check.py [./dash]"""
+  python3 tools/test_ts_check.py [./selfprivacy]"""
 import contextlib, importlib.machinery, importlib.util, io, json, os, sys, types
 
 sys.dont_write_bytecode = True
@@ -179,17 +179,17 @@ try:
 finally:
     t.gather = saved
 
-# ── 4. the wiring in dash ───────────────────────────────────────────────────────────────────────────────────────────────
-print("== 4. dash looks before it asks")
-path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "dash")
-loader = importlib.machinery.SourceFileLoader("dash", path)
-dspec = importlib.util.spec_from_loader("dash", loader)
+# ── 4. the wiring in selfprivacy ───────────────────────────────────────────────────────────────────────────────────────────────
+print("== 4. selfprivacy looks before it asks")
+path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "selfprivacy")
+loader = importlib.machinery.SourceFileLoader("selfprivacy", path)
+dspec = importlib.util.spec_from_loader("selfprivacy", loader)
 d = importlib.util.module_from_spec(dspec)
 loader.exec_module(d)
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
 import tempfile as _tf, atexit as _ax, shutil as _sh; d.RUN_LOGS = _tf.mkdtemp(prefix="dash-run-logs-"); _ax.register(_sh.rmtree, d.RUN_LOGS, True)   # (req 216: never the real run logs)
 if not hasattr(d, "tailscale_first"):
-    check("dash looks at Tailscale before it asks (tailscale_first)", False, "this dash has no tailscale_first")
+    check("selfprivacy looks at Tailscale before it asks (tailscale_first)", False, "this selfprivacy has no tailscale_first")
 else:
     cat = d.load_catalog()
     TS = d.entry_by_id(cat, "reach.tailscale")
@@ -214,9 +214,9 @@ else:
     r = d.tailscale_first(args(), cat, run=run(1, seen), out=o.append, argv=LINE)
     txt = d.strip_ansi("\n".join(o))
     check("something to put right stops the run — and says what was not done yet", r is False and "nothing asked, /dev/sdz not written, no disk erased" in txt, txt)
-    check("…the very line to run again (a wifi name with a space stays one word)", "./dash run install --to-usb /dev/sdz --domain selfprivacy.box --wifi 'Home Wifi' --reach tailscale" in txt, txt)
+    check("…the very line to run again (a wifi name with a space stays one word)", "./selfprivacy install --to-usb /dev/sdz --domain selfprivacy.box --wifi 'Home Wifi' --reach tailscale" in txt, txt)
     check("…and the way to install now and make it reachable later: the line without --reach, then the make-reachable line",
-          "./dash run install --to-usb /dev/sdz --domain selfprivacy.box --wifi 'Home Wifi'\n" in txt and "./dash run reach.tailscale --on usb-0d --ip <BOX_LAN_IP> --key <SSH_KEY>" in txt, txt)
+          "./selfprivacy install --to-usb /dev/sdz --domain selfprivacy.box --wifi 'Home Wifi'\n" in txt and "./selfprivacy run reach.tailscale --on usb-0d --ip <BOX_LAN_IP> --key <SSH_KEY>" in txt, txt)
     seen, o = [], []
     check("Tailscale could not be asked from here (3): said — the tailnet is looked at through the API once the token is given — and the run goes on",
           d.tailscale_first(args(), cat, run=run(3, seen), out=o.append) is True and "the run goes on" in "\n".join(o) and "through Tailscale's API" in "\n".join(o), "\n".join(o))
@@ -227,7 +227,7 @@ else:
     seen, o = [], []
     r = d.tailscale_first(one, cat, run=run(1, seen), out=o.append, argv=["run", "reach.tailscale", "--on", "usb-0d", "--ip", "192.0.2.10", "--key", "/k"])
     check("…stopped there: nothing was sent to the server, and its line to run again", r is False and "nothing sent to the server" in "\n".join(o)
-          and "./dash run reach.tailscale --on usb-0d --ip 192.0.2.10 --key /k" in "\n".join(o) and "without --reach" not in "\n".join(o), "\n".join(o))
+          and "./selfprivacy run reach.tailscale --on usb-0d --ip 192.0.2.10 --key /k" in "\n".join(o) and "without --reach" not in "\n".join(o), "\n".join(o))
     seen, o = [], []
     check("a Cloudflare line, an install without --reach, another step: Tailscale is not looked at",
           d.tailscale_first(args(reach="cloudflare", name="buy", domain="example.org"), cat, run=run(1, seen), out=o.append) is True

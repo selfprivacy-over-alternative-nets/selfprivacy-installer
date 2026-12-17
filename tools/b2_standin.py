@@ -3,7 +3,7 @@
 
 Nothing here talks to Backblaze. It answers what the backups' two clients ask of B2, the way B2 answers (its documented
 replies, read 2026-12-10 — https://www.backblaze.com/apidocs):
-  - dash's tools/b2_api.py (this computer: the key looked at, the server's bucket and its key made, the bucket's snapshots
+  - selfprivacy's tools/b2_api.py (this computer: the key looked at, the server's bucket and its key made, the bucket's snapshots
     counted), on API version 3;
   - rclone 1.76, which restic runs on the server (`rclone serve restic --stdio … :b2:<bucket>`): b2_authorize_account on
     version 4, everything else on version 1 — files uploaded, listed, hidden, downloaded by name or by ID, with Range.
@@ -14,7 +14,7 @@ Keys have B2's capabilities and its bucket restriction, so a key limited to one 
 <file.json> gets the made-up master key: {"keyId": …, "key": …, "accountId": …, "url": "http://127.0.0.1:8787"}. Every key is
 made up when the stand-in starts. State is in memory: it is gone when the stand-in stops. Large files (more than one upload)
 are not answered: restic's files stay far below rclone's 200 MiB cut-off. rclone reaches the stand-in with --b2-endpoint
-(or RCLONE_B2_ENDPOINT), dash's tool with SP_B2_API.
+(or RCLONE_B2_ENDPOINT), selfprivacy's tool with SP_B2_API.
 """
 import argparse, base64, hashlib, http.server, json, os, re, secrets, string, sys, threading, time, urllib.parse
 

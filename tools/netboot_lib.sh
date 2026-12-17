@@ -11,7 +11,7 @@
 #   afterwards     no stick to take out: the boot server stops (everything it set on this computer put back), and on the cable
 #                  method you move the server's cable from this computer into your router (or out, for wifi only)
 
-NETBOOT_FLAKE=${NETBOOT_FLAKE:-github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend#packages.x86_64-linux.netboot}
+NETBOOT_FLAKE=${NETBOOT_FLAKE:-github:selfprivacy-over-alternative-nets/selfprivacy-installer?dir=backend#packages.x86_64-linux.netboot}
 
 sp_nb_has(){ [ -e "$1/${2#/}" ]; }                               # <netboot dir> </selfprivacy-config/…>: the image carries it
 sp_nb_cat(){ cat "$1/${2#/}" 2>/dev/null || true; }             # <netboot dir> </selfprivacy-config/…>: that file's text

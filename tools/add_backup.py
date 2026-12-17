@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """add_backup — the server's backups to Backblaze B2 switched on, over SSH (requirements.md req 205): the step `backup.backblaze`.
 
-dash runs it once your Backblaze account is ready for the server (tools/b2_api.py: the bucket found or made, a key limited to
+selfprivacy runs it once your Backblaze account is ready for the server (tools/b2_api.py: the bucket found or made, a key limited to
 it made — before anything else, on an install line before the stick is written). This step hands the server what it needs
 and watches it work:
 
@@ -10,13 +10,13 @@ and watches it work:
      stream only (see that file): the server's API makes the repository (or joins the existing one), backs up every day,
      and makes a first backup of its own settings
   2. new backups: the encryption key the server made is taken off that stream and written to SP_BACKUP_KEY_FILE (yours
-     only, 0600) — never shown, never in the log. dash puts it into your KeePass database after the step (or tells you
+     only, 0600) — never shown, never in the log. selfprivacy puts it into your KeePass database after the step (or tells you
      where the file is): without it no new server can read these backups
   3. from THIS computer, with the server's own key: the bucket at Backblaze holds the snapshot — the pass test of the
      backups (answers1, table B: "a snapshot appears in the Backblaze bucket")
 
   python3 tools/add_backup.py --key <SSH_KEY> --ip <BOX_LAN_IP>
-Its settings come from dash in the environment: DOMAIN, SP_BACKUP_MODE (new|attach), B2_BUCKET_ID, B2_BUCKET_NAME,
+Its settings come from selfprivacy in the environment: DOMAIN, SP_BACKUP_MODE (new|attach), B2_BUCKET_ID, B2_BUCKET_NAME,
 B2_SERVER_KEY_ID, B2_SERVER_KEY, SP_BACKUP_SECRET (attach) or SP_BACKUP_KEY_FILE (new). SP_B2_API: tools/b2_api.py's address
 (the test's stand-in). Exit 0: the backups work; 1: they do not (it says why); 2: a setting is missing.
 """
@@ -32,7 +32,7 @@ G, R, B, O = ("\033[32m", "\033[31m", "\033[1m", "\033[0m") if COLOR else ("", "
 def need(name):
     v = os.environ.get(name, "")
     if not v:
-        print(f"{R}✗{O} {name} is not set — dash sets it before this step (./dash run backup.backblaze …)")
+        print(f"{R}✗{O} {name} is not set — selfprivacy sets it before this step (./selfprivacy run backup.backblaze …)")
         sys.exit(2)
     return v
 
@@ -89,7 +89,7 @@ def main(argv=None):
                 continue
             try:
                 fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)   # never over an existing key
-            except FileExistsError:   # (dash moves an old one aside first; should one be there all the same, neither is lost)
+            except FileExistsError:   # (selfprivacy moves an old one aside first; should one be there all the same, neither is lost)
                 other = f"{keyfile}.{os.getpid()}"
                 fd = os.open(other, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 failed = (f"{keyfile} was there already, and this step never writes over a backups' key: the key of the backups "
@@ -98,7 +98,7 @@ def main(argv=None):
             with os.fdopen(fd, "w") as f:
                 f.write(enc_key + "\n")
             saved = True
-            print(f"   the backups' encryption key: {len(enc_key)} characters, made on the server, kept for dash in a file only you can read "
+            print(f"   the backups' encryption key: {len(enc_key)} characters, made on the server, kept for selfprivacy in a file only you can read "
                   "(never shown) ✓")
             del enc_key
         elif line.startswith("[sp-fail] "):

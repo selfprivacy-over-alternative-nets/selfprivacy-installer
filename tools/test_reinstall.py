@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Tests req 228 (asked 2026-12-17) without a stick, a server or the network: a USB install line's KeePass database is NEW — one that
-is there is refused, by --keepass and in choose_keepass's questions (dash never writes into an earlier database and never deletes
+is there is refused, by --keepass and in choose_keepass's questions (selfprivacy never writes into an earlier database and never deletes
 one) — and `--reinstall` is the opposite: the database must be there, every key the line needs is read from it and none is asked
 (reinstall_needs → reinstall_check before anything is asked; ask_secrets and _ask_hidden stop instead of asking). The terminal
 and keepassxc-cli are stood in for; where keepassxc-cli is installed, one throwaway database in a temp folder checks the real
 program's answers. Writes nothing else.
-  python3 tools/test_reinstall.py ./dash"""
+  python3 tools/test_reinstall.py ./selfprivacy"""
 import contextlib, importlib.machinery, importlib.util, io, os, shutil, subprocess, sys, tempfile, types
-sys.dont_write_bytecode = True   # no __pycache__ next to dash
-path = sys.argv[1] if len(sys.argv) > 1 else "./dash"
-loader = importlib.machinery.SourceFileLoader("dash", path)
-spec = importlib.util.spec_from_loader("dash", loader)
+sys.dont_write_bytecode = True   # no __pycache__ next to selfprivacy
+path = sys.argv[1] if len(sys.argv) > 1 else "./selfprivacy"
+loader = importlib.machinery.SourceFileLoader("selfprivacy", path)
+spec = importlib.util.spec_from_loader("selfprivacy", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
 TMP = tempfile.mkdtemp(prefix="dash-reinstall-")
@@ -58,10 +58,10 @@ line = lambda **k: types.SimpleNamespace(**{**dict(to_usb="/dev/sdx", domain="ex
 
 print("== 1. which database a line may name (keepass_line_refusal)")
 r = d.keepass_line_refusal(line(keepass=OLD))
-check("an install line naming a database that is there: refused — dash never writes into an earlier one, never deletes one; "
+check("an install line naming a database that is there: refused — selfprivacy never writes into an earlier one, never deletes one; "
       "--reinstall named", r and "is there already" in r and "delete or move it yourself" in r and "add --reinstall" in r, r)
-check("…a new name: fine (dash makes it)", d.keepass_line_refusal(line(keepass=NEW)) is None)
-check("…no --keepass: fine (dash asks where it goes)", d.keepass_line_refusal(line()) is None)
+check("…a new name: fine (selfprivacy makes it)", d.keepass_line_refusal(line(keepass=NEW)) is None)
+check("…no --keepass: fine (selfprivacy asks where it goes)", d.keepass_line_refusal(line()) is None)
 r = d.keepass_line_refusal(line(keepass=NEW, reinstall=True))
 check("--reinstall naming a database that is not there: refused — the opposite", r and "no such file" in r and "leave --reinstall out" in r, r)
 check("…one that is there: fine", d.keepass_line_refusal(line(keepass=OLD, reinstall=True)) is None)
@@ -119,7 +119,7 @@ check("every key there: True, each shown ✓ with its entry, no value shown",
 ok, s = said(lambda: d.reinstall_check(a, cat, FakeKP({"Cloudflare API token": FULL["Cloudflare API token"]})))
 check("one missing: False — ✗ with why, its title, where it goes, and the way to start from scratch; nothing written",
       ok is False and '✗ the wifi\'s password: no entry titled "Wifi HomeWifi"' in s and '"Wifi HomeWifi"' in s
-      and "Nothing written" in s and "leave --reinstall out" in s and "dash never deletes" in s, s)
+      and "Nothing written" in s and "leave --reinstall out" in s and "selfprivacy never deletes" in s, s)
 
 print("== 5. a reinstall never asks (ask_secrets, _ask_hidden)")
 IU = d.entry_by_id(cat, "install.usb-0d")

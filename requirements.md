@@ -1,7 +1,7 @@
 # Requirements — the installer
 
-Numbered across the three repos since the repo split of 2026-12-17 (req 230): a number is never used twice, and a new requirement takes the highest number in all three + 1. Here: 19–29, 70–73, 117–158, 160–164, 167, 190, 192–199, 201–203, 205–218, 220, 225, 228, 231. The others:
-- selfprivacy-tor-tests/requirements.md: 1–18, 30–51, 65–66, 77–92, 98–116, 159, 189, 191, 204, 219, 221, 223–224, 226–227
+Numbered across the three repos since the repo split of 2026-12-17 (req 230): a number is never used twice, and a new requirement takes the highest number in all three + 1. Here: 19–29, 70–73, 117–158, 160–164, 167, 190, 192–199, 201–203, 205–218, 220, 225, 228, 231–232. The others:
+- selfprivacy-tests/requirements.md: 1–18, 30–51, 65–66, 77–92, 98–116, 159, 189, 191, 204, 219, 221, 223–224, 226–227
 - dev-dashboard/requirements.md: 52–64, 67–69, 74–76, 93–97, 165–166, 168–188, 200, 222, 229–230
 - dev-dashboard/flow_requirements.md: the setup diagram's (FR#)
 
@@ -466,7 +466,7 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
    image (xorriso, `/sp/authorized_keys`), and the backend's `nixos/sp-install-key.nix` makes the live installer and the installed
    server trust that key only — no password or empty-password login over SSH any more (the plain ISO's root-without-password
    stays for the console). The image and the pins the box is stamped with come from the PUBLIC repo (`ISO_FLAKE` =
-   `github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend#packages.x86_64-linux.default`; the lock is read
+   `github:selfprivacy-over-alternative-nets/selfprivacy-installer?dir=backend#packages.x86_64-linux.default`; the lock is read
    with `nix flake metadata`), never from a checkout on this computer. The box's IP and MAC are no longer typed: after the boot
    the chain finds the one host on the LAN that accepts this install's key and reports `[dash-found] IP=… MAC=…`, which dash
    records (`found`). Before anything runs, dash prints the command with every value written out (`ran as …`) and stores it with
@@ -2351,3 +2351,26 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
      `tools/test_sp_install.sh` §7 (the installer started over the network), and `tools/test_netboot_vm.sh --flake <backend>` (NixOS
      VMs: cable + UEFI with the firmware's own network boot, router + UEFI, router + BIOS; and the chain itself over a cable up to the
      installer's disk question, everything put back after). Not tried: a real computer and a real router (that needs your sudo).
+
+## The installer's own command, the repos' names (2026-12-17)
+232. **The installer is `./selfprivacy`, typed in its own repo, selfprivacy-installer; the tests' repo is selfprivacy-tests.**
+    (Asked 2026-12-17, after the repo split (req 230): "Do the github renames" and "Why would the install command be a dash
+    command? Isn't another command more sensible?" — the choices: selfprivacy-installer + selfprivacy-tests, `./selfprivacy
+    install`.)
+    - **The command.** `./selfprivacy install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> [--reach …] [--backup …]` (and
+      `--over-cable` / `--over-wifi`, `--reinstall --keepass …`) is the install line; `./selfprivacy app …`, `apk …`,
+      `verify-box …`, `find-target …`, `list`, `spec`, `run reach.* / backup.* …` the rest. `install …` is `run install …`
+      (that still works). Where a requirement before this one says `./dash run install …`, `./dash app …` and so on of the
+      installer, it reads `./selfprivacy install …`, `./selfprivacy app …` now. A `./dash` typed in the installer's clone says
+      what to type instead and does nothing else. The tests keep `./dash` (`./dash run L3…`, `record`, `publish`), the site too
+      (`./dash serve`, `setups`, `sync`).
+    - **Its hints name the program that runs.** The re-run lines, a run's recorded command and a moved command's pointer say
+      `./selfprivacy …` in the installer and `./dash …` in the tests, which load it as their engine.
+    - **The names.** GitHub: Manager-Ubuntu-SelfPrivacy-over-alternative-nets → selfprivacy-installer, selfprivacy-tor-tests →
+      selfprivacy-tests (GitHub forwards the old addresses); the folders beside each other have the same names. dev-dashboard
+      keeps its name and its web address. Every place that names them was changed with them: the programs, the catalogs, the
+      CI, the flake references, `bootstrap.sh`.
+    - **A run going on is seen under the new name.** `./dash publish` (the tests) waits for an install from the installer's clone
+      too (`selfprivacy install`, which writes into the tests' results).
+    - **Not changed:** the recordings made before 2026-12-17 show `./dash run install …` being typed; they show the new line once
+      they are made again (`cd selfprivacy-tests && ./dash record all`).

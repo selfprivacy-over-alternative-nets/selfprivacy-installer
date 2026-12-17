@@ -8,9 +8,9 @@ another name of yours keeps that route; a record of an earlier provider in a nam
 install's own tunnel goes without a question; the step alone keeps the server's tunnel and writes nothing; tokens that are
 refused, run out, or lack a permission, a domain still Pending, one not in the account, one inside a bigger one — nothing
 written; the tunnel token for the stick; nothing printed holds a token, the account's ID or a zone's ID. req 211: the
-token form's link (filled in), in every fix and above dash's question; an account token that may list no account.
+token form's link (filled in), in every fix and above selfprivacy's question; an account token that may list no account.
 
-    python3 tools/test_cf_api.py [./dash]"""
+    python3 tools/test_cf_api.py [./selfprivacy]"""
 import base64, contextlib, copy, datetime, http.server, io, json, os, socket, sys, threading, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cf_api as C
@@ -25,7 +25,7 @@ ZONE = "a1b2c3d4e5f60718" + "293a4b5c6d7e8f90"
 D = "example.org"
 NS = ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]
 HAND = "11111111-2222-4333-8444-555555555555"     # the tunnel made by hand in the dashboard
-EARLIER = "66666666-7777-4888-9999-aaaaaaaaaaaa"  # a tunnel an earlier install of dash made
+EARLIER = "66666666-7777-4888-9999-aaaaaaaaaaaa"  # a tunnel an earlier install of selfprivacy made
 NOW = datetime.datetime(2026, 12, 10, 2, 30, tzinfo=datetime.timezone.utc)
 bad = 0
 
@@ -202,7 +202,7 @@ check("one tunnel made, named for the domain and the time, managed by Cloudflare
       and t[0]["name"] == "selfprivacy-example-org-20261210-0230" and t[0]["remote_config"], [x["name"] for x in t])
 check("… its routes: the six names → https://localhost:443, certificate verification off, the catch-all last", t and routes_of(t[0]["id"]) == WANT, t and routes_of(t[0]["id"]))
 recs = sorted((r["name"], r["type"], r["content"], r["proxied"], r["comment"]) for r in S["records"])
-check("… the six records: CNAME → <tunnel>.cfargotunnel.com, Proxied, with dash's comment", t and recs == sorted(
+check("… the six records: CNAME → <tunnel>.cfargotunnel.com, Proxied, with selfprivacy's comment", t and recs == sorted(
       (f"{n}.{D}", "CNAME", f"{t[0]['id']}.cfargotunnel.com", True, C.COMMENT) for n in C.NAMES), recs)
 check("… exit 0, nothing asked, each change said (tunnel, routes, records)", v == 0 and asked == [] and "(3 things set just now)" in out
       and "made for the server" in out and f"the tunnel's routes: {', '.join(C.NAMES)}" in out and f"{', '.join(C.NAMES)} made" in out, out)
@@ -338,7 +338,7 @@ o = io.StringIO()
 with contextlib.redirect_stdout(o):
     rc = C.main(["setup", "--domain", D, "--fresh"])
 check("setup --fresh from the command line, the token from the environment: exit 0", rc == 0 and len(live_tunnels()) == 1, o.getvalue())
-# req 216: under dash (SP_RUN_LOG) the screen is the short version — a ✓ per thing set, one closing line; the whole in the run's log
+# req 216: under selfprivacy (SP_RUN_LOG) the screen is the short version — a ✓ per thing set, one closing line; the whole in the run's log
 account()
 import tempfile as _tf
 _lf = _tf.NamedTemporaryFile("w+", suffix=".log", delete=False); _lf.close()
@@ -350,7 +350,7 @@ try:
 finally:
     os.environ.pop("SP_RUN_LOG", None)
 log = open(_lf.name).read(); os.unlink(_lf.name); t = o.getvalue()
-check("req 216, under dash: short lines (no 'certificate verification off', no 'CNAME → the tunnel'), one closing line — the whole in the run's log, no secret in either",
+check("req 216, under selfprivacy: short lines (no 'certificate verification off', no 'CNAME → the tunnel'), one closing line — the whole in the run's log, no secret in either",
       rc == 0 and "✓ Cloudflare accepts the API token (no end date)" in t and "certificate verification off" not in t and "CNAME → the tunnel" not in t
       and "Cloudflare is ready for the server" in t and "certificate verification off" in log and "CNAME → the tunnel" in log
       and "== Cloudflare:" not in t and secrets_kept(t) and secrets_kept(log), t + "\n---- log:\n" + log)
@@ -397,7 +397,7 @@ o = io.StringIO()
 with contextlib.redirect_stdout(o):
     rc = C.main(["link", "--how", "--domain", D])
 hw = o.getvalue().splitlines()
-check("link --how: the lines dash prints above its question — the link on a line of its own, the one choice left, cfat_, what to do on a notice",
+check("link --how: the lines selfprivacy prints above its question — the link on a line of its own, the one choice left, cfat_, what to do on a notice",
       rc == 0 and f"  {C.token_link(D)}" in hw and any(f"Specified Domains ▸ {D}" in x for x in hw) and any("cfat_" in x for x in hw)
       and any("could not add a permission" in x for x in hw), o.getvalue())
 # the how-to is the site's (dev-dashboard, beside this clone; SP_SITE_DIR: elsewhere)
@@ -411,7 +411,7 @@ else:
     print("note: no dev-dashboard beside this clone (or SP_SITE_DIR): the how-to's link is not compared with token_link")
 
 if len(sys.argv) > 1:
-    print("== 10. dash's cloudflare_setup with this very tool (subprocesses, no stand-in for it)")
+    print("== 10. selfprivacy's cloudflare_setup with this very tool (subprocesses, no stand-in for it)")
     import importlib.machinery, importlib.util, types
     loader = importlib.machinery.SourceFileLoader("dash_under_test", sys.argv[1])
     d = importlib.util.module_from_spec(importlib.util.spec_from_loader("dash_under_test", loader)); loader.exec_module(d)
@@ -422,7 +422,7 @@ if len(sys.argv) > 1:
     with contextlib.redirect_stdout(o):
         got = d.ask_secrets(entry, [f"DOMAIN={D}"], ask_secret=lambda pr: (prompts.append((pr, o.getvalue())), TOKEN)[1], isatty=True)
     before = prompts[0][1] if prompts else ""
-    check("req 211: dash's question — above it, the form's link for this domain on a line of its own and the one choice left; the question says cfat_",
+    check("req 211: selfprivacy's question — above it, the form's link for this domain on a line of its own and the one choice left; the question says cfat_",
           got is not None and d._env_get(got, "CF_API_TOKEN") == TOKEN and f"       {C.token_link(D)}\n" in before
           and f"Specified Domains ▸ {D}" in before and prompts[0][0] == "Cloudflare API token (cfat_…, hidden): " and TOKEN not in o.getvalue(), o.getvalue())
     check("… without a domain no link (the question is asked all the same); an item without `link` has none",

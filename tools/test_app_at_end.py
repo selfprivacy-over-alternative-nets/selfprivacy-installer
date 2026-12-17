@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """Tests req 201 without a server, a stick, Flutter, Nix or a phone: a run that makes a server reachable ENDS with the app's two
-commands — `./dash app …` (this computer) and then `./dash apk …` (an Android phone) — for the address the make-reachable step
-named; that address is shown nowhere else and recorded nowhere; and `./dash apk` builds the phone's app the way it should
+commands — `./selfprivacy app …` (this computer) and then `./selfprivacy apk …` (an Android phone) — for the address the make-reachable step
+named; that address is shown nowhere else and recorded nowhere; and `./selfprivacy apk` builds the phone's app the way it should
 (the app flake's `.#android` shell, a debug build of the `nightly` flavor, the values in a file only you can read, removed
-afterwards, the token never printed). The step's own side (tools/add-cloudflare.sh printing the line for dash) is tested in
+afterwards, the token never printed). The step's own side (tools/add-cloudflare.sh printing the line for selfprivacy) is tested in
 tools/test_ts_reach.sh. Writes only in temporary folders of its own.
-req 209: the server's onion address (the second way in, Tor) in the same commands, and ./dash app / ./dash apk over Tor (section 6).
-  python3 tools/test_app_at_end.py ./dash"""
+req 209: the server's onion address (the second way in, Tor) in the same commands, and ./selfprivacy app / ./selfprivacy apk over Tor (section 6).
+  python3 tools/test_app_at_end.py ./selfprivacy"""
 import contextlib, importlib.machinery, importlib.util, io, json, os, re, stat, subprocess, sys, tempfile, types
 
-sys.dont_write_bytecode = True   # no __pycache__ next to dash
-path = sys.argv[1] if len(sys.argv) > 1 else "./dash"
-loader = importlib.machinery.SourceFileLoader("dash", path)
-spec = importlib.util.spec_from_loader("dash", loader)
+sys.dont_write_bytecode = True   # no __pycache__ next to selfprivacy
+path = sys.argv[1] if len(sys.argv) > 1 else "./selfprivacy"
+loader = importlib.machinery.SourceFileLoader("selfprivacy", path)
+spec = importlib.util.spec_from_loader("selfprivacy", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
 # (the repo split of 2026-12-17) checks below run the tests' entries (L1 / L3) as the step beside an install: the tests' catalog
-# (selfprivacy-tor-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
-_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tor-tests"), "catalog.json")
+# (selfprivacy-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
+_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tests"), "catalog.json")
 if getattr(d, "TESTS_CATALOG", None) is None:
     if not os.path.isfile(_tc):
-        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tor-tests beside this one)")
+        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tests beside this one)")
         sys.exit(0)
     d.TESTS_CATALOG = _tc
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
@@ -43,7 +43,7 @@ def plain(s):
     return d.strip_ansi(s)
 
 
-print("== 1. the line a make-reachable step writes for dash")
+print("== 1. the line a make-reachable step writes for selfprivacy")
 check("read: the address, apex, the server's IP and the key", d.app_marks(MARK + "\n") == {"host": HOST, "apex": "1", "ip": "192.0.2.10", "key": KEY})
 check("any other line is not one", d.app_marks("[dash-found] IP=192.0.2.10") is None and d.app_marks("host=x") is None)
 here = os.path.dirname(os.path.abspath(path))
@@ -56,8 +56,8 @@ print("== 2. the app's commands: this computer, then the phone")
 L = [plain(x) for x in d.app_lines(d.app_marks(MARK))]
 tok = d.token_read_cmd(KEY, "192.0.2.10")
 it = next((i for i, x in enumerate(L) if x.strip() == f"TOKEN={tok}"), None)
-ia = next((i for i, x in enumerate(L) if x.strip() == f'./dash app --domain {HOST} --apex --token "$TOKEN"'), None)
-ip_ = next((i for i, x in enumerate(L) if x.strip() == f'./dash apk --domain {HOST} --apex --token "$TOKEN"'), None)
+ia = next((i for i, x in enumerate(L) if x.strip() == f'./selfprivacy app --domain {HOST} --apex --token "$TOKEN"'), None)
+ip_ = next((i for i, x in enumerate(L) if x.strip() == f'./selfprivacy apk --domain {HOST} --apex --token "$TOKEN"'), None)
 check("req 217: the server's token read over SSH ONCE, into TOKEN — first", it is not None and sum(tok in x for x in L) == 1, "\n".join(L))
 check("the command that builds and opens the app on this computer, whole, with \"$TOKEN\"", ia is not None and ia > it, "\n".join(L))
 check("…followed by the one that builds the .apk for a phone, whole", ip_ is not None and ia is not None and ip_ > ia)
@@ -97,7 +97,7 @@ finally:
         setattr(d, n, v)
 o = out.getvalue()
 check("the step ran and passed", rec and rec.get("status") == "pass", o[-300:])
-check("dash told the step it says the app's commands at the end (SP_APP_AT_END=1)", "SP_APP_AT_END=1" in o)
+check("selfprivacy told the step it says the app's commands at the end (SP_APP_AT_END=1)", "SP_APP_AT_END=1" in o)
 check("the line is not shown", "[dash-app]" not in o and HOST not in o, o)
 check("…the lines around it are", "done (tailscale)" in o and "the step goes on" in o)
 logs = "".join(open(os.path.join(tmp, "logs", f)).read() for f in os.listdir(os.path.join(tmp, "logs")))
@@ -154,19 +154,19 @@ CF_API = "cfut_" + "TESTtokenAbCdEfGhIjKlMnOpQrStUvWxYz012345" + "a1B2c3"   # ma
 _gp = getpass.getpass
 
 
-class AskedTooOften(BaseException):   # (not an Exception: no `except Exception` in dash may swallow it and ask again)
+class AskedTooOften(BaseException):   # (not an Exception: no `except Exception` in selfprivacy may swallow it and ask again)
     pass
 
 
 def asks(value, most=20):
-    """getpass, stood in for: the same answer, at most `most` times. dash asks again whenever an answer is refused, for ever
+    """getpass, stood in for: the same answer, at most `most` times. selfprivacy asks again whenever an answer is refused, for ever
     (a person can press Ctrl-C) — in a test with its output captured, that loop grew to 26 GB and the kernel killed VS Code
     (2026-12-10, an eyJ tunnel token where req 206's API token is asked): a test that asks too often now fails at once."""
     n = [0]
     def ask(p=""):
         n[0] += 1
         if n[0] > most:
-            raise AskedTooOften(f"asked {n[0]} times — dash refuses the stand-in's answer and asks again: {p!r}")
+            raise AskedTooOften(f"asked {n[0]} times — selfprivacy refuses the stand-in's answer and asks again: {p!r}")
         return value
     return ask
 
@@ -176,21 +176,21 @@ try:
     o = run_ids([{"status": "pass", "_app": d.app_marks(MARK)}])
     lines = o.splitlines()
     i_done = next((i for i, x in enumerate(lines) if x.startswith("Done.")), None)
-    i_app = next((i for i, x in enumerate(lines) if x.strip().startswith(f"./dash app --domain {HOST}")), None)
-    i_apk = next((i for i, x in enumerate(lines) if x.strip().startswith(f"./dash apk --domain {HOST}")), None)
+    i_app = next((i for i, x in enumerate(lines) if x.strip().startswith(f"./selfprivacy app --domain {HOST}")), None)
+    i_apk = next((i for i, x in enumerate(lines) if x.strip().startswith(f"./selfprivacy apk --domain {HOST}")), None)
     check("a route that passed: the run ends with the app's commands, after Done and the View line",
-          None not in (i_done, i_app, i_apk) and i_done < i_app < i_apk and all("./dash" not in x or "dash apk" in x or "dash app" in x
+          None not in (i_done, i_app, i_apk) and i_done < i_app < i_apk and all("./selfprivacy" not in x or "selfprivacy apk" in x or "selfprivacy app" in x
                                                                                    for x in lines[i_app:]), o[-900:])
     check("…the last command is the .apk's (then only the note)", i_apk is not None and all(not x.strip().startswith("./") for x in lines[i_apk + 1:]))
     check("…and no token in it", TOKEN not in o and CF_FAKE not in o and CF_FAKE[:20] not in o and CF_API not in o)
     o = run_ids([{"status": "fail", "_app": d.app_marks(MARK)}])
-    check("a route that failed: no app commands", "./dash app --domain" not in o and "Done." in o, o[-300:])
+    check("a route that failed: no app commands", "./selfprivacy app --domain" not in o and "Done." in o, o[-300:])
     o = run_ids([{"status": "pass"}])
-    check("a run that named no address (an install alone, a test): no app commands", "./dash app --domain" not in o and "Done." in o, o[-300:])
+    check("a run that named no address (an install alone, a test): no app commands", "./selfprivacy app --domain" not in o and "Done." in o, o[-300:])
 finally:
     getpass.getpass = _gp
 
-print("== 5. ./dash apk — the phone's app")
+print("== 5. ./selfprivacy apk — the phone's app")
 app = tempfile.mkdtemp(prefix="sp-app.")
 open(os.path.join(app, "pubspec.yaml"), "w").write("name: selfprivacy\n")
 seen = {}
@@ -263,20 +263,20 @@ check("an empty --token (the SSH read failed): refused before anything is built"
 check("the flavor's app id is its own: org.selfprivacy.app.nightly, not the store's (the app's android/app/build.gradle)",
       d.APK_FLAVOR == "nightly")
 
-print("== 6. the second way in, Tor (req 209, req 214): the onion address in the app's commands, ./dash app and ./dash apk over Tor")
+print("== 6. the second way in, Tor (req 209, req 214): the onion address in the app's commands, ./selfprivacy app and ./selfprivacy apk over Tor")
 ONION = "abcdefgh" * 7 + "." + "onion"   # made up: an onion address's shape (put together, so that the scan for real ones stays quiet)
 OMARK = f"[dash-app] onion={ONION} ip=192.0.2.10 key={KEY}"
 check("read: the onion, the server's IP and the key", d.app_marks(OMARK) == {"onion": ONION, "ip": "192.0.2.10", "key": KEY})
 L = [plain(x) for x in d.app_lines(d.app_marks(OMARK))]
 check("a server with the onion only (--reach onion): its app and .apk commands, without --apex",
-      f'./dash app --domain {ONION} --token "$TOKEN"' in [x.strip() for x in L] and f'./dash apk --domain {ONION} --token "$TOKEN"' in [x.strip() for x in L]
+      f'./selfprivacy app --domain {ONION} --token "$TOKEN"' in [x.strip() for x in L] and f'./selfprivacy apk --domain {ONION} --token "$TOKEN"' in [x.strip() for x in L]
       and "over Tor" in " ".join(L) and "--apex" not in " ".join(L) and "Orbot" in " ".join(L), "\n".join(L))
 both = dict(d.app_marks(MARK)); both.update(d.app_marks(OMARK))
 L = [x.strip() for x in map(plain, d.app_lines(both))]
-want = [f'./dash app --domain {HOST} --apex --token "$TOKEN"', f'./dash apk --domain {HOST} --apex --token "$TOKEN"',
-        f'./dash app --domain {ONION} --token "$TOKEN"']
+want = [f'./selfprivacy app --domain {HOST} --apex --token "$TOKEN"', f'./selfprivacy apk --domain {HOST} --apex --token "$TOKEN"',
+        f'./selfprivacy app --domain {ONION} --token "$TOKEN"']
 check("req 214/217: the public address AND the onion: the public address's pair, then the app over Tor — the one token for all",
-      [x for x in L if x.startswith("./dash")] == want, "\n".join(L))
+      [x for x in L if x.startswith("./selfprivacy")] == want, "\n".join(L))
 io_ = L.index("== Second way in: Tor ==") if "== Second way in: Tor ==" in L else None
 check("…the onion under its own heading, whole on a line of its own, to save in KeePass; the app over Tor after it",
       io_ is not None and L[io_ + 2] == ONION and L[io_ + 3] == "Save it in KeePass." and L.index(want[2]) > io_, "\n".join(L))
@@ -286,18 +286,18 @@ try:
     o = run_ids([{"status": "pass", "_app": d.app_marks(OMARK)}, {"status": "pass", "_app": d.app_marks(MARK)}],
                 ids=("L1.onion-routing", "reach.cloudflare-buy"))
     check("the end of a run: the install's onion and the route's address make ONE set of commands (the onion's as the way back in)",
-          f"./dash app --domain {HOST} --apex" in o and f"./dash app --domain {ONION} --token" in o, o[-900:])
+          f"./selfprivacy app --domain {HOST} --apex" in o and f"./selfprivacy app --domain {ONION} --token" in o, o[-900:])
     o = run_ids([{"status": "fail", "exit_code": 5, "_app": d.app_marks(OMARK)}, {"status": "pass", "_app": d.app_marks(MARK)}],
                 ids=("L1.onion-routing", "reach.cloudflare-buy"))
     check("…an onion that did not answer (the install failed with it): not offered; the route's commands are",
-          f"./dash app --domain {HOST} --apex" in o and ONION not in o, o[-900:])
+          f"./selfprivacy app --domain {HOST} --apex" in o and ONION not in o, o[-900:])
 finally:
     getpass.getpass = _gp
 src = open(path).read()
-check("dash runs the route after an install that failed only at the second way in (exit 5) — never stands in the way of the first",
+check("selfprivacy runs the route after an install that failed only at the second way in (exit 5) — never stands in the way of the first",
       'or _r0.get("exit_code") == 5' in src)
 o, code = apk(apex=None, domain=ONION)
-check("./dash apk for the onion: the onion address and the token in the values' file, nothing for https",
+check("./selfprivacy apk for the onion: the onion address and the token in the values' file, nothing for https",
       code in (0, None) and seen.get("defines") == {"ONION_DOMAIN": ONION, "API_TOKEN": TOKEN}, f"{code} {seen.get('defines')}")
 check("…and it says the phone needs Orbot running", "Orbot" in o and "9050" in o, o[-400:])
 o, code = apk(apex=True, domain=ONION)
@@ -346,7 +346,7 @@ def app_run(tor, make_bin=True):
 
 
 o, code = app_run(tor=True)
-check("./dash app for the onion: built (flutter build linux --debug) with ONION_DOMAIN and the token in a file, no HTTPS_DOMAIN",
+check("./selfprivacy app for the onion: built (flutter build linux --debug) with ONION_DOMAIN and the token in a file, no HTTPS_DOMAIN",
       seen.get("argv", [])[:4] == ["flutter", "build", "linux", "--debug"] and seen.get("defines") == {"ONION_DOMAIN": ONION, "API_TOKEN": TOKEN}
       and "over Tor" in o, f"{seen.get('argv')} {seen.get('defines')} {o}")
 check("…the file only you can read, gone afterwards; the token on no command line and not printed",
@@ -388,7 +388,7 @@ finally:
 L7 = plain(o7.getvalue()).splitlines()
 check("on a terminal: the token's line says 'in another terminal', asked hidden after 'store it in KeePass', then the commands",
       [a[0] for a in asked7] == ["token", "onion"] and "in another terminal" in " ".join(L7) and "for verification" in asked7[0][1]
-      and L7.index("   ✓ valid") < next(i for i, x in enumerate(L7) if "./dash app --domain" in x), "\n".join(L7))
+      and L7.index("   ✓ valid") < next(i for i, x in enumerate(L7) if "./selfprivacy app --domain" in x), "\n".join(L7))
 check("…the onion asked again after 'Save it in KeePass', before the app over Tor", sum("✓ valid" in x for x in L7) == 2
       and next(i for i, x in enumerate(L7) if x.strip() == "Save it in KeePass.") < len(L7) - 3, "\n".join(L7))
 o7 = io.StringIO()
@@ -444,7 +444,7 @@ check("…no --token at all: nothing looked at", run_tok(None, server="never") =
 check("link(): not on a terminal, the path itself (a pipe, a log)", d.link("/a/b/c.apk") == "/a/b/c.apk")
 
 import shutil
-print("\n== 8. req 216: an install line with --keepass — dash saves the token and the onion address there itself, and says where it is")
+print("\n== 8. req 216: an install line with --keepass — selfprivacy saves the token and the onion address there itself, and says where it is")
 import random, secrets as _secrets
 _kdir = tempfile.mkdtemp(prefix="dash-kp-")
 _onion = "".join(random.choice("abcdefghijklmnopqrstuvwxyz234567") for _ in range(56)) + ".onion"   # made up, here and now
@@ -477,7 +477,7 @@ if shutil.which("keepassxc-cli"):
 else:
     print("   (keepassxc-cli is not installed here: the KeePass part is not tried)")
 
-print("\n== 9. req 220: dash also saves the install's SSH key (the pair fastened to its entry) and what was typed during the run")
+print("\n== 9. req 220: selfprivacy also saves the install's SSH key (the pair fastened to its entry) and what was typed during the run")
 if shutil.which("keepassxc-cli"):
     _key9 = os.path.join(_kdir, "selfprivacy-example.org-20261215-0000_ed25519")
     with open(_key9, "w") as f:   # stands in for the key pair: any two files (never a real key in a test)

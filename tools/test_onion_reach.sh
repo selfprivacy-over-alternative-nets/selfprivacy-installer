@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Tests the second way in, Tor (req 209, req 214) — tools/onion_lib.sh as the install line's last step uses it, and the onion route
-# (tools/add-cloudflare.sh --method none, as dash runs it) — without a server, Tor or the internet: `ssh` is a stand-in that runs what
+# (tools/add-cloudflare.sh --method none, as selfprivacy runs it) — without a server, Tor or the internet: `ssh` is a stand-in that runs what
 # is sent "to the server" in a folder that plays the server's disk; `curl` is a stand-in for the Tor network (the onion answers after a
 # number of tries, or never; the API takes the token or refuses a request without it); a stand-in `tor` and a listener play this
 # computer's Tor. Shown: the onion address is looked at on the server first; a server from an older image, a Tor that made no address
 # or does not run, an onion that never answers, a token not taken — each a failure that says what to do; no Tor here, or a Tor that
 # does not get in — "not checked from here", and the address still named; a Tor started for you when none runs; the address shown
-# only shortened in the run, and in full only in the line dash takes for the app's commands (or, without dash, in those commands);
+# only shortened in the run, and in full only in the line selfprivacy takes for the app's commands (or, without selfprivacy, in those commands);
 # the token never on a command line and never printed. req 214: the onion where our fork of selfprivacy-nixos-config keeps it
 # (/var/lib/tor/onion/selfprivacy-api), a server from before it (/var/lib/tor/hidden_service) still found, and a server with Tor off
 # (--no-tor, or switched off in the app) said to be one — exit 4, nothing looked for.
@@ -126,15 +126,15 @@ check "…waited for the new address to be published (it answered at the 3rd try
 check "…the API's token taken over Tor, and a request without it refused" "$(has "$o" "token accepted over Tor" && has "$o" "unauthenticated request rejected over Tor" && ! has "$o" "FAIL"; echo $?)" "$o"
 check "the address shows shortened in the run ($SHORT)" "$(has "$o" "the server's onion address: $SHORT"; echo $?)"
 last=$(grep -v '^rc=' <<< "$o" | tail -1)
-check "…in full only in the last line, the one dash takes for the app's commands" "$(test "$last" = "[dash-app] onion=$ONION ip=192.0.2.10 key=$T/key" && test "$(grep -cF "$ONION" <<< "$o")" = 1; echo $?)" "$last"
+check "…in full only in the last line, the one selfprivacy takes for the app's commands" "$(test "$last" = "[dash-app] onion=$ONION ip=192.0.2.10 key=$T/key" && test "$(grep -cF "$ONION" <<< "$o")" = 1; echo $?)" "$last"
 check "the token: never printed, on no command line here or on the server" "$(! has "$o" "$TOKEN" && ! grep -qF "$TOKEN" "$C/curl-argv" "$SRV/ssh-argv"; echo $?)"
 check "…it went to curl on its input, as a header" "$(grep -q -- '-K -' "$C/curl-argv"; echo $?)"
 
-echo "== 2. without dash: the app's commands for the onion, here"
+echo "== 2. without selfprivacy: the app's commands for the onion, here"
 server new; here running works 0
 o=$(lib "")
-check "the app and the .apk command with the onion address, the token read over SSH" "$(has "$o" "./dash app --domain $ONION --token \"\$(ssh -i" && has "$o" "./dash apk --domain $ONION --token" && has "$o" "Orbot"; echo $?)" "$o"
-check "…and no line for dash" "$(! has "$o" "[dash-app]"; echo $?)"
+check "the app and the .apk command with the onion address, the token read over SSH" "$(has "$o" "./selfprivacy app --domain $ONION --token \"\$(ssh -i" && has "$o" "./selfprivacy apk --domain $ONION --token" && has "$o" "Orbot"; echo $?)" "$o"
+check "…and no line for selfprivacy" "$(! has "$o" "[dash-app]"; echo $?)"
 
 echo "== 3. what is wrong on the server: each a failure that says what to do"
 server old; here running works 0
@@ -156,7 +156,7 @@ o=$(lib); check "…its Tor down: the unit it had then, to look at (selfprivacy-
 
 echo "== 4. through Tor: an onion that never answers, a token not taken"
 server new; here running works never
-o=$(WAIT=6 lib); check "the onion never answers: exit 1 after the wait, says where to look; the address still named for dash" "$(has "$o" "rc=1" && has "$o" "did not answer through Tor within" && has "$o" "[dash-app] onion=$ONION"; echo $?)" "$o"
+o=$(WAIT=6 lib); check "the onion never answers: exit 1 after the wait, says where to look; the address still named for selfprivacy" "$(has "$o" "rc=1" && has "$o" "did not answer through Tor within" && has "$o" "[dash-app] onion=$ONION"; echo $?)" "$o"
 server new; here running works 0 refused
 o=$(lib); check "the token is not taken over Tor: exit 1" "$(has "$o" "rc=1" && has "$o" "token accepted over Tor" && has "$o" "FAIL"; echo $?)" "$o"
 
@@ -169,12 +169,12 @@ server new; here running blocked 0
 o=$(lib); check "a Tor here that does not get into the Tor network: NOT checked from here (exit 3)" "$(has "$o" "rc=3" && has "$o" "does not get into the Tor network" && has "$o" "[dash-app] onion=$ONION"; echo $?)" "$o"
 check "…req 217: the server's own answer, said as such: Pass, according to the server's own output" "$(has "$o" "✓ $(printf 'Pass: %s' "$SHORT") reachable (according to the server's own output)"; echo $?)" "$o"
 o=$(STEP=10 lib); check "…the install line's step 10: its two checks are 10.a and 10.b" "$(has "$o" "   10.a Verify this device runs Tor:" && has "$o" "   10.b Verify the server runs Tor:"; echo $?)" "$o"
-o=$(SP_RUN_LOG=x lib); check "…under dash (a run log): the address's note for the log only ([sp-detail] lines), the checks on the screen" "$(has "$o" "[sp-detail]    the server's onion address: $SHORT" && has "$o" "Verify the server runs Tor:" && ! grep -q '^   the server.s onion address' <<< "$o"; echo $?)" "$o"
+o=$(SP_RUN_LOG=x lib); check "…under selfprivacy (a run log): the address's note for the log only ([sp-detail] lines), the checks on the screen" "$(has "$o" "[sp-detail]    the server's onion address: $SHORT" && has "$o" "Verify the server runs Tor:" && ! grep -q '^   the server.s onion address' <<< "$o"; echo $?)" "$o"
 server new; here start works 0
 o=$(lib); check "no Tor running here: one is started for you (its port, its own folder), and the onion checked through it" "$(has "$o" "rc=0" && has "$o" "started Tor on this computer for you" && grep -qF -- "--SocksPort $PORT --DataDirectory $T/tor-data" "$C/tor-argv"; echo $?)" "$o $(cat "$C/tor-argv" 2>/dev/null)"
 check "…its folder only you can read" "$(test "$(stat -c %a "$T/tor-data")" = 700; echo $?)"
 
-echo "== 6. the onion route as dash runs it: add-cloudflare.sh --method none"
+echo "== 6. the onion route as selfprivacy runs it: add-cloudflare.sh --method none"
 route(){ ( cd "$HERE/.." && PATH="$LPATH" SP_NONINTERACTIVE=1 SP_APP_AT_END=1 SP_TOR_SOCKS="127.0.0.1:$PORT" SP_TOR_DATA="$T/tor-data" SP_TOR_BOOT=6 \
   SP_ONION_LOOK=2 SP_ONION_WAIT="${WAIT:-60}" bash tools/add-cloudflare.sh --key "$T/key" --ip 192.0.2.10 --setup usb-0a --method none --domain-kind none 2>&1; echo "rc=$?" ); }
 server new; here running works 1
@@ -195,6 +195,6 @@ check "req 214: the stick carries the Tor setting (/sp/tor: on, or off with --no
 check "…with --no-tor the last step looks that no Tor runs on the server, and the tunnel's failure still fails the run" "$(sed -n '/if \[ "\$TOR" = off \]; then/,/^fi/p' <<< "$s" | grep -q 'say "10. Verify second way in: Tor — off (--no-tor)"' && sed -n '/if \[ "\$TOR" = off \]; then/,/^fi/p' <<< "$s" | grep -qF '[ -z "${tunnel_bad:-}" ] || exit 1'; echo $?)"
 check "…an image without the Tor setting is refused before anything is written (our fork of selfprivacy-nixos-config, the installer's tor_setting)" "$(has "$s" 'selfprivacy-over-alternative-nets/selfprivacy-nixos-config' && has "$s" "grep -q 'tor_setting'"; echo $?)"
 check "…a tunnel that did not connect still gets the Tor step before the run fails" "$(has "$s" 'tunnel_bad=1' && test -n "$(sed -n '/say "9. Verify Cloudflare tunnel/,/say "10. Verify second way in/p' <<< "$s")" && ! sed -n '/say "9. Verify Cloudflare tunnel/,/say "10. Verify second way in/p' <<< "$s" | grep -q '^ *exit 1'; echo $?)"
-check "…only the second way in failing: exit 5 (dash still runs the route after it)" "$(has "$s" '*) exit 5 ;;'; echo $?)"
+check "…only the second way in failing: exit 5 (selfprivacy still runs the route after it)" "$(has "$s" '*) exit 5 ;;'; echo $?)"
 
 echo; if [ "$FAILS" = 0 ]; then echo "all good"; else echo "$FAILS problem(s)"; exit 1; fi

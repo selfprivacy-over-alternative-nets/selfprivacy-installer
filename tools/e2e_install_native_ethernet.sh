@@ -35,7 +35,7 @@ export NIX_CONFIG='experimental-features = nix-command flakes'
 say(){ printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
 ssh_ok(){ ssh $SSHO -o BatchMode=yes "root@$1" true 2>/dev/null; }
 
-# The box build-identity JSON to stamp onto the target. Prefers the FULL identity dash passes
+# The box build-identity JSON to stamp onto the target. Prefers the FULL identity selfprivacy passes
 # via $DEV_TEST_STAMP (repos/branches/commits + dirtiness + pins); falls back to reading
 # $FLAKE/flake.lock when run standalone. Surfaces api/nixpkgs at top level for verify-box.
 stamp_json(){
@@ -175,7 +175,7 @@ done
 if ! ensure_target; then
   echo "target not reachable at root@$IP and not found on the LAN by MAC $MAC (waited ${WAIT_TARGET_S}s)."
   echo "  - boot it in network mode (installer or installed NixOS, sshd up, on the LAN), or"
-  echo "  - pass the right IP:   IP=<addr> $0    (or  ./dash run <install-id> --ip <addr>), or"
+  echo "  - pass the right IP:   IP=<addr> $0    (or  ./selfprivacy run <install-id> --ip <addr>), or"
   echo "  - check MAC=$MAC matches the target's NIC."
   exit 1
 fi
@@ -284,7 +284,7 @@ print_next_steps(){
     echo "   (this laptop can't see it — the box is on a different radio/MAC/network):"
   else
     echo "   after you cable it to your router and reboot it"
-    echo "   (or from this laptop:  ./dash find-target  once it's on this LAN):"
+    echo "   (or from this laptop:  ./selfprivacy find-target  once it's on this LAN):"
   fi
   echo "   log in at the box's console as  ${BOLD}root${OFF}  with the console-recovery password (in your KeePass database)  then run:"
   echo "     ${BOLD}ping -c1 1.1.1.1 && hostname -I && curl -s https://api.ipify.org; echo${OFF}"
@@ -314,12 +314,12 @@ print_next_steps(){
   # port-forward path of step ②); the token is printed as a command that reads it, never as its value
   _pm="${PUBLIC_METHOD:-router}"; _k="${KEY/#$HOME/\~}"
   if ! reach_in_diagram "$_pm"; then
-    echo "     ${GREY}($_pm has no setup-diagram view, so no test-matrix row — open the app with ./dash app --domain <HOST> --token $(token_cmd "$_k" "<box-LAN-ip>") --apex)${OFF}"
+    echo "     ${GREY}($_pm has no setup-diagram view, so no test-matrix row — open the app with ./selfprivacy app --domain <HOST> --token $(token_cmd "$_k" "<box-LAN-ip>") --apex)${OFF}"
   elif reach_l3_wired "$_pm" "${PUBLIC_CF_NAMED:-0}"; then
     echo "     ${BOLD}./dash run L3.connect.desktop --on ${SP_SETUP:-cable-0a} $(reach_args "$_pm" "${PUBLIC_CF_NAMED:-0}" "$DOMAIN") \\${OFF}"
     echo "     ${BOLD}  --ip <box-LAN-ip> --key $_k --token $(token_cmd "$_k" "<box-LAN-ip>")${OFF}   ${GREY}(--ip is the box's LAN/192.168.x.x address, to connect — NOT a public IP)${OFF}"
   else
-    echo "     ${GREY}(no automated L3 over $_pm yet — open the app with ./dash app --domain <HOST> --token $(token_cmd "$_k" "<box-LAN-ip>") --apex,${OFF}"
+    echo "     ${GREY}(no automated L3 over $_pm yet — open the app with ./selfprivacy app --domain <HOST> --token $(token_cmd "$_k" "<box-LAN-ip>") --apex,${OFF}"
     echo "     ${GREY} then log it: ./dash report L3.connect.desktop --status <pass|fail> --duration <seconds> --on ${SP_SETUP:-cable-0a} $(reach_args "$_pm" "${PUBLIC_CF_NAMED:-0}" "$DOMAIN") --ip <box-LAN-ip> --key $_k)${OFF}"
   fi
   echo "   (no public DNS yet? use  --reach onion --net tor  against the box's .onion instead.)"
@@ -353,8 +353,8 @@ A live/service verify needs the box on a network WITH INTERNET (a direct cable h
 EOM
     print_next_steps
     # When this script is run STANDALONE in a terminal (stdout is a tty), go straight into the guided
-    # finish (reboot → wait → internet → public IP → DNS records → verify). Under `dash` our stdout is
-    # a captured pipe (so -t 1 is false) and dash launches the guided finish itself AFTER recording the
+    # finish (reboot → wait → internet → public IP → DNS records → verify). Under `selfprivacy` our stdout is
+    # a captured pipe (so -t 1 is false) and selfprivacy launches the guided finish itself AFTER recording the
     # result — which keeps the human's time out of the install's timed duration. CI/pipes skip it.
     if [ -t 1 ]; then
       printf '\n\033[1mFinish setup now — reboot the box, read its public IP, add + verify DNS? [Y/n] \033[0m'
@@ -493,12 +493,12 @@ echo "Integration-test the whole stack (app driven against this backend):"
 if [ "$TRANSPORT" = onion ]; then _pm=none; else _pm="${PUBLIC_METHOD:-router}"; fi
 _k="${KEY/#$HOME/\~}"
 if ! reach_in_diagram "$_pm"; then
-  echo "     ($_pm has no setup-diagram view, so no test-matrix row — open the app with ./dash app --domain <HOST> --token $(token_cmd "$_k" "$IP") --apex)"
+  echo "     ($_pm has no setup-diagram view, so no test-matrix row — open the app with ./selfprivacy app --domain <HOST> --token $(token_cmd "$_k" "$IP") --apex)"
 elif reach_l3_wired "$_pm" "${PUBLIC_CF_NAMED:-0}"; then
   echo "     ${B}./dash run L3.connect.desktop --on ${SP_SETUP:-cable-0a} $(reach_args "$_pm" "${PUBLIC_CF_NAMED:-0}" "$DOMAIN") \\${N}"
   echo "     ${B}  --ip $IP --key $_k --token $(token_cmd "$_k" "$IP")${N}"
 else
-  echo "     (no automated L3 over $_pm yet — open the app with ./dash app --domain <HOST> --token $(token_cmd "$_k" "$IP") --apex,"
+  echo "     (no automated L3 over $_pm yet — open the app with ./selfprivacy app --domain <HOST> --token $(token_cmd "$_k" "$IP") --apex,"
   echo "      then log it: ./dash report L3.connect.desktop --status <pass|fail> --duration <seconds> --on ${SP_SETUP:-cable-0a} $(reach_args "$_pm" "${PUBLIC_CF_NAMED:-0}" "$DOMAIN") --ip $IP --key $_k)"
 fi
 [ -n "${ONION:-}" ] && echo "   (or --reach onion --net tor against the box's .onion: $ONION)"

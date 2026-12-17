@@ -1,25 +1,25 @@
 # SelfPrivacy over Tor
 
-## The installer: `./dash` (since 2026-12-17)
+## The installer: `./selfprivacy` (since 2026-12-17)
 Install a SelfPrivacy server from a USB stick — typed in this clone:
 
 ```bash
-./dash run install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN>
+./selfprivacy install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN>
 #   … and make it reachable in the same run:   --reach <cloudflare|tailscale|onion|ipv6|portfwd> [--name <name>]
 #   … and switch its backups on at the end:    --backup backblaze --keepass <FILE.kdbx>
 #   the same server again, every key read from its KeePass database, nothing asked:
-./dash run install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> --reinstall --keepass <FILE.kdbx>
+./selfprivacy install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> --reinstall --keepass <FILE.kdbx>
 #   no stick: the same installer started over the network — a cable from this computer to the server (--over-cable),
 #   or this computer on your router's wifi and the server on the router (--over-wifi):
-./dash run install --over-cable <NETWORK_PORT> --domain <YOUR_DOMAIN>
-./dash run install --over-wifi <WIFI_PORT> --domain <YOUR_DOMAIN>
+./selfprivacy install --over-cable <NETWORK_PORT> --domain <YOUR_DOMAIN>
+./selfprivacy install --over-wifi <WIFI_PORT> --domain <YOUR_DOMAIN>
 ```
 
-The stick installs the server by itself; dash prints every value it derived before anything runs, asks your secrets hidden (or
-reads them from your KeePass database) and ends with the commands that open the app (`./dash app …`, `./dash apk …`). The
+The stick installs the server by itself; selfprivacy prints every value it derived before anything runs, asks your secrets hidden (or
+reads them from your KeePass database) and ends with the commands that open the app (`./selfprivacy app …`, `./selfprivacy apk …`). The
 setup diagram (https://selfprivacy-over-alternative-nets.github.io/dev-dashboard/flow.html#setup-map) shows every line of every
-route. The catalog of what dash can run: `catalog.json`; what other repos may rely on: `installer-spec.json` (`./dash spec`).
-Requirements: `requirements.md`. The tests that run this installer: `selfprivacy-tor-tests`; the site with the diagram and the
+route. The catalog of what selfprivacy can run: `catalog.json`; what other repos may rely on: `installer-spec.json` (`./selfprivacy spec`).
+Requirements: `requirements.md`. The tests that run this installer: `selfprivacy-tests`; the site with the diagram and the
 test matrix: `dev-dashboard` (each cloned beside this one).
 
 The sections below are the older setups of this repo (Ubuntu + VirtualBox, a NixOS backend by hand); the stick above is the way
@@ -66,8 +66,8 @@ the full flag list (also summarized under [All commands](#all-commands)).
 Clone the repo first (both backends need it):
 
 ```bash
-git clone --recursive https://github.com/selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets.git Manager-Ubuntu-SelfPrivacy-Over-Tor
-cd Manager-Ubuntu-SelfPrivacy-Over-Tor
+git clone --recursive https://github.com/selfprivacy-over-alternative-nets/selfprivacy-installer.git selfprivacy-installer
+cd selfprivacy-installer
 ```
 
 ### 1A. Backend on Ubuntu (VirtualBox) — scripted
@@ -102,7 +102,7 @@ is no wrapper script for this — you import the exported NixOS module into your
 
 ```nix
 # In your flake.nix inputs:
-#   manager.url = "github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend";
+#   manager.url = "github:selfprivacy-over-alternative-nets/selfprivacy-installer?dir=backend";
 #   selfprivacy-api.url = "git+https://github.com/selfprivacy-over-alternative-nets/selfprivacy-api.git?ref=tor-support";
 # In your nixosSystem modules:
 {

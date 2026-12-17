@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Tests req 217 without a stick, a server or the network — dash's part of an install line's screen from step 8 on: the route after
+"""Tests req 217 without a stick, a server or the network — selfprivacy's part of an install line's screen from step 8 on: the route after
 the install is a step of the install line (run_entry's `step`): its look at the server is step 11 ("Checking what actually was
 installed"), its own checks go on from 12 (SP_STEP), and it shows the short version as the install does (SP_RUN_LOG; its "▶ …" and
 "pass …" lines, and "then — make it reachable …", into the run's log); an install line where everything passed keeps "Done. N/N pass"
 for the log, one where something failed shows it. The step's side (tools/add-cloudflare.sh) is tested in tools/test_ts_reach.sh and
 tools/test_cf_reach.sh, the commands at the end in tools/test_app_at_end.py. Writes only in temporary folders of its own.
-  python3 tools/test_short_end.py ./dash"""
+  python3 tools/test_short_end.py ./selfprivacy"""
 import contextlib, glob, re, importlib.machinery, importlib.util, io, os, sys, tempfile, shutil, atexit, types
 
-sys.dont_write_bytecode = True   # no __pycache__ next to dash
-path = sys.argv[1] if len(sys.argv) > 1 else "./dash"
-loader = importlib.machinery.SourceFileLoader("dash", path)
-spec = importlib.util.spec_from_loader("dash", loader)
+sys.dont_write_bytecode = True   # no __pycache__ next to selfprivacy
+path = sys.argv[1] if len(sys.argv) > 1 else "./selfprivacy"
+loader = importlib.machinery.SourceFileLoader("selfprivacy", path)
+spec = importlib.util.spec_from_loader("selfprivacy", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
 # (the repo split of 2026-12-17) checks below run the tests' entries (L1 / L3) as the step beside an install: the tests' catalog
-# (selfprivacy-tor-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
-_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tor-tests"), "catalog.json")
+# (selfprivacy-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
+_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tests"), "catalog.json")
 if getattr(d, "TESTS_CATALOG", None) is None:
     if not os.path.isfile(_tc):
-        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tor-tests beside this one)")
+        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tests beside this one)")
         sys.exit(0)
     d.TESTS_CATALOG = _tc
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
@@ -110,7 +110,7 @@ def fake_run_entry(e, *a, **k):
 keep = {n: getattr(d, n) for n in ("run_entry", "install_run_prep", "install_reach_prep", "route_api_setup", "checks_first",
                                    "cloudflare_first", "tailscale_first", "wifi_first", "backblaze_first", "ask_secrets", "run_token_check")}
 d.run_entry = fake_run_entry
-d.install_run_prep = lambda args, cat: {"ids": ["install.usb-0a"], "on": "usb-0a", "env": ["DOMAIN=example.org", "KEY=~/.ssh/k"], "cmd_full": "./dash run …"}
+d.install_run_prep = lambda args, cat: {"ids": ["install.usb-0a"], "on": "usb-0a", "env": ["DOMAIN=example.org", "KEY=~/.ssh/k"], "cmd_full": "./selfprivacy run …"}
 d.install_reach_prep = lambda args, prep, cat, kp=None: {"entry": REACH, "env": ["KEY=~/.ssh/k", "DOMAIN=example.org"]}
 d.route_api_setup = lambda args, e, env, fresh: env
 for n in ("checks_first", "cloudflare_first", "tailscale_first", "wifi_first", "backblaze_first"):
@@ -138,12 +138,12 @@ try:
     route = next((k for i, k in calls if i == "reach.cloudflare-buy"), {})
     check("the route runs as the install line's step 11 (INSTALL_LAST_STEP + 1)", route.get("step") == 11 and d.INSTALL_LAST_STEP == 10, calls)
     check("'then — make it reachable' and its command: in the run's log, not on the screen",
-          "then — make it reachable" not in o and "then — make it reachable" in lg and "./dash run reach.cloudflare-buy --on usb-0a --ip 198.51.100.7" in lg, o)
+          "then — make it reachable" not in o and "then — make it reachable" in lg and "./selfprivacy run reach.cloudflare-buy --on usb-0a --ip 198.51.100.7" in lg, o)
     check("everything passed: 'Done. 2/2 pass' and the View line in the run's log only", "Done." not in o and "View:" not in o
           and "Done. 2/2 pass" in lg and "View:  cd ../dev-dashboard && ./dash serve" in lg, o)
     check("…then the commands for this server (req 216: an install line's headings numbered n/N — 21 for this line)",
           re.search(r"== \d+/21 Commands for this server \(run from this folder\) ==", o) and "== 1/21 Log output at: ==" in o
-          and './dash app --domain api.example.org --apex --token "$TOKEN"' in o, o[-600:])
+          and './selfprivacy app --domain api.example.org --apex --token "$TOKEN"' in o, o[-600:])
     ROUTE = "fail"
     o, lg = line_run()
     check("the route failed: 'Done. 1/2 pass' on the screen, no commands for the server", "Done. 1/2 pass" in o and "Commands for this server" not in o, o[-400:])

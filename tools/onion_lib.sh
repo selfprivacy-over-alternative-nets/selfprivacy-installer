@@ -1,5 +1,5 @@
 # onion_lib.sh — the second way in, Tor (req 209): what the install line (tools/e2e_install_usb.sh, its last step) and the onion
-# route (tools/add-cloudflare.sh --method none, `./dash run reach.onion`) share. An installed server is also an onion service unless it
+# route (tools/add-cloudflare.sh --method none, `./selfprivacy run reach.onion`) share. An installed server is also an onion service unless it
 # was installed with --no-tor (req 214: "tor": {"enable": false} in its userdata.json; the app's Server ▸ Settings switches it on and
 # off): our fork of selfprivacy-nixos-config (tor/tor.nix) makes its key and address when Tor first starts, in
 # /var/lib/tor/onion/selfprivacy-api (a server installed before req 214: /var/lib/tor/hidden_service, by the backend's sp-onion.nix).
@@ -8,9 +8,9 @@
 #   sp_onion_way [step]     the server's onion address: looked at on the server (Tor runs, the address is there, the onion's web server
 #                           answers for it), then through Tor from this computer (/api/version, and the API's token accepted and a
 #                           request without it refused: tools/verify_install_native_ethernet.py --transport onion). The address shows
-#                           only shortened (sp_onion_short); last comes "[dash-app] onion=<address> ip=<IP> key=<KEY>", which dash
+#                           only shortened (sp_onion_short); last comes "[dash-app] onion=<address> ip=<IP> key=<KEY>", which selfprivacy
 #                           takes out of the run's output and shows only with the app's commands at the end of the run — never
-#                           recorded (without dash, SP_APP_AT_END unset: the app's commands for the onion, here). 0 = it answers through Tor; 1 = it does not (the server's Tor or the onion is not right);
+#                           recorded (without selfprivacy, SP_APP_AT_END unset: the app's commands for the onion, here). 0 = it answers through Tor; 1 = it does not (the server's Tor or the onion is not right);
 #                           3 = not checked from here (no Tor on this computer, or this network keeps Tor out) — the address is still named;
 #                           4 = Tor is off on this server (req 214: --no-tor, or switched off in the app) — nothing to look at
 #   sp_tor_here             a Tor client on this computer at 127.0.0.1:9050 — the port the SelfPrivacy app uses — that really gets into the
@@ -18,12 +18,12 @@
 #                           running for the app). 0 = it works; 1 = no Tor on this computer; 2 = Tor here does not get into the Tor network
 #   sp_onion_wait <addr> <seconds>   until the onion answers /api/version through it (a new address is published in the Tor network
 #                           within a few minutes); 1 = it did not in that time
-#   sp_onion_short <addr>   the address as a run's log shows it: its first 8 and last 6 letters, as dash's published records do
+#   sp_onion_short <addr>   the address as a run's log shows it: its first 8 and last 6 letters, as selfprivacy's published records do
 #   sp_tor_setting          what the server's userdata.json says: on | off (req 214); on for a server from before req 214 (no key)
 #
 # req 217: what sp_onion_way shows is two checks — "<step>.a Verify this device runs Tor" (Pass, or orange: not checked from here and
 # why), then "<step>.b Verify the server runs Tor" (Pass — through Tor from this computer; or, not checked from here, orange: according
-# to the server's own output). The details (the address's note, the onion's own checks) go into dash's run log (sp_detail).
+# to the server's own output). The details (the address's note, the onion's own checks) go into selfprivacy's run log (sp_detail).
 #
 # For the tests: SP_TOR_SOCKS (the Tor client's address here; the app's is 127.0.0.1:9050), SP_TOR_DATA (the folder of a Tor started
 # here), SP_TOR_BOOT (seconds it may take to get in, 150), SP_ONION_LOOK (looks at the server for its address, 3 s apart: 40),
@@ -45,7 +45,7 @@ sp_onion_short(){ local o=${1%.onion}; printf '%s…%s.onion' "${o:0:8}" "${o: -
 
 sp_tor_port_open(){ (exec 3<>"/dev/tcp/${SP_TOR_SOCKS%:*}/${SP_TOR_SOCKS##*:}") 2>/dev/null; }
 
-sp_tor_works(){   # a fetch through the proxy: a port that listens is not yet a Tor that gets anywhere (dash's req 189)
+sp_tor_works(){   # a fetch through the proxy: a port that listens is not yet a Tor that gets anywhere (selfprivacy's req 189)
   local u
   for u in https://check.torproject.org/ https://www.wikipedia.org/; do
     case "$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --socks5-hostname "$SP_TOR_SOCKS" "$u" 2>/dev/null)" in 200|301|302) return 0 ;; esac
@@ -152,12 +152,12 @@ sp_onion_way(){
     rc=3
   fi
   if [ "${SP_APP_AT_END:-}" = 1 ]; then
-    echo "[dash-app] onion=$o ip=$IP key=$k"   # (run by dash: the app's commands come at the end of the whole run — req 201)
+    echo "[dash-app] onion=$o ip=$IP key=$k"   # (run by selfprivacy: the app's commands come at the end of the whole run — req 201)
   else
     tok=$(token_cmd "$k" "$IP")
     echo "   The second way in, Tor — save this onion address in KeePass: $o"
-    echo "     ./dash app --domain $o --token $tok"
-    echo "     ./dash apk --domain $o --token $tok      (a phone needs Orbot running)"
+    echo "     ./selfprivacy app --domain $o --token $tok"
+    echo "     ./selfprivacy apk --domain $o --token $tok      (a phone needs Orbot running)"
   fi
   return "$rc"
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called by `dash find-target` AFTER a target is confirmed. It fills in the last two blanks of the
+# Called by `selfprivacy find-target` AFTER a target is confirmed. It fills in the last two blanks of the
 # install command — the deploy FLAKE and the DOMAIN — then prints the ready-to-run command and offers
 # to run it. Can also be run standalone:  MAC=<mac> IP=<ip> bash tools/resolve_flake.sh
 #
@@ -138,7 +138,7 @@ ENVS+=( "NETBOOT=auto" "TRANSPORT=none" )
 KEY_DISP=${KEY/#$HOME/\~}
 echo
 echo "${G}ready to install${X} — run this:"
-printf "%s./dash run %s \\\\\n  --ip %s \\\\\n  --key %s" "$C" "$SETUP" "$IP" "$KEY_DISP"
+printf "%s./selfprivacy run %s \\\\\n  --ip %s \\\\\n  --key %s" "$C" "$SETUP" "$IP" "$KEY_DISP"
 for e in "${ENVS[@]}"; do
   case "$e" in WIFI_PSK=*) printf " \\\\\n  --env WIFI_PSK=%s" "••••••" ;; *) printf " \\\\\n  --env %s" "$e" ;; esac
 done

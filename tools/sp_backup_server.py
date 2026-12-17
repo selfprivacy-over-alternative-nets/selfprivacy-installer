@@ -10,7 +10,7 @@ the server's own python3. It talks to the server's API on 127.0.0.1:5050 with th
   2. what it backs up to now: nothing (normal after an install), or already this bucket (the step run again); another place
      is never replaced here
   3. new backups (`mode` new): initializeRepository with the bucket and the key — the API makes the backups' encryption key
-     and the repository — then the key is read back for dash (a line `[sp-secret] …` that add_backup.py takes off the
+     and the repository — then the key is read back for selfprivacy (a line `[sp-secret] …` that add_backup.py takes off the
      stream: it is never shown or logged); automatic backups every day, with how many to keep; a first backup of the
      server's own settings (the API's `selfprivacy-api`), waited for; the snapshot listed
      existing backups (`mode` attach: the bucket holds an earlier server's): initializeRepository with their encryption key
@@ -102,7 +102,7 @@ def run(cfg):
     same = c["provider"] == "BACKBLAZE" and c["locationId"] == cfg["bucket_id"]
     if c["isInitialized"] and not same:
         where = f"{c['provider']} {c['locationName'] or ''}".strip()
-        raise Fail(f"this server backs up to {where} already. dash does not move a server's backups: remove that in the app "
+        raise Fail(f"this server backs up to {where} already. selfprivacy does not move a server's backups: remove that in the app "
                    "(Backups ▸ the menu ▸ reset the backups' settings) and run this step again")
     if same and c["isInitialized"]:
         show(f"it backs up to {cfg['bucket_name']} already: it gets the new key for that bucket")
@@ -148,7 +148,7 @@ def run(cfg):
 
     # 3b. new backups: the repository made, its key read back, every day from now on, a first one now
     if same and c["isInitialized"]:
-        raise Fail(f"this server already backs up to {cfg['bucket_name']}, but dash found no repository in that bucket")
+        raise Fail(f"this server already backs up to {cfg['bucket_name']}, but selfprivacy found no repository in that bucket")
     r = gql(token, INIT_M, {"r": repo})["backup"]["initializeRepository"]
     if not r["success"] or not (r.get("configuration") or {}).get("isInitialized"):
         raise Fail(f"initializeRepository did not make the repository: {r['code']} {r['message']}")

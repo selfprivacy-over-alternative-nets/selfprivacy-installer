@@ -6,7 +6,7 @@
 # stick holds no credential and is told apart, a stick without its block is refused; which disks the installer offers (fake lsblk:
 # never the stick, never a disk of the computer that wrote it, never a USB drive, never a memory card, never a small one), which one
 # its rule takes by itself (only, a serial number — never a name), that the chosen disk is looked at again before the erase, how it
-# takes an answer, and what dash reads from it (status, follow).
+# takes an answer, and what selfprivacy reads from it (status, follow).
 #   bash tools/test_sp_install.sh [path-to-the-installer-iso]     (with the ISO: the same on the real image — it needs 1.5 GB in ~/.cache)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/install_lib.sh"
@@ -140,8 +140,8 @@ SP_BACKUP_SECRET=$ENCKEY
   # used: marked, no credential left
   printf 'CF_TUNNEL_TOKEN=%s\nWIFI_SSID=%s\nWIFI_PSK=%s\n' "$TOKEN" "Home Wifi" "$PSK" | sp_write_block "$d/stick" "$size" "$d/key.pub" >/dev/null
   out=$(spi "$d/sp" "$d/run4" "$d/stick" 'BLOCK=$(block_find); secrets_load >/dev/null; stick_done; b=$(block_find); echo "now=${b##* } told=$(cat "$RUN/stick")"')
-  case "$out" in *"✓ the stick is marked as used"*"✓ the stick's credentials are erased"*"✓ the stick never erases a disk again"*"now=done told=used") ok "$l: after the install the stick is marked as used (and dash is told so)" ;; *) fail "$l: stick_done → '$out'" ;; esac
-  # a stick that cannot be written (read-only): its credentials stay — said loudly, and dash is told
+  case "$out" in *"✓ the stick is marked as used"*"✓ the stick's credentials are erased"*"✓ the stick never erases a disk again"*"now=done told=used") ok "$l: after the install the stick is marked as used (and selfprivacy is told so)" ;; *) fail "$l: stick_done → '$out'" ;; esac
+  # a stick that cannot be written (read-only): its credentials stay — said loudly, and selfprivacy is told
   cp "$d/stick" "$d/stick-ro"; printf 'CF_TUNNEL_TOKEN=%s\nWIFI_SSID=%s\nWIFI_PSK=%s\n' "$TOKEN" "Home Wifi" "$PSK" | sp_write_block "$d/stick-ro" "$size" "$d/key.pub" >/dev/null; chmod a-w "$d/stick-ro"
   out=$(spi "$d/sp" "$d/run4b" "$d/stick-ro" 'BLOCK=$(block_find); secrets_load >/dev/null; stick_done; echo "told=$(cat "$RUN/stick")"')
   chmod u+w "$d/stick-ro"; rm -f "$d/stick-ro"
@@ -345,7 +345,7 @@ EOG
   grep -v '^[[:space:]]*#' "$SPI" | grep -q 'for [a-z_]* in /dev/disk/by-uuid/\|ls [^|]*/dev/disk/by-uuid\|readlink[^|]*by-uuid' && fail "the installer reads the system's list of IDs" || ok "the installer reads no ID from the system's list (/dev/disk/by-uuid)"
 else fail "this sp-install.sh lets nixos-generate-config name / and /boot (hardware_file is missing): the install of 2026-12-08 21:44 could not start on that"; fi
 
-# ── 4. the answer, the status, the log for dash ──────────────────────────────────────────────────────────────────────────────
+# ── 4. the answer, the status, the log for selfprivacy ──────────────────────────────────────────────────────────────────────────────
 R="$T/run-a"; mkdir -p "$R"; printf '%s\n' "$rows" > "$R/rows"
 ans(){ PATH="$T/bin:$PATH" SP_STICK_DIR="$T/a/sp" SP_RUN_DIR="$R" bash "$SPI" answer "$1" 2>&1; echo "rc=$?"; }
 echo starting > "$R/state"
@@ -365,7 +365,7 @@ st=$(PATH="$T/bin:$PATH" SP_STICK_DIR="$T/a/sp" SP_RUN_DIR="$R" bash "$SPI" stat
 case "$st" in "state=choose"*"detail=the detail"*"domain=example.org"*"firmware="*"choice=nvme0n1") ok "status: state, detail, domain, firmware, choice" ;; *) fail "status: $st" ;; esac
 printf 'one\ntwo\nthree\n' > "$R/log"; echo installed > "$R/state"
 out=$(SP_RUN_DIR="$R" bash "$SPI" follow 2; echo "rc=$?")
-[ "$out" = "two"$'\n'"three"$'\n'"[sp-install] state=installed line=4"$'\n'"rc=0" ] && ok "follow: the log from a line on, then how it ended (for dash to go on from)" || fail "follow: $out"
+[ "$out" = "two"$'\n'"three"$'\n'"[sp-install] state=installed line=4"$'\n'"rc=0" ] && ok "follow: the log from a line on, then how it ended (for selfprivacy to go on from)" || fail "follow: $out"
 echo used > "$R/stick"; out=$(SP_RUN_DIR="$R" bash "$SPI" follow 4); rm -f "$R/stick"
 [ "$out" = "[sp-install] state=installed line=4 stick=used" ] && ok "follow: … and whether the stick was wiped" || fail "follow with stick: $out"
 echo failed > "$R/state"
@@ -379,7 +379,7 @@ printf 'one\n== remove-stick: TAKE THE STICK OUT NOW\n' > "$R/log"; echo remove-
 ( SP_RUN_DIR="$R" timeout 20 bash "$SPI" follow 2 > "$T/fo.out"; echo "rc=$?" >> "$T/fo.out" ) & fp=$!
 sleep 3; printf '>>> Great — the stick is out. Restarting now.\n' >> "$R/log"; printf 'installed\n' > "$R/state"; wait "$fp"
 [ "$(cat "$T/fo.out")" = "== remove-stick: TAKE THE STICK OUT NOW"$'\n'">>> Great — the stick is out. Restarting now."$'\n'"[sp-install] state=installed line=4"$'\n'"rc=0" ] \
-  && ok "follow (dash's): it waits while the stick is to come out, then gives the last line and how it ended" || fail "follow through remove-stick: $(cat "$T/fo.out")"
+  && ok "follow (selfprivacy's): it waits while the stick is to come out, then gives the last line and how it ended" || fail "follow through remove-stick: $(cat "$T/fo.out")"
 grep -q '^cmd_follow(){' "$SPI" && ! sed -n '/^cmd_follow(){/,/^}/p' "$SPI" | grep -Eq '\$\((cat|wc|sed)|[|] *(sed|wc|cat)|^ *(sleep|sed|cat|wc) ' \
   && ok "follow uses no program (bash alone): it goes on after the stick, which holds them all, is out" || fail "follow still starts programs"
 
@@ -448,7 +448,7 @@ if [ -s "$T/old.iso" ]; then
   [ "$(again "")" = there ] && [ "$(again wipe)" = gone ] && ok "a stick written again: the unused credentials an earlier, bigger image left further up are wiped first" || fail "sp_wipe_old_block: without → $(again ""), with → $(again wipe)"
   rm -f "$T/reused" "$T/old.iso"
 else fail "could not make the bigger old image"; fi
-# ── 7. started over the network (verify item 58): no stick — dash sends /sp over SSH and the credentials as a FILE, /iso/sp/block ──
+# ── 7. started over the network (verify item 58): no stick — selfprivacy sends /sp over SSH and the credentials as a FILE, /iso/sp/block ──
 if grep -q '^on_net()' "$SPI"; then
   N="$T/net"; mkdir -p "$N/sp"; : > "$N/netboot"   # (/iso/netboot: nixos/sp-netboot.nix makes it at the start)
   printf 'ssh-ed25519 AAAATESTnet test@example\n' > "$N/key.pub"; cp "$N/key.pub" "$N/sp/authorized_keys"
@@ -459,17 +459,17 @@ if grep -q '^on_net()' "$SPI"; then
   netblock(){ { printf 'SP-SECRETS-V1\nFOR=%s\n' "$(sha256sum < "$1" | cut -d' ' -f1)"; cat; } > "$N/sp/block"; }   # (as tools/netboot_lib.sh hands it over)
   printf 'CF_TUNNEL_TOKEN=%s\nWIFI_SSID=%s\nWIFI_PSK=%s\n' "$TOKEN" "Home Wifi" "$PSK" | netblock "$N/key.pub"
   out=$(spi "$N/sp" "$N/run1" "" 'BLOCK=$(block_find); secrets_load >/dev/null; printf "%s|%s|%s|%s" "$BLOCK" "$SECRET_CF_TUNNEL_TOKEN" "$SECRET_WIFI_SSID" "$SECRET_WIFI_PSK"')
-  [ "$out" = "$N/sp/block 0 fresh|$TOKEN|Home Wifi|$PSK" ] && ok "network: the credentials dash sent (a file in the installer's memory) are read as a stick's block is" \
+  [ "$out" = "$N/sp/block 0 fresh|$TOKEN|Home Wifi|$PSK" ] && ok "network: the credentials selfprivacy sent (a file in the installer's memory) are read as a stick's block is" \
     || fail "network, the block: '$out'"
   out=$(spi "$N/sp" "$N/run2" "" 'BLOCK=$(block_find); secrets_load >/dev/null; stick_done; b=$(block_find); echo "now=${b##* } told=$(cat "$RUN/stick")"')
-  case "$out" in *"✓ the credentials dash sent are erased"*"now=done told=used") ok "network: after the install they are erased (dash is told stick=used, as for a stick)" ;; *) fail "network, stick_done: '$out'" ;; esac
+  case "$out" in *"✓ the credentials selfprivacy sent are erased"*"now=done told=used") ok "network: after the install they are erased (selfprivacy is told stick=used, as for a stick)" ;; *) fail "network, stick_done: '$out'" ;; esac
   case "$out" in *stick*marked*|*"write it again"*) fail "network: the end of the install speaks of a stick: '$out'" ;; *) ok "… and nothing in it speaks of a stick" ;; esac
   if grep -qaF "$TOKEN" "$N/sp/block" || grep -qaF "Home Wifi" "$N/sp/block"; then fail "network: a credential is still in the file"; else ok "network: none of the credentials is left in the file"; fi
   out=$(spi "$N/sp" "$N/run3" "" 'BLOCK=$(block_find); case "${BLOCK##* }" in done) echo done ;; esac')
   [ "$out" = done ] && ok "network: a second start of the same install finds it done (it erases nothing again)" || fail "network, done: '$out'"
   printf 'CF_TUNNEL_TOKEN=%s\nWIFI_SSID=x\nWIFI_PSK=12345678\n' "$TOKEN" | netblock "$T/a/key.pub"   # (another install's key)
   out=$(spi "$N/sp" "$N/run4" "" 'BLOCK=$(block_find); secrets_load'; echo "rc=$?")
-  case "$out" in *"the credentials dash sent belong to another install"*"start the install line on your own computer again"*"rc=1") ok "network: credentials for another install's key are refused, in the network's words" ;;
+  case "$out" in *"the credentials selfprivacy sent belong to another install"*"start the install line on your own computer again"*"rc=1") ok "network: credentials for another install's key are refused, in the network's words" ;;
     *) fail "network, another key: '$out'" ;; esac
   printf 'API_TOKEN=short\nCF_TUNNEL_TOKEN=%s\nWIFI_SSID=x\nWIFI_PSK=12345678\n' "$TOKEN" | netblock "$N/key.pub"
   out=$(spi "$N/sp" "$N/run5" "" 'BLOCK=$(block_find); secrets_load'; echo "rc=$?")

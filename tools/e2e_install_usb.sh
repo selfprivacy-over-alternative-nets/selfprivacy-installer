@@ -5,11 +5,11 @@
 #   SelfPrivacy for your domain BY ITSELF (nothing is typed on the server)  ->  the server is found by its key, stamped with
 #   its build identity and verified.  No separate steps; one chain.
 #
-# What the user gives (req 190): the stick, the domain and the transport — `./dash run install --to-usb <path> --domain <name>`
+# What the user gives (req 190): the stick, the domain and the transport — `./selfprivacy install --to-usb <path> --domain <name>`
 # derives the rest, prints every value and records the whole line. Nothing is guessed, nothing comes from this computer's checkouts:
-#   USB_DEV    the stick's block device (dash shows it with the other removable drives and has it confirmed by name; ERASED)
+#   USB_DEV    the stick's block device (selfprivacy shows it with the other removable drives and has it confirmed by name; ERASED)
 #   DOMAIN     the server's public name (checked: syntax, and a DuckDNS name must exist)     TRANSPORT  https | none
-#   KEY        this install's FRESH key pair (dash makes it); its public half goes INTO the installer image (/sp/authorized_keys),
+#   KEY        this install's FRESH key pair (selfprivacy makes it); its public half goes INTO the installer image (/sp/authorized_keys),
 #              so the live installer and the installed server trust that key and nothing else over SSH
 #   ISO_FLAKE  the installer image, built/fetched from the PUBLIC repo (reproducible from any device)
 #   FLAKE      what the box is stamped with: that flake's lock, read from git (nix flake metadata) — no deployer checkout needed
@@ -18,17 +18,17 @@
 #   the domain, the key; TARGET_DISK = only (default: the server's ONE internal disk is erased without a question — never a disk
 #   of this computer) | ask (the stick waits for the disk's name: asked here) | <the disk's serial number> (that disk, without a
 #   question — a serial number stays the same, a name like sda can be another disk at the next start: a name is refused here);
-#   TOR = on (default: the server is also an onion service, the second way in — req 209) | off (dash: --no-tor, req 214: https
+#   TOR = on (default: the server is also an onion service, the second way in — req 209) | off (selfprivacy: --no-tor, req 214: https
 #   only, no Tor on the server at all; the app's Server ▸ Settings switches it on later) — /sp/tor, the installer's "tor" in userdata.json;
-#   and the credentials — every one the server needs (req 193: nothing typed on the server): API_TOKEN (the app's token: dash
+#   and the credentials — every one the server needs (req 193: nothing typed on the server): API_TOKEN (the app's token: selfprivacy
 #   makes it; run directly, this chain makes one), WIFI_SSID + WIFI_PSK (the server on wifi), CF_TUNNEL_TOKEN (the Cloudflare
 #   tunnel starts with the server), TAILSCALE_AUTHKEY (the server's one-time key: it joins your tailnet at its first start),
 #   B2_BUCKET_ID + B2_BUCKET_NAME + B2_SERVER_KEY_ID + B2_SERVER_KEY + SP_BACKUP_MODE + SP_BACKUP_SECRET (the backups to Backblaze:
 #   switched on by the server at its first start), DUCKDNS_TOKEN (Direct IPv6 + DuckDNS: the server keeps its name's AAAA record
-#   pointed at itself). dash asks the secrets hidden, reads them from your KeePass database or makes
+#   pointed at itself). selfprivacy asks the secrets hidden, reads them from your KeePass database or makes
 #   them; here they come in the environment, never on a command line. They go into one block after the image, which the
 #   installer wipes off the stick once they are on the server.
-# A required value that is missing fails fast telling you what to set. Runs directly too (same env, no dash).
+# A required value that is missing fails fast telling you what to set. Runs directly too (same env, no selfprivacy).
 # For the test (tools/test_usb_vm.sh): SP_STICK_FILE=<file> is written instead of a USB drive, SP_STICK_READY=<program> then
 # gets that file (a VM starts from it).
 # Without a stick (verify item 58: the LAN-cable and wifi install lines) — INSTALL_VIA=cable | router, NETBOOT_PORT=<this computer's
@@ -44,14 +44,14 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/prompt_lib.sh"
 . "$HERE/onion_lib.sh"      # the second way in, Tor (req 209): the last step
 
-DOMAIN=${DOMAIN:?required: the public domain of the server, e.g. DOMAIN=yourname.duckdns.org (dash: --domain)}
-TRANSPORT=${TRANSPORT:?required: https | none (install-only); dash derives https from --domain}
-KEY=${KEY:?required: the ssh key of THIS install, e.g. KEY=~/.ssh/selfprivacy-<domain>-<date>_ed25519 (dash makes a fresh one)}
+DOMAIN=${DOMAIN:?required: the public domain of the server, e.g. DOMAIN=yourname.duckdns.org (selfprivacy: --domain)}
+TRANSPORT=${TRANSPORT:?required: https | none (install-only); selfprivacy derives https from --domain}
+KEY=${KEY:?required: the ssh key of THIS install, e.g. KEY=~/.ssh/selfprivacy-<domain>-<date>_ed25519 (selfprivacy makes a fresh one)}
 SP_STICK_FILE=${SP_STICK_FILE:-}; SP_STICK_READY=${SP_STICK_READY:-}
 VIA=${INSTALL_VIA:-usb}                                # usb | cable | router (verify item 58: no stick — over the network)
 case "$VIA" in
-  usb) [ -n "$SP_STICK_FILE" ] || USB_DEV=${USB_DEV:?required: the block device of the stick to WRITE (ERASED), e.g. USB_DEV=/dev/sdb (dash: --to-usb <path> shows + confirms it)} ;;
-  cable|router) NETBOOT_PORT=${NETBOOT_PORT:?required: the network port of this computer the server starts through (dash: --over-cable <port> or --over-wifi <port>)}
+  usb) [ -n "$SP_STICK_FILE" ] || USB_DEV=${USB_DEV:?required: the block device of the stick to WRITE (ERASED), e.g. USB_DEV=/dev/sdb (selfprivacy: --to-usb <path> shows + confirms it)} ;;
+  cable|router) NETBOOT_PORT=${NETBOOT_PORT:?required: the network port of this computer the server starts through (selfprivacy: --over-cable <port> or --over-wifi <port>)}
                 . "$HERE/netboot_lib.sh" ;;
   *) echo "INSTALL_VIA=$VIA: usb (a stick), cable (a cable from this computer to the server) or router (through your router)"; exit 1 ;;
 esac
@@ -61,33 +61,33 @@ USB_DEV=${USB_DEV:-}
 DOMAIN=${DOMAIN,,}
 KEY=${KEY/#\~/$HOME}
 PUBKEY=${PUBKEY:-$KEY.pub}
-ISO_FLAKE=${ISO_FLAKE:-github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend#packages.x86_64-linux.default}
+ISO_FLAKE=${ISO_FLAKE:-github:selfprivacy-over-alternative-nets/selfprivacy-installer?dir=backend#packages.x86_64-linux.default}
 ! net || ISO_FLAKE=$NETBOOT_FLAKE                     # (over the network: the same backend's packages.netboot)
 FLAKE=${FLAKE:-${ISO_FLAKE%%#*}}                       # the stamp's pins: the image's own flake, from git
 ISO=${ISO:-}                                           # a prebuilt installer .iso; else built/fetched from ISO_FLAKE
 IP=${IP:-}; MAC=${MAC:-}                               # optional: IP is tried first; else the box is discovered by the key
-USB_CONFIRMED=${USB_CONFIRMED:-}                       # = USB_DEV when dash already showed the drive and had it confirmed
+USB_CONFIRMED=${USB_CONFIRMED:-}                       # = USB_DEV when selfprivacy already showed the drive and had it confirmed
 TARGET_DISK=${TARGET_DISK:-only}                       # only | ask | <the disk's serial number>
 WIFI_SSID=${WIFI_SSID:-}; WIFI_PSK=${WIFI_PSK:-}; CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN:-}; TAILSCALE_AUTHKEY=${TAILSCALE_AUTHKEY:-}
-API_TOKEN=${API_TOKEN:-$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')}   # the app's token (64 hex, as the server made it before): dash makes it
+API_TOKEN=${API_TOKEN:-$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')}   # the app's token (64 hex, as the server made it before): selfprivacy makes it
 B2_BUCKET_ID=${B2_BUCKET_ID:-}; B2_BUCKET_NAME=${B2_BUCKET_NAME:-}; B2_SERVER_KEY_ID=${B2_SERVER_KEY_ID:-}; B2_SERVER_KEY=${B2_SERVER_KEY:-}
 SP_BACKUP_MODE=${SP_BACKUP_MODE:-}; SP_BACKUP_SECRET=${SP_BACKUP_SECRET:-}; DUCKDNS_TOKEN=${DUCKDNS_TOKEN:-}
-[ -z "$DUCKDNS_TOKEN" ] || [[ "$DUCKDNS_TOKEN" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "DUCKDNS_TOKEN: 8-4-4-4-12 hex digits (dash asks it)"; exit 1; }
-[[ "$API_TOKEN" =~ ^[A-Za-z0-9_-]{32,256}$ ]] || { echo "API_TOKEN: 32 to 256 letters, digits, - and _ (dash makes it)"; exit 1; }
+[ -z "$DUCKDNS_TOKEN" ] || [[ "$DUCKDNS_TOKEN" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "DUCKDNS_TOKEN: 8-4-4-4-12 hex digits (selfprivacy asks it)"; exit 1; }
+[[ "$API_TOKEN" =~ ^[A-Za-z0-9_-]{32,256}$ ]] || { echo "API_TOKEN: 32 to 256 letters, digits, - and _ (selfprivacy makes it)"; exit 1; }
 if [ -n "$B2_SERVER_KEY$SP_BACKUP_SECRET" ]; then   # the backups' settings: all of them, or none
   for _v in B2_BUCKET_ID B2_BUCKET_NAME B2_SERVER_KEY_ID B2_SERVER_KEY SP_BACKUP_MODE SP_BACKUP_SECRET; do
-    [ -n "${!_v}" ] || { echo "$_v is not set: the backups go on the stick with all their settings (dash: --backup backblaze)"; exit 1; }
+    [ -n "${!_v}" ] || { echo "$_v is not set: the backups go on the stick with all their settings (selfprivacy: --backup backblaze)"; exit 1; }
   done
 fi
-TOR=${TOR:-on}                                         # on | off (req 214: dash's --no-tor)
-case "$TOR" in on|off) ;; *) echo "TOR=$TOR: on (the server is also an onion service) or off (https only; dash: --no-tor)"; exit 1 ;; esac
+TOR=${TOR:-on}                                         # on | off (req 214: selfprivacy's --no-tor)
+case "$TOR" in on|off) ;; *) echo "TOR=$TOR: on (the server is also an onion service) or off (https only; selfprivacy: --no-tor)"; exit 1 ;; esac
 SETUP=${SP_SETUP:-$(case "$VIA" in usb) echo usb ;; cable) echo cable ;; router) echo wifi ;; esac)-$( [ -n "$WIFI_SSID" ] && echo 0d || echo 0a )}
 CACHE=${SP_CACHE:-$HOME/.cache/selfprivacy-usb}        # images live on disk, not in /tmp (RAM)
 SSHO="-i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"   # IdentitiesOnly: the box trusts THIS key only; an agent offering other keys first gets cut off (MaxAuthTries)
 export NIX_CONFIG='experimental-features = nix-command flakes'
-sp_show_init   # colours (a terminal, or dash says so) and how progress is drawn
+sp_show_init   # colours (a terminal, or selfprivacy says so) and how progress is drawn
 say(){ sp_progress_end; printf '\n%s== %s ==%s\n' "$C_STEP" "$*" "$C_0"; }
-# req 216: under dash (SP_RUN_LOG) a step that went right says so in the run's log only; what you do, and what went wrong, shows
+# req 216: under selfprivacy (SP_RUN_LOG) a step that went right says so in the run's log only; what you do, and what went wrong, shows
 quiet(){ sp_progress_end; sp_detail ""; sp_detail "== $* =="; }
 good(){ printf '%s%s%s\n' "$C_OK" "$*" "$C_0"; }     # a step's good news
 act(){ printf '%s%s%s\n' "$C_WARN" "$*" "$C_0"; }    # something YOU do now
@@ -99,7 +99,7 @@ st(){ box 'sp-install status' 2>/dev/null | sed -n "s/^$1=//p" || true; }   # on
 
 sp_detail "ran as (every value written out):"
 sp_detail "  DOMAIN=$DOMAIN TRANSPORT=$TRANSPORT KEY=$KEY $(net && echo "INSTALL_VIA=$VIA NETBOOT_PORT=$NETBOOT_PORT ")${USB_DEV:+USB_DEV=$USB_DEV }${SP_STICK_FILE:+SP_STICK_FILE=$SP_STICK_FILE }TARGET_DISK=$TARGET_DISK $(net && echo "NETBOOT_FLAKE=$NETBOOT_FLAKE${NETBOOT:+ NETBOOT=$NETBOOT}" || echo "ISO_FLAKE=$ISO_FLAKE") FLAKE=$FLAKE${IP:+ IP=$IP}${MAC:+ MAC=$MAC}${WIFI_SSID:+ WIFI_SSID=${WIFI_SSID@Q} WIFI_PSK=<hidden>}${CF_TUNNEL_TOKEN:+ CF_TUNNEL_TOKEN=<hidden>} bash tools/e2e_install_usb.sh"
-[ -f "$KEY" ] && [ -f "$PUBKEY" ] || { echo "KEY=$KEY needs its public half at $PUBKEY (dash makes both: ./dash run install --to-usb … --domain …)"; exit 1; }
+[ -f "$KEY" ] && [ -f "$PUBKEY" ] || { echo "KEY=$KEY needs its public half at $PUBKEY (selfprivacy makes both: ./selfprivacy install --to-usb … --domain …)"; exit 1; }
 is_domain "$DOMAIN" || { echo "DOMAIN='$DOMAIN' is not a domain name (like yourname.duckdns.org or example.org)"; exit 1; }
 case "$TRANSPORT" in
   https|none) ;;
@@ -114,13 +114,13 @@ fi
 [[ "$TARGET_DISK" =~ ^[A-Za-z0-9_.:+-]+$ ]] || { echo "TARGET_DISK='$TARGET_DISK' is not only, ask or a disk's serial number"; exit 1; }
 if [ -n "$WIFI_SSID" ]; then
   [[ "$WIFI_SSID" != *$'\n'* ]] && [ "${#WIFI_SSID}" -le 32 ] || { echo "WIFI_SSID is not a wifi name (1 to 32 characters, one line)"; exit 1; }
-  [ -n "$WIFI_PSK" ] || { echo "WIFI_SSID=$WIFI_SSID needs its password in WIFI_PSK (dash asks it hidden, or reads it from your KeePass database)"; exit 1; }
+  [ -n "$WIFI_PSK" ] || { echo "WIFI_SSID=$WIFI_SSID needs its password in WIFI_PSK (selfprivacy asks it hidden, or reads it from your KeePass database)"; exit 1; }
   is_wpa_psk "$WIFI_PSK" && [[ "$WIFI_PSK" != *$'\n'* ]] || { echo "WIFI_PSK is not a wifi password (8 to 63 characters, or a 64-character hex key)"; exit 1; }
 fi
 [[ "$CF_TUNNEL_TOKEN" != *[[:space:]]* ]] || { echo "CF_TUNNEL_TOKEN holds a space: give the token only (the long eyJ… word)"; exit 1; }
 sp_domain_look "$DOMAIN" || exit 1   # (the placeholder selfprivacy.box is not looked up: the route names the server)
 
-# Box build-identity JSON: dash's full $DEV_TEST_STAMP (repos, pins, state) when it runs the chain, else the flake's pins from git;
+# Box build-identity JSON: selfprivacy's full $DEV_TEST_STAMP (repos, pins, state) when it runs the chain, else the flake's pins from git;
 # always with the flake, its revision and the moment.
 stamp_json(){
   local base; base=$(sp_pins_from_flake "$FLAKE")
@@ -128,7 +128,7 @@ stamp_json(){
 import os, json, datetime
 b = json.loads(os.environ["BASE"])
 d = json.loads(os.environ["DEV_TEST_STAMP"]) if os.environ.get("DEV_TEST_STAMP") else {}
-# What was installed is what the IMAGE's flake pins — not what a lock on the installing computer says: dash hands over its own
+# What was installed is what the IMAGE's flake pins — not what a lock on the installing computer says: selfprivacy hands over its own
 # view (DEV_TEST_STAMP), and for an image from the public repo that view has no pins at all ("pins": {}). An empty set must not
 # win: a stamp without pins makes every later check of this server say "installed from other code".
 real = {k: v for k, v in (b.get("pins") or {}).items() if v and v != "unknown"}
@@ -136,7 +136,7 @@ d["pins"] = real or d.get("pins") or {}
 d["flake"] = b["flake"]; d["flake_revision"] = b.get("revision", "")
 d["deployed_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 for k, v in d["pins"].items():
-    d[k] = v   # (top level too: where dash's check of the server reads them)
+    d[k] = v   # (top level too: where selfprivacy's check of the server reads them)
 print(json.dumps(d))
 PY
 }
@@ -156,7 +156,7 @@ wifi_preflight(){
   fi
 }
 
-if [ -n "${SP_RUN_LOG:-}" ]; then   # (req 216: under dash steps 0 and 1 are quiet — their section, on the screen)
+if [ -n "${SP_RUN_LOG:-}" ]; then   # (req 216: under selfprivacy steps 0 and 1 are quiet — their section, on the screen)
   if net; then say "Building the network installer"; else say "Building the USB stick"; fi
 fi
 quiet "0. preflight — setup availability ($(net && echo "network port $NETBOOT_PORT" || echo USB) + wifi spec)"
@@ -223,7 +223,7 @@ if ! img_cat /selfprivacy-config/server/flake.nix | grep -q 'selfprivacy-over-al
   echo "   It was built from a backend older than this installer — $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
   exit 1
 fi
-# … and what the route after the install needs from the installed system (req 203: dash hands the catalog entry's `image_needs`
+# … and what the route after the install needs from the installed system (req 203: selfprivacy hands the catalog entry's `image_needs`
 # over as SP_IMAGE_NEEDS — for the Tailscale route the service that starts with the server)
 if [ -n "${SP_IMAGE_NEEDS:-}" ]; then
   LACKS=$(img_lacks ${SP_IMAGE_NEEDS//,/ })
@@ -254,7 +254,7 @@ if [ -n "$_lacks" ]; then
   echo "   backend older than this installer; $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
   exit 1
 fi
-# … and over the network: it takes them from a file dash sends (/iso/sp/block), not from a stick
+# … and over the network: it takes them from a file selfprivacy sends (/iso/sp/block), not from a stick
 if net && ! grep -q 'on_net' <<< "$_spi"; then
   echo "   this network installer cannot take what the install needs over the network (/iso/sp/block) — it was built from a backend"
   echo "   older than this installer; $NETBOOT_FLAKE must carry it (the public repo's main). Nothing was started."
@@ -326,7 +326,7 @@ say "2. write the stick (ERASED): $STICK"
 echo
 if [ -z "$SP_STICK_FILE" ]; then
   if [ "$USB_CONFIRMED" = "$USB_DEV" ]; then
-    sp_detail "   (confirmed on the command line: dash showed this drive with the other removable drives, and ERASE was typed)"
+    sp_detail "   (confirmed on the command line: selfprivacy showed this drive with the other removable drives, and ERASE was typed)"
   else
     echo "Block devices (the stick — NOT your system disk):"
     lsblk -dpno NAME,SIZE,MODEL,TRAN 2>/dev/null | sed 's/^/   /'
@@ -433,7 +433,7 @@ if net; then say "5. the installer installs SelfPrivacy for $DOMAIN (10 to 40 mi
 else say "5. the stick installs SelfPrivacy for $DOMAIN (10 to 40 minutes)"; fi
 echo
 line=1; end=""; lost=0; wiped=""; t5=$(date +%s); out_now=""; greeted=""
-# every line the stick prints is kept: in dash's run log (req 216: SP_RUN_LOG — the screen shows the short version), or on its own in
+# every line the stick prints is kept: in selfprivacy's run log (req 216: SP_RUN_LOG — the screen shows the short version), or on its own in
 # a file of this computer; on screen its fetching and building is one progress bar
 if [ -z "${SP_RUN_LOG:-}" ]; then
   mkdir -p "$CACHE/install-logs"; SP_DETAIL="$CACHE/install-logs/$(date +%Y%m%d-%H%M%S).log"; ( umask 077; : > "$SP_DETAIL" )
@@ -447,7 +447,7 @@ while [ -z "$end" ]; do
       "[sp-install] state="*) end=${l#*state=}; end=${end%% *}; case "$l" in *" stick=used"*) wiped=yes ;; *" stick=kept"*) wiped=no ;; esac ;;
       *) case "$l" in   # (req 216: the stick asks for itself to be taken out, then says it restarts — after that nothing more may come)
            "== remove-stick:"*) out_now=1 ;; ">>> Great"*) greeted=1 ;;
-           *"the stick is marked as used"*|*"the credentials dash sent are erased"*) wiped=yes ;; *"the stick could not be written"*|*"the credentials dash sent could not be erased"*) wiped=no ;;
+           *"the stick is marked as used"*|*"the credentials selfprivacy sent are erased"*) wiped=yes ;; *"the stick could not be written"*|*"the credentials selfprivacy sent could not be erased"*) wiped=no ;;
          esac
          sp_stick_line "$l"; line=$((line + 1))
          [ -z "$greeted" ] || break ;;   # (the stick is out and the computer restarts: nothing more comes — not waiting a minute for
@@ -575,7 +575,7 @@ for _ in $(seq 1 80); do   # its first start: the API takes the stick's token, t
   [ "$(box "test -s /etc/selfprivacy/secrets.json && systemctl is-active --quiet selfprivacy-api nginx && curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve api.$DOMAIN:443:127.0.0.1 https://api.$DOMAIN/api/version" 2>/dev/null)" = 200 ] && break
   sleep 3
 done
-# req 193: the app's token came with the stick (dash made it) — the server holds that one (compared here, never shown), and the
+# req 193: the app's token came with the stick (selfprivacy made it) — the server holds that one (compared here, never shown), and the
 # verify below proves the API takes it
 if [ "$(box 'jq -r .api.token /etc/selfprivacy/secrets.json' 2>/dev/null)" != "$API_TOKEN" ]; then
   echo "   the server does not hold the API token $THE carried (ssh -i $KEY root@$IP ls -l /etc/selfprivacy/secrets.json)"
@@ -605,8 +605,8 @@ if [ -n "$CF_TUNNEL_TOKEN" ]; then   # the tunnel the stick's token started (req
   if [ -n "$ok" ]; then sp_good "Pass"; sp_detail "   the tunnel runs and Cloudflare registered its connection (its public names are set at Cloudflare)"
   else
     echo "   the tunnel did not connect to Cloudflare — a wrong or deleted token? (ssh -i $KEY root@$IP journalctl -u selfprivacy-cloudflared)"
-    echo "   The server itself is installed and verified on your home network. To give it the right token (dash asks it hidden and puts it on the server):"
-    echo "     ./dash run reach.cloudflare-buy --on $SETUP --ip $IP --key $KEY --env DOMAIN=$DOMAIN"
+    echo "   The server itself is installed and verified on your home network. To give it the right token (selfprivacy asks it hidden and puts it on the server):"
+    echo "     ./selfprivacy run reach.cloudflare-buy --on $SETUP --ip $IP --key $KEY --env DOMAIN=$DOMAIN"
     tunnel_bad=1   # (the run fails — after the second way in is looked at: that is the way in while the first one does not work)
   fi
 fi
@@ -630,7 +630,7 @@ orc=0; sp_onion_way 10 || orc=$?   # (not `sp_onion_way; orc=$?`: under set -e a
 case "$orc" in
   0) ;;
   3) sp_detail "   (the server's side of it is right; the address is in the app's commands at the end of the run — try it where Tor works)" ;;
-  # exit 5 = installed and verified, only the second way in does not answer: dash records the install as failed, and still runs the
+  # exit 5 = installed and verified, only the second way in does not answer: selfprivacy records the install as failed, and still runs the
   # route after it (the second way in never stands in the way of the first)
   *) exit 5 ;;
 esac

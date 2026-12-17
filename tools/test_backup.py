@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """req 205 — the backups to Backblaze without a Backblaze account, a server or the internet: a pretend B2 (tools/b2_standin.py, in this
-process, over real HTTP) answers what tools/b2_api.py asks; dash's own backblaze_setup and
+process, over real HTTP) answers what tools/b2_api.py asks; selfprivacy's own backblaze_setup and
 backblaze_after run that very tool (subprocesses); tools/add_backup.py talks to a pretend server (SP_BACKUP_SSH: a small
 script that plays the server's side of the stream).
 Shown: Backblaze's API looked at first; the master key accepted, a key limited to one bucket or without the rights to make
@@ -12,7 +12,7 @@ real keepassxc-cli, where installed, on a throwaway database); the shapes of wha
 only; and nothing printed holds a key.
 The whole chain with a real server (restic, rclone, the API, a restore) is tools/test_backup_vm.sh.
 
-    python3 tools/test_backup.py ./dash"""
+    python3 tools/test_backup.py ./selfprivacy"""
 import contextlib, importlib.machinery, importlib.util, io, json, os, re, shutil, socket, stat, subprocess, sys, tempfile, types
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,14 +34,14 @@ os.environ["SP_B2_API"] = b2.base
 os.environ["SP_COLOR"] = "0"
 M = b2.master()                                     # made up when the stand-in started
 TMP = tempfile.mkdtemp(prefix="sp-b2-test.")
-SAID = []                                           # everything the tools and dash printed — no key may be in it
+SAID = []                                           # everything the tools and selfprivacy printed — no key may be in it
 
 
 def tool(*argv, kid=None, key=None):
-    """b2_api.py as dash runs it: (exit code, stdout, stderr)."""
+    """b2_api.py as selfprivacy runs it: (exit code, stdout, stderr)."""
     env = dict(os.environ, B2_KEY_ID=kid if kid is not None else M["keyId"], B2_APP_KEY=key if key is not None else M["key"])
     r = subprocess.run([sys.executable, os.path.join(HERE, "b2_api.py")] + list(argv), env=env, capture_output=True, text=True)
-    SAID.extend([r.stderr] if argv[0] == "mint" else [r.stdout, r.stderr])   # (mint's stdout is the key, for dash: never shown)
+    SAID.extend([r.stderr] if argv[0] == "mint" else [r.stdout, r.stderr])   # (mint's stdout is the key, for selfprivacy: never shown)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -163,7 +163,7 @@ check("nothing printed so far holds the master key, a server key or a made-up wr
 
 print("== 7. what is pasted: the shapes")
 import importlib.machinery as _im
-dpath = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "dash")
+dpath = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "selfprivacy")
 loader = _im.SourceFileLoader("dash_under_test", dpath)
 d = importlib.util.module_from_spec(importlib.util.spec_from_loader("dash_under_test", loader)); loader.exec_module(d)
 d.RUN_LOGS = tempfile.mkdtemp(prefix="dash-run-logs-", dir=TMP)   # (req 216: the runs below keep their logs there — never in the real folder)
@@ -211,10 +211,10 @@ def _in_site(name, text):
     return text in open(p).read()
 
 
-check("…in dash's list of every entry (so `./dash run backup.backblaze` finds it) and in the matrix page's",
+check("…in selfprivacy's list of every entry (so `./selfprivacy run backup.backblaze` finds it) and in the matrix page's",
       any(x["id"] == "backup.backblaze" for x in d.all_entries(cat)) and _in_site("app_matrix.js", "CAT.backups"))
 
-print("== 9. dash's backblaze_setup with the real tool (subprocesses) — new backups")
+print("== 9. selfprivacy's backblaze_setup with the real tool (subprocesses) — new backups")
 d.BACKUP_KEYS_DIR = os.path.join(TMP, "backup-keys")
 d._B2_MINTED.clear(); d._B2_RUNS.clear()
 for x in list(b2.buckets):
@@ -262,7 +262,7 @@ check("no master key: nothing done", got is None and not d._B2_MINTED, said)
 got, said = setup(["DOMAIN=fresh.example.org", f"B2_KEY_ID={M['keyId']}", f"B2_APP_KEY={wrong}"],
                   args=types.SimpleNamespace(to_usb="/dev/sdz"), argv=["run", "install", "--to-usb", "/dev/sdz"])
 check("a wrong master key: None, the stick not written, the same line to run again", got is None
-      and any("/dev/sdz not written" in x for x in said) and any("./dash run install --to-usb /dev/sdz" in x for x in said), said)
+      and any("/dev/sdz not written" in x for x in said) and any("./selfprivacy install --to-usb /dev/sdz" in x for x in said), said)
 kp = FakeKP()
 got, said = setup(["KEY=/k", "DOMAIN=fresh.example.org"] + MASTER, kp=kp)
 g = dict(kv.split("=", 1) for kv in got or [])
@@ -298,12 +298,12 @@ title = d.backup_title(b2.buckets[fbid]["name"])
 check("the key is saved as a NEW KeePass entry 'SelfPrivacy backups <bucket>', user name the domain, a note on what it opens",
       kp.added and kp.added[-1][0] == title and kp.added[-1][1] == SECRET and kp.added[-1][2] == "fresh.example.org"
       and "fresh.example.org" in kp.added[-1][3] and title.startswith("SelfPrivacy backups sp-fresh-example-org-"), kp.added)
-check("…then the file is removed, and dash says where the key is", not os.path.exists(g["SP_BACKUP_KEY_FILE"])
+check("…then the file is removed, and selfprivacy says where the key is", not os.path.exists(g["SP_BACKUP_KEY_FILE"])
       and any("saved in your KeePass database" in x for x in said), said)
 check("…the server's key is the server's now (not deleted at exit); the earlier run's key is pruned",
       not d._B2_MINTED and g["B2_SERVER_KEY_ID"] in b2.keys and old not in b2.keys)
 
-print("== 11. … without KeePass, or KeePass refusing: the key stays in the file, and dash says so")
+print("== 11. … without KeePass, or KeePass refusing: the key stays in the file, and selfprivacy says so")
 for x in list(b2.buckets):
     if b2.buckets[x]["info"].get(A.DOMAIN_INFO) == "fresh.example.org":
         del b2.buckets[x]
@@ -314,7 +314,7 @@ with open(g["SP_BACKUP_KEY_FILE"], "w") as f:
 said = []
 d.backblaze_after("backup.backblaze", {"status": "pass"}, run=lambda a, env: runner(a, env).returncode, out=said.append)
 SAID.extend(said)
-check("no --keepass: the file stays, dash names it and the KeePass title to give it", os.path.isfile(g["SP_BACKUP_KEY_FILE"])
+check("no --keepass: the file stays, selfprivacy names it and the KeePass title to give it", os.path.isfile(g["SP_BACKUP_KEY_FILE"])
       and any(g["SP_BACKUP_KEY_FILE"] in x and "SelfPrivacy backups" in x for x in said), said)
 kf1 = g["SP_BACKUP_KEY_FILE"]
 os.remove(kf1)
@@ -329,7 +329,7 @@ with open(g["SP_BACKUP_KEY_FILE"], "w") as f:
 said = []
 d.backblaze_after("backup.backblaze", {"status": "pass"}, kp=locked, run=lambda a, env: runner(a, env).returncode, out=said.append)
 SAID.extend(said)
-check("KeePass refuses the entry: the file stays, dash says it could NOT be saved and why", os.path.isfile(g["SP_BACKUP_KEY_FILE"])
+check("KeePass refuses the entry: the file stays, selfprivacy says it could NOT be saved and why", os.path.isfile(g["SP_BACKUP_KEY_FILE"])
       and any("could NOT be saved" in x and "locked" in x for x in said), said)
 kf2 = g["SP_BACKUP_KEY_FILE"]
 
@@ -345,8 +345,8 @@ check("from KeePass: mode attach, the key in the env (for the server only), said
 d._B2_RUNS.clear()
 got, said = setup(["KEY=/k", "DOMAIN=fresh.example.org"] + MASTER, kp=FakeKP())
 g = dict(kv.split("=", 1) for kv in got or [])
-check("not in KeePass, but the file dash kept: taken from there", g.get("SP_BACKUP_SECRET") == SECRET and os.path.isfile(kf2)
-      and any("from the file dash kept" in x for x in said), said)
+check("not in KeePass, but the file selfprivacy kept: taken from there", g.get("SP_BACKUP_SECRET") == SECRET and os.path.isfile(kf2)
+      and any("from the file selfprivacy kept" in x for x in said), said)
 os.remove(kf2)
 d._B2_RUNS.clear()
 asked = []
@@ -365,7 +365,7 @@ for x in list(b2.buckets):
     if b2.buckets[x]["info"].get(A.DOMAIN_INFO) == "fresh.example.org":
         b2.files[x] = []                                                       # emptied at Backblaze
 got, said = setup(["KEY=/k", "DOMAIN=fresh.example.org"] + MASTER, kp=FakeKP({d.backup_title(fname): SECRET}))
-check("KeePass holds 'SelfPrivacy backups <bucket>' but the bucket is empty: refused (dash never changes an entry), no key made",
+check("KeePass holds 'SelfPrivacy backups <bucket>' but the bucket is empty: refused (selfprivacy never changes an entry), no key made",
       got is None and len(server_keys()) == n_keys and any("never changes an entry" in x for x in said), said)
 stale = d.backup_keyfile(fname)
 with open(stale, "w") as f:
@@ -442,7 +442,7 @@ check("a setting missing: exit 2, which one", rc == 2 and "SP_BACKUP_KEY_FILE is
 rc, out = step("new", ["[sp-secret] <SECRET>"], {"SP_BACKUP_KEY_FILE": os.path.join(TMP, "k3.key")}, rc_server=1)
 check("the server's side ends badly: exit 1, the code named", rc == 1 and "exit code 1" in out, out)
 
-print("== 14b. on the install line (req 193): the stick carries the keys — new backups get their encryption key from dash, kept first")
+print("== 14b. on the install line (req 193): the stick carries the keys — new backups get their encryption key from selfprivacy, kept first")
 for x in list(b2.buckets):
     if b2.buckets[x]["info"].get(A.DOMAIN_INFO) == "stick.example.org":
         del b2.buckets[x]
@@ -525,7 +525,7 @@ rc, out = look("new", ["state=ok", "mode=new", "snapshots=1", "unit=inactive", "
 check("the stick's file with the keys still on the server's disk: exit 1, said", rc == 1 and "still on the server's disk" in out, out)
 rc, out = look("new", ["unit=inactive", "keys=gone"])
 check("no sign of the stick's keys on the server: exit 1, with the step that sets them up over SSH", rc == 1 and "no sign" in out
-      and "./dash run backup.backblaze" in out, out)
+      and "./selfprivacy run backup.backblaze" in out, out)
 rc, out = look("attach", ["state=ok", "mode=new", "snapshots=1", "unit=inactive", "keys=gone"])
 check("the server set up other backups than meant: exit 1", rc == 1 and "where 'attach' was meant" in out, out)
 rc, out = look("new", ["state=working", "why=the server's API does not answer yet", "unit=active", "keys=on-disk"], SP_BACKUP_CHECK_WAIT="0")
@@ -559,12 +559,12 @@ o = io.StringIO()
 with contextlib.redirect_stdout(o):
     bp = d.install_backup_prep(ns, dict(prep, on="cable-0a"), cat, kp=kp, isatty=False)
 check("…on a setup that is no USB-stick install: refused, with the line for an installed server", bp is None
-      and "./dash run backup.backblaze --on cable-0a" in o.getvalue(), o.getvalue())
+      and "./selfprivacy run backup.backblaze --on cable-0a" in o.getvalue(), o.getvalue())
 r = subprocess.run([os.path.abspath(dpath), "run", "backup.backblaze", "--backup", "backblaze", "--on", "usb-0a", "--allow-dirty"], capture_output=True, text=True,
                    env=dict(os.environ, SP_B2_CHECK="0", SP_RUN_LOGS_DIR=d.RUN_LOGS))
 check("`--backup` without an install line (--to-usb, --over-cable, --over-wifi): exit 1 before anything is asked, with the line for an installed server",
       r.returncode == 1 and "--backup goes on an install line (--to-usb, --over-cable or --over-wifi" in r.stderr + r.stdout
-      and "./dash run backup.backblaze --on <SETUP>" in r.stderr + r.stdout, r.stdout + r.stderr)
+      and "./selfprivacy run backup.backblaze --on <SETUP>" in r.stderr + r.stdout, r.stdout + r.stderr)
 looked = []
 ok = d.backblaze_first(ns, cat, run=lambda a: looked.append(a) or 3, out=SAID.append)
 check("backblaze_first: Backblaze unreachable stops the run before anything is asked (look run once, with b2_api.py)",
@@ -574,7 +574,7 @@ check("…SP_B2_CHECK=0 skips the look", d.backblaze_first(ns, cat, run=lambda a
 os.environ.pop("SP_B2_CHECK")
 bl = d.backup_cmd_full("backup.backblaze", "usb-0a", "192.0.2.10", ["KEY=/k", "DOMAIN=example.org", f"B2_SERVER_KEY={APP}", f"SP_BACKUP_SECRET={SECRET}"])
 check("the step's own line, written out: domain, key and the KeePass database — no secret",
-      bl == "./dash run backup.backblaze --on usb-0a --ip 192.0.2.10 --key /k --env DOMAIN=example.org --keepass <FILE.kdbx>", bl)
+      bl == "./selfprivacy run backup.backblaze --on usb-0a --ip 192.0.2.10 --key /k --env DOMAIN=example.org --keepass <FILE.kdbx>", bl)
 bl = d.backup_cmd_full("backup.backblaze", "usb-0a", "192.0.2.10", ["KEY=/k", "DOMAIN=example.org"], "/home/u/My Keys.kdbx")
 check("…with this run's database, quoted where a shell would split it", bl.endswith("--keepass '/home/u/My Keys.kdbx'"), bl)
 
@@ -597,8 +597,8 @@ d._B2_RUNS.clear(); d.b2_drop_minted(run=lambda a, env: runner(a, env).returncod
 o = io.StringIO()
 with contextlib.redirect_stdout(o):
     env2 = d.ask_secrets(e, ["DOMAIN=keep.example.org"], ask_secret=lambda q: K12 if "keyID" in q else APP, isatty=True, kp=FakeKP(), fresh=True)
-check("asked because the database lacks it: dash says it will put it there itself (not 'keep it there')",
-      env2 and "dash puts it there itself" in o.getvalue() and "keep it there" not in o.getvalue() and K12 not in o.getvalue(), o.getvalue())
+check("asked because the database lacks it: selfprivacy says it will put it there itself (not 'keep it there')",
+      env2 and "selfprivacy puts it there itself" in o.getvalue() and "keep it there" not in o.getvalue() and K12 not in o.getvalue(), o.getvalue())
 for argv, what in ((["run", "backup.backblaze", "--on", "cable-0a", "--ip", "192.0.2.10", "--key", "/k", "--env", "DOMAIN=example.org"], "the backup step on its own"),
                    (["run", "install", "--to-usb", "/nonexistent-stick", "--domain", "example.org", "--backup", "backblaze"], "the install line with --backup")):
     r = subprocess.run([os.path.abspath(dpath)] + argv + ["--allow-dirty"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
@@ -626,7 +626,7 @@ check("…nor inside a git checkout (thrown away and cloned again; a file there 
 
 print("== 16. the real keepassxc-cli: the database made when there is none; the key added as a new entry, read back; one that is there never changed")
 if shutil.which("keepassxc-cli"):
-    db, pw = os.path.join(TMP, "selfprivacy_example_org_2026-12-10_t.kdbx"), "db-" + "password-made-up" * 4   # (made up; 63+ characters, as dash asks of a new one)
+    db, pw = os.path.join(TMP, "selfprivacy_example_org_2026-12-10_t.kdbx"), "db-" + "password-made-up" * 4   # (made up; 63+ characters, as selfprivacy asks of a new one)
 
     def kx(argv, inp):
         return subprocess.run(["keepassxc-cli"] + argv, input=inp, capture_output=True, text=True)
@@ -716,7 +716,7 @@ if shutil.which("keepassxc-cli"):
     check("…holding what the run wrote last (the copy follows every write of the run), with the same password",
           cps("SelfPrivacy backups sp-a-example-org-0a1b2c3d") == SECRET, cps("SelfPrivacy backups sp-a-example-org-0a1b2c3d"))
     notes = kx(["show", "-q", "-a", "Notes", dba, "SelfPrivacy backups sp-a-example-org-0a1b2c3d"], pw + "\n").stdout
-    check("an entry dash writes says the run and the server", "what it opens" in notes and "2026-12-10_14-37-05" in notes
+    check("an entry selfprivacy writes says the run and the server", "what it opens" in notes and "2026-12-10_14-37-05" in notes
           and "a.example.org" in notes, notes)
     o = io.StringIO()
     with contextlib.redirect_stdout(o):

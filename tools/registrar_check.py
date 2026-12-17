@@ -450,9 +450,9 @@ def lines_of(x, brief):
 
 
 def render(findings, domain, color=False, out=None, brief=None, heading=True):
-    """The registrar's part under its heading. `brief` (req 216; default: when dash gave a run log): what is right shows as one
+    """The registrar's part under its heading. `brief` (req 216; default: when selfprivacy gave a run log): what is right shows as one
     short line per point and the closing words go to the run's log only; a point to put right or to wait for shows whole.
-    `heading=False` (brief only): dash has shown a heading of its own before the look began — this one goes to the run's log."""
+    `heading=False` (brief only): selfprivacy has shown a heading of its own before the look began — this one goes to the run's log."""
     brief = runlog.brief() if brief is None else brief
     col = {"ok": "\033[32m", "bad": "\033[1;31m", "wait": "\033[33m", "note": "\033[90m", "b": "\033[1;36m", "0": "\033[0m"} if color else {}
     mark = {"ok": "✓", "bad": "✗", "wait": "…", "note": "·"}

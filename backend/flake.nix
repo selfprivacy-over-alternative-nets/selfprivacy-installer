@@ -868,7 +868,7 @@ EOFLAKE
 
           =====================================================
           SelfPrivacy Tor Installer ISO - Real Backend
-          A stick written by dash: no password works here,
+          A stick written by selfprivacy: no password works here,
           SSH takes that install's key only.
           (A plain image without a key: SSH as root, no password.)
           =====================================================
@@ -886,7 +886,7 @@ EOFLAKE
             # Include the selfprivacy flake config in the ISO
             isoImage.contents = [
               {
-                # only backend/ (this flake's folder), as its own store path: the installer's dash and tools next to it
+                # only backend/ (this flake's folder), as its own store path: the installer's selfprivacy and tools next to it
                 # (the repo split of 2026-12-17) are no part of the image — a change to them makes no new image
                 source = builtins.path { path = ./.; name = "source"; };
                 target = "/selfprivacy-config";
@@ -1018,10 +1018,10 @@ EOFLAKE
       packages.${system} = {
       default = installerIso.config.system.build.isoImage;
 
-      # The same installer, started over the network (dev-dashboard verify item 58: the LAN-cable and wifi install lines). dash
+      # The same installer, started over the network (dev-dashboard verify item 58: the LAN-cable and wifi install lines). selfprivacy
       # serves these files from your computer: iPXE (ipxe.efi for UEFI, undionly.kpxe for a BIOS) gets an address and fetches
-      # dash's boot script (installer/netboot-embed.ipxe), which loads bzImage + initrd (the whole live system, as nixpkgs'
-      # netboot does) with the kernel command line in `cmdline` plus dash's sp.key=… (nixos/sp-netboot.nix).
+      # selfprivacy's boot script (installer/netboot-embed.ipxe), which loads bzImage + initrd (the whole live system, as nixpkgs'
+      # netboot does) with the kernel command line in `cmdline` plus selfprivacy's sp.key=… (nixos/sp-netboot.nix).
       netboot = let
         cfg = installerNetboot.config;
         cmdline = "init=${cfg.system.build.toplevel}/init initrd=initrd ${toString cfg.boot.kernelParams}";
@@ -1032,9 +1032,9 @@ EOFLAKE
         { name = "ipxe.efi"; path = "${ipxe}/ipxe.efi"; }
         { name = "undionly.kpxe"; path = "${ipxe}/undionly.kpxe"; }
         { name = "cmdline"; path = pkgs.writeText "cmdline" cmdline; }
-        # what dash looks at before it starts anything (as it looks into the stick's image): the configuration this installer installs
+        # what selfprivacy looks at before it starts anything (as it looks into the stick's image): the configuration this installer installs
         { name = "selfprivacy-config"; path = builtins.path { path = ./.; name = "source"; }; }
-        # the DHCP + TFTP server dash runs for the boot, this one (Ubuntu's own is held to its folders by AppArmor)
+        # the DHCP + TFTP server selfprivacy runs for the boot, this one (Ubuntu's own is held to its folders by AppArmor)
         { name = "dnsmasq"; path = "${pkgs.dnsmasq}/bin/dnsmasq"; }
       ];
       };

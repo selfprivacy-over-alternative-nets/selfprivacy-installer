@@ -1,7 +1,7 @@
 """selfprivacy-backup-setup (sp-backup.nix): the first start of a server whose USB stick carried the keys of its backups to
 Backblaze B2 (dev-dashboard req 193 + req 205: nothing typed on the server, every credential on the stick).
 
-dash, on your computer, found or made the server's bucket and a key limited to it (list, read, write — not delete), and has the
+selfprivacy, on your computer, found or made the server's bucket and a key limited to it (list, read, write — not delete), and has the
 backups' encryption key in your KeePass database: one it made for new backups, or the one of an earlier server's backups in that
 bucket. The installer put them, for root only, in /etc/selfprivacy/backup-setup.env (KEY=value lines: SP_BACKUP_MODE new|attach,
 B2_BUCKET_ID, B2_BUCKET_NAME, B2_SERVER_KEY_ID, B2_SERVER_KEY, SP_BACKUP_SECRET). This program hands them to the server's API
@@ -9,7 +9,7 @@ B2_BUCKET_ID, B2_BUCKET_NAME, B2_SERVER_KEY_ID, B2_SERVER_KEY, SP_BACKUP_SECRET)
 
   1. initializeRepository with the bucket, the key and the encryption key (`localSecret`): the API keeps all three
   2. new backups: the bucket holds no repository yet — initializeRepository again, without `localSecret`: the API makes the
-     repository with the encryption key it now holds (ours: dash has it). Automatic backups every day, with how many to keep; a
+     repository with the encryption key it now holds (ours: selfprivacy has it). Automatic backups every day, with how many to keep; a
      first backup of the server's own settings (the API's `selfprivacy-api`), waited for; the snapshot listed
      an earlier server's backups (attach): the key must open them (the repository checks out, its snapshots are listed).
      Automatic backups stay off until you have restored what you need (in the app), so the new server's backups do not push the
@@ -71,7 +71,7 @@ def screen(why):
         ip = (re.search(r" src ([0-9.]+)", r.stdout or "") or [None, "<BOX_LAN_IP>"])[1]
         with open("/dev/console", "w") as c:
             c.write(f"\nSelfPrivacy: the backups to Backblaze could not be switched on: {why}\n"
-                    f"From the computer that wrote the stick: ./dash run backup.backblaze --on <SETUP> --ip {ip} --key <SSH_KEY> "
+                    f"From the computer that wrote the stick: ./selfprivacy run backup.backblaze --on <SETUP> --ip {ip} --key <SSH_KEY> "
                     "--env DOMAIN=<YOUR_DOMAIN> --keepass <FILE.kdbx>\n\n")
     except (OSError, subprocess.SubprocessError):
         pass
@@ -164,7 +164,7 @@ def bucket_holds_repo(cfg):
 def refused(err, cfg):
     """Backblaze refused the server's key: tried again, it would refuse it again."""
     if err and REFUSED.search(err):
-        raise Fail(f"Backblaze refuses the server's key for {cfg['B2_BUCKET_NAME']} (deleted? dash deletes a key no server took when "
+        raise Fail(f"Backblaze refuses the server's key for {cfg['B2_BUCKET_NAME']} (deleted? selfprivacy deletes a key no server took when "
                    f"its run ends): {err}")
 
 
@@ -194,7 +194,7 @@ def run(cfg):
             raise Later(f"the backups in {cfg['B2_BUCKET_NAME']} cannot be read yet (the internet?): {err}")
         if bucket_holds_repo(cfg):   # Backblaze answers, the repository is there — and the API reads no snapshot with this key
             raise Fail(f"the encryption key from the stick does not open the backups in {cfg['B2_BUCKET_NAME']} (the repository is "
-                       "there; restic: wrong password) — dash takes the key from your KeePass database: is that entry the bucket's?")
+                       "there; restic: wrong password) — selfprivacy takes the key from your KeePass database: is that entry the bucket's?")
         raise Fail(f"the bucket {cfg['B2_BUCKET_NAME']} holds no backups (any more) — nothing to join")
     if not ok:   # 2. new backups: the repository made with the key the API now holds
         err = init(repo)

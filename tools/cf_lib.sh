@@ -36,7 +36,7 @@ cf_settings(){ local unit="$1" tries="${SP_CF_LOOKS:-4}" wait="${SP_CF_LOOK_WAIT
     msg "${GR:-}   · not everything shows at Cloudflare yet — looking again in ${wait}s (look $n of $tries) …${X:-}"
     sleep "$wait"
   done
-  # req 217: in an install line (dash's run log, SP_RUN_LOG) the registrar and Cloudflare were looked at before the stick was written —
+  # req 217: in an install line (selfprivacy's run log, SP_RUN_LOG) the registrar and Cloudflare were looked at before the stick was written —
   # all right now too, the look stays in the run's log (cf_check wrote it there itself); something to put right or to wait for shows
   [ -n "${SP_RUN_LOG:-}" ] && [ "$rc" = 0 ] || printf '%s\n' "$rep" >&2
   return "$rc"; }

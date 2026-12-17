@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Tests that the app's Linux build dir is started clean when CMake configured it with another C++ compiler than the
-one a build will run (req 180: dash's L3 run in the app flake's `.#linux` shell; req 199: `./dash app` with the system
+one a build will run (req 180: selfprivacy's L3 run in the app flake's `.#linux` shell; req 199: `./selfprivacy app` with the system
 Flutter) — without the app, Flutter, Nix or a box: a made-up app dir with made-up CMake caches, and `flutter` stood in
 for. Writes only in a temporary folder of its own.
-  python3 tools/test_linux_build_dir.py ./dash"""
+  python3 tools/test_linux_build_dir.py ./selfprivacy"""
 import contextlib, json, importlib.machinery, importlib.util, io, os, re, sys, tempfile, types
 
-sys.dont_write_bytecode = True   # no __pycache__ next to dash
-path = sys.argv[1] if len(sys.argv) > 1 else "./dash"
-loader = importlib.machinery.SourceFileLoader("dash", path)
-spec = importlib.util.spec_from_loader("dash", loader)
+sys.dont_write_bytecode = True   # no __pycache__ next to selfprivacy
+path = sys.argv[1] if len(sys.argv) > 1 else "./selfprivacy"
+loader = importlib.machinery.SourceFileLoader("selfprivacy", path)
+spec = importlib.util.spec_from_loader("selfprivacy", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
 
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as TMP:
     msg, out, there = clear(app_with({"x64/debug": None}), HOST)
     check("a cache without CMAKE_CXX_COMPILER, clang++ known: kept (as before)", there and msg is None)
 
-    print("== 4. `./dash app` clears it before Flutter builds, then builds the app (req 217: flutter build linux --debug) and starts it")
+    print("== 4. `./selfprivacy app` clears it before Flutter builds, then builds the app (req 217: flutter build linux --debug) and starts it")
     saved = (d._flutter_app_dir, d.shutil.which, d.subprocess.run, d.api_token_accepted)
     try:
         for cached, gone in ((NIX, True), (HOST, False)):
@@ -116,15 +116,15 @@ with tempfile.TemporaryDirectory() as TMP:
 
     print("== 5. the L3 run uses the same function, with the `.#linux` shell's compiler")
     src = open(path).read()
-    # (the L3 run is the tests' — selfprivacy-tor-tests/dash, beside this clone; SP_TESTS_DIR: elsewhere)
+    # (the L3 run is the tests' — selfprivacy-tests/dash, beside this clone; SP_TESTS_DIR: elsewhere)
     _l3 = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))),
-                       "selfprivacy-tor-tests"), "dash")
+                       "selfprivacy-tests"), "selfprivacy")
     src_l3 = open(_l3).read() if os.path.isfile(_l3) else (src if "def run_l3_flutter" in src else None)
     if src_l3 is None:
-        print("note: no selfprivacy-tor-tests beside this clone — the L3 run's call is not looked at")
+        print("note: no selfprivacy-tests beside this clone — the L3 run's call is not looked at")
     check("the L3 run calls clear_stale_linux_build(app, <the shell's clang++>, \"this shell's\")",
           re.search(r"command -v clang\+\+.*\n.*\n\s*clear_stale_linux_build\(app, _shell_cxx\[0\], \"this shell's\"\)", src_l3) if src_l3 else True)
-    check("no second copy of the cache check is left in dash", src.count("CMAKE_CXX_COMPILER") == 1)
+    check("no second copy of the cache check is left in selfprivacy", src.count("CMAKE_CXX_COMPILER") == 1)
 
 print("\nALL PASS" if ok else "\nSOME CHECKS FAILED")
 sys.exit(0 if ok else 1)

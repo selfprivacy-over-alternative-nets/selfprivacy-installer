@@ -46,7 +46,7 @@ hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$NB" sp_sweep_by_key "$T/key"
 # 4. the pins for the stamp
 p=$(sp_pins_from_flake "$HERE/../backend")
 if echo "$p" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert set(d["pins"])=={"selfprivacy-api","nixpkgs"} and all(len(v)>=12 for v in d["pins"].values())' 2>/dev/null; then ok "pins from a directory's flake.lock"; else fail "pins dir: $p"; fi
-p=$(sp_pins_from_flake "github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend#packages.x86_64-linux.default")
+p=$(sp_pins_from_flake "github:selfprivacy-over-alternative-nets/selfprivacy-installer?dir=backend#packages.x86_64-linux.default")
 if echo "$p" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["revision"] and set(d["pins"])=={"selfprivacy-api","nixpkgs"}' 2>/dev/null; then ok "pins from the public repo (git), with its revision"; else fail "pins git: $p"; fi
 # the stick to write is still opened on this computer: unmounted the desktop's way first; what holds it is named and waited for
 U="$T/um"; mkdir -p "$U/bin"
@@ -142,7 +142,7 @@ want='   == installing: erasing /dev/sdb and installing SelfPrivacy for example.
   || fail "the stick's lines: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -8)"
 cmp -s "$T/detail.txt" "$T/follow.txt" && ok "… and every line the stick printed is kept in the detail file" || fail "the detail file differs from what the stick printed"
 out=$(feed export SP_COLOR=1); e=$'\033'
-case "$out" in *"   $e[36m-- 4/6  nixos-install"*"$e[0m"*"   $e[1;32m== installed: SelfPrivacy"*) ok "… in colour when dash says so (SP_COLOR=1): the stick's steps cyan, its good end green" ;; *) fail "no colour with SP_COLOR=1: $(printf '%s' "$out" | head -3 | cat -v)" ;; esac
+case "$out" in *"   $e[36m-- 4/6  nixos-install"*"$e[0m"*"   $e[1;32m== installed: SelfPrivacy"*) ok "… in colour when selfprivacy says so (SP_COLOR=1): the stick's steps cyan, its good end green" ;; *) fail "no colour with SP_COLOR=1: $(printf '%s' "$out" | head -3 | cat -v)" ;; esac
 out=$(feed export SP_COLOR=1 NO_COLOR=); out0=$(feed export SP_COLOR=0)
 case "$out0" in *"$e["*) fail "colour codes with SP_COLOR=0" ;; *) ok "… and never with SP_COLOR=0 (a file, a test)" ;; esac
 out=$( ( sp_show_init; SP_BAR_TTY=1; SP_COLS=80; sp_progress 1 4 "building x"; sp_progress 4 4 "building y"; sp_progress_end; echo next ) 2>&1 | cat -v )
@@ -152,7 +152,7 @@ out=$(printf '104857600 bytes (105 MB, 100 MiB) copied, 1 s, 105 MB/s\r209715200
   && ok "writing the stick: dd's running count becomes progress reports (its records lines say nothing new)" || fail "dd's progress: $out"
 out=$(printf "104857600 bytes (105 MB, 100 MiB) copied, 1 s, 105 MB/s\rdd: error writing '/dev/sdz': No space left on device\n" | ( sp_show_init; sp_dd_bar 209715200 "writing the stick" ) 2>&1)
 case "$out" in *"   dd: error writing '/dev/sdz': No space left on device") ok "… and what dd says when it fails is shown" ;; *) fail "dd's error line: $out" ;; esac
-# req 216: the stick's details ("~ ") only in dash's run log ([sp-detail]), its headings ("## "), its count ([sp-progress]), what YOU do (red)
+# req 216: the stick's details ("~ ") only in selfprivacy's run log ([sp-detail]), its headings ("## "), its count ([sp-progress]), what YOU do (red)
 cat > "$T/follow216.txt" <<EOT
 ~ == starting: reading what the stick was given
 == countdown: ERASING sdb (disk, 32 GB) — this computer's only internal disk — in 30 seconds. SWITCH THIS COMPUTER OFF NOW to stop.
@@ -201,12 +201,12 @@ want="[sp-detail]    == starting: reading what the stick was given
 == 6/6  restarting ==
    >>> TAKE THE STICK OUT NOW — this computer then restarts by itself, from its own disk
    >>> Great — the stick is out. Restarting now."
-[ "$out" = "$want" ] && ok "req 216, under dash: the stick's details and nixos-install's lines into the run log only, its headings as sections, the wifi count as progress, what you do as >>>" \
+[ "$out" = "$want" ] && ok "req 216, under selfprivacy: the stick's details and nixos-install's lines into the run log only, its headings as sections, the wifi count as progress, what you do as >>>" \
   || fail "the stick's lines, req 216: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -10)"
 out=$(feed216 SP_COLOR=1); e=$'\033'
 case "$out" in *"$e[1;33m== countdown: ERASING sdb"*"$e[1;31mSWITCH THIS COMPUTER OFF NOW to stop.$e[0m"*"   $e[1;31m>>> TAKE THE STICK OUT NOW"*"   $e[1;32m>>> Great"*) ok "… in colour: what stops the erase red, the stick to take out red, the good end green" ;;
   *) fail "req 216 colours: $(printf '%s' "$out" | grep -E 'countdown|TAKE|Great' | cat -v | head -3)" ;; esac
-# what YOU have to do while the stick is held open is red when colours are on (a terminal, or dash says so)
+# what YOU have to do while the stick is held open is red when colours are on (a terminal, or selfprivacy says so)
 out=$(SP_COLOR=1; sp_show_init; um holder udisks-works busy=2); e=$'\033'
 case "$out" in *"   $e[1;31mYour file manager shows the stick in a window: close that window (or that tab), or click on another folder in it.$e[0m"*) ok "unmount: … the file-manager line is red" ;; *) fail "unmount: the file-manager line not red: $(printf '%s' "$out" | cat -v | head -3)" ;; esac
 out=$(SP_COLOR=1; sp_show_init; um holder=bash udisks-works busy=1)

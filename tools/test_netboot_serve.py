@@ -89,7 +89,7 @@ check("server=9.9.9.9" in ns.dnsmasq_conf("cable", "e", "10.42.100.1", "10.42.10
 r = ns.dnsmasq_conf("router", "wlp0s20f3", "192.168.1.23", "192.168.1.0/24", "/nix/store/x-nb", 8079, "/r/leases", None).splitlines()
 for want in ("port=0", "dhcp-range=192.168.1.0,proxy,255.255.255.0", "interface=wlp0s20f3",
              'pxe-service=tag:!ipxe,X86-64_EFI,"SelfPrivacy installer",ipxe.efi', 'pxe-service=tag:!ipxe,x86PC,"SelfPrivacy installer",undionly.kpxe',
-             "dhcp-boot=tag:ipxe,http://192.168.1.23:8079/boot.ipxe,dash,192.168.1.23"):
+             "dhcp-boot=tag:ipxe,http://192.168.1.23:8079/boot.ipxe,selfprivacy,192.168.1.23"):
     check(want in r, f"router: {want}")
 check(not any(l.startswith("pxe-service=tag:ipxe") for l in r), "router: no PXE menu for iPXE (its dhcp does not follow one: it would ask the router)")
 check(not any(l.startswith(("dhcp-authoritative", "dhcp-option=option:router", "listen-address")) for l in r),

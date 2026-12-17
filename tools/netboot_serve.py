@@ -53,7 +53,7 @@ def boot_script(addr, port, cmdline, pubkey, append=""):
     """The installer's boot script: the kernel with the image's command line and this install's key, then the initrd."""
     key = base64.b64encode(pubkey.strip().encode()).decode()
     return ("#!ipxe\n"
-            "echo SelfPrivacy installer: loading it from dash on your computer (about 700 MB, a minute or two) ...\n"
+            "echo SelfPrivacy installer: loading it from selfprivacy on your computer (about 700 MB, a minute or two) ...\n"
             f"kernel http://{addr}:{port}/bzImage {cmdline.strip()}{' ' + append if append else ''} sp.key={key}\n"
             f"initrd http://{addr}:{port}/initrd\n"
             "boot\n")
@@ -138,7 +138,7 @@ def dnsmasq_conf(mode, iface, addr, net, tftp_root, port, leases, resolv):
               f"dhcp-range={n.network_address},proxy,{n.netmask}",
               'pxe-service=tag:!ipxe,x86PC,"SelfPrivacy installer",undionly.kpxe',
               'pxe-service=tag:!ipxe,X86-64_EFI,"SelfPrivacy installer",ipxe.efi',
-              f"dhcp-boot=tag:ipxe,http://{addr}:{port}/boot.ipxe,dash,{addr}"]
+              f"dhcp-boot=tag:ipxe,http://{addr}:{port}/boot.ipxe,selfprivacy,{addr}"]
     return "\n".join(c) + "\n"
 
 
@@ -239,7 +239,7 @@ class Run:
                         return self.send_text(disk_script("this computer was already started for its install by dash."))
                     if run.loaded_by and run.loaded_by != ip:
                         run.say(f"other ip={ip}")
-                        return self.send_text(disk_script("dash on your computer is installing another computer."))
+                        return self.send_text(disk_script("selfprivacy on your computer is installing another computer."))
                     return self.send_text(boot_script(run.addr, run.a.port, run.cmdline, run.pubkey, run.a.append))
                 f = files.get(path)
                 if not f or run.booted() or (run.loaded_by and run.loaded_by != ip):

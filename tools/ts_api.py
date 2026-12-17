@@ -4,7 +4,7 @@
 Asked 2026-12-09: "Yes just build the api so that it is configured automatically for tailscale from CLI."
 
 What stays by hand: the Tailscale account (a browser — Tailscale has no sign-up API) and, once, an API access token for it
-(console.tailscale.com/admin/settings/keys ▸ API access tokens ▸ Generate access token; it starts with tskey-api-). dash asks
+(console.tailscale.com/admin/settings/keys ▸ API access tokens ▸ Generate access token; it starts with tskey-api-). selfprivacy asks
 that token hidden (or reads it from your KeePass database) and this tool does the rest with it, from this computer:
   look   reads: the token (accepted? allowed to change the tailnet's settings? until when?), MagicDNS, HTTPS certificates,
          Funnel in the policy file, and the machines named like the server
@@ -13,9 +13,9 @@ that token hidden (or reads it from your KeePass database) and this tool does th
          the admin console's "Add Funnel to policy" adds; your own lines and comments are kept, and the change is made only
          if the file is still the one read) · and, before a fresh install, a machine left from an earlier install deleted —
          only once you say yes (else Tailscale would name the new server selfprivacy-1)
-  mint   a ONE-TIME auth key for the server (pre-approved, valid KEY_HOURS hours), printed on stdout for dash, which hands it
+  mint   a ONE-TIME auth key for the server (pre-approved, valid KEY_HOURS hours), printed on stdout for selfprivacy, which hands it
          to the server over SSH — the token itself never leaves this computer
-  drop   withdraws an auth key by its id (dash, at the end of the run: a key left unused is no key at all)
+  drop   withdraws an auth key by its id (selfprivacy, at the end of the run: a key left unused is no key at all)
 
 The token comes in the environment (TAILSCALE_API_TOKEN), never on a command line. Nothing printed holds the token, a key,
 the tailnet's name or a machine's address: a machine is named by its first label (selfprivacy, selfprivacy-1).

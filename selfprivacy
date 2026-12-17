@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""dash — the SelfPrivacy installer: install a server from a USB stick, make it reachable, back it up, open the app.
+"""selfprivacy — the SelfPrivacy installer: install a server from a USB stick, make it reachable, back it up, open the app.
 
-The install line (typed in this clone, the Manager repo):
-  ./dash run install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> [--reach <reach> [--name <name>]] [--backup backblaze]
-  ./dash run install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> --reinstall --keepass <FILE.kdbx>   (the same server again)
+The install line (typed in this clone, selfprivacy-installer; `install …` = `run install …`; until 2026-12-17 it was
+`./dash run install …` — req 232):
+  ./selfprivacy install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> [--reach <reach> [--name <name>]] [--backup backblaze]
+  ./selfprivacy install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> --reinstall --keepass <FILE.kdbx>   (the same server again)
 On an installed server:
-  ./dash run reach.<reach> --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> …     make it reachable
-  ./dash run backup.backblaze --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> …  switch its backups on
-  ./dash app …  /  ./dash apk …                                                  the app, on this computer / for an Android phone
-  ./dash verify-box …  /  ./dash find-target …                                   look at a server / find one on this network
-  ./dash list                                                                     what this catalog holds
-  ./dash spec [--check]                                                           installer-spec.json: what other repos may rely on
+  ./selfprivacy run reach.<reach> --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> …     make it reachable
+  ./selfprivacy run backup.backblaze --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> …  switch its backups on
+  ./selfprivacy app …  /  ./selfprivacy apk …                                                  the app, on this computer / for an Android phone
+  ./selfprivacy verify-box …  /  ./selfprivacy find-target …                                   look at a server / find one on this network
+  ./selfprivacy list                                                                     what this catalog holds
+  ./selfprivacy spec [--check]                                                           installer-spec.json: what other repos may rely on
 
-Every run is recorded (a JSON line + its screen), into the tests' results when their clone (selfprivacy-tor-tests) is beside
+Every run is recorded (a JSON line + its screen), into the tests' results when their clone (selfprivacy-tests) is beside
 this one, else into data/ here (not in git).
 
-This file is also the ENGINE of the tests (selfprivacy-tor-tests/dash loads it into its own namespace and adds the L1–L3 runner,
+This file is also the ENGINE of the tests (selfprivacy-tests/dash loads it into its own namespace and adds the L1–L3 runner,
 the recordings, publish); the setup diagram and the matrix (dev-dashboard) read installer-spec.json. Until 2026-12-17 all three
 were one program in dev-dashboard (its history: this file's `git log`).
 """
@@ -46,16 +47,17 @@ _HEX64_RE = re.compile(r"\b[0-9a-f]{64}\b")
 def scrub(text):
     return _ONION_RE.sub("<onion>", text or "")
 
-# The installer's own folder (its tools/, its catalog.json): this file's. The tests' dash (selfprivacy-tor-tests) loads this
+# The installer's own folder (its tools/, its catalog.json): this file's. The tests' dash (selfprivacy-tests) loads this
 # file as its engine into its own namespace — naming it in _SP_ENGINE_FILE first —, and ROOT is then the tests' folder.
 ENGINE_ROOT = os.path.dirname(os.path.abspath(globals().get("_SP_ENGINE_FILE") or __file__))
 ROOT = os.path.dirname(os.path.abspath(__file__))   # the program that runs: this installer, or the tests that load it
+PROG = "./selfprivacy"   # what its hints name: this program — the tests' dash sets its own name after loading it (req 232)
 # Results live in the separate `testresults` repo when it's cloned here (so result commits
 # stay out of the code/dashboard repos and never dirty the code state); else fall back to local.
 # … the tests' results (a clone of the testresults repo) when they are here or beside this clone: an install line run in the
-# Manager clone is filed with the tests' runs, as it was before the split. SP_RESULTS_DIR: another folder.
+# installer's clone is filed with the tests' runs, as it was before the split. SP_RESULTS_DIR: another folder.
 _TR = os.environ.get("SP_RESULTS_DIR") or next((d for d in (os.path.join(ROOT, "testresults"), os.path.join(
-    os.path.dirname(ENGINE_ROOT), "selfprivacy-tor-tests", "testresults")) if os.path.isdir(d)), os.path.join(ROOT, "testresults"))
+    os.path.dirname(ENGINE_ROOT), "selfprivacy-tests", "testresults")) if os.path.isdir(d)), os.path.join(ROOT, "testresults"))
 RESULTS_ROOT = _TR if os.path.isdir(_TR) else ROOT
 DATA = os.path.join(_TR, "results.jsonl") if RESULTS_ROOT == _TR else os.path.join(ROOT, "data", "results.jsonl")
 LOGS = os.path.join(RESULTS_ROOT, "logs")
@@ -75,7 +77,7 @@ STEP = "\033[1;36m"   # a section's heading, as the chain draws its steps (tools
 # The screen gets the short version: what was checked (✓), what is asked, what you do now. Everything else — every value written
 # out, every explanation, the chain's quiet steps, every line the stick prints — goes into ONE log of the run, named at its top
 # (RUN_LOGS/<start>.log, readable by you only; the newest twenty stay — a folder of its own: the chain's own install-logs/, of a
-# run without dash, keeps its newest ten). The tools dash starts write into it themselves (they get its name as SP_RUN_LOG:
+# run without selfprivacy, keeps its newest ten). The tools selfprivacy starts write into it themselves (they get its name as SP_RUN_LOG:
 # tools/runlog.py); the chain marks a line that is for the log only "[sp-detail] " (sp_detail in tools/install_lib.sh) and
 # run_entry puts it there. Without a run log (every other run) a detail is printed as before, so nothing is lost anywhere. A test
 # that runs cmd_run points RUN_LOGS at a folder of its own.
@@ -86,7 +88,7 @@ RUNLOG = None   # the open RunLog of this run, or None
 
 class RunLog:
     """The run's log: plain text (no colour codes, a redrawn progress bar only as it last stood), appended line by line — the
-    tools dash starts append to the same file, between dash's own lines."""
+    tools selfprivacy starts append to the same file, between selfprivacy's own lines."""
 
     def __init__(self, path):
         self.path = path
@@ -116,7 +118,7 @@ class _ScreenAndLog:
 
     def write(self, s):
         global _DOING
-        if _DOING and s:   # (the grey "what dash is doing" line gives way to what comes next)
+        if _DOING and s:   # (the grey "what selfprivacy is doing" line gives way to what comes next)
             self._screen.write("\r\033[K")
             _DOING = False
         self._log.feed(s)
@@ -176,7 +178,7 @@ _DOING = False
 
 
 def doing(text):
-    """req 216: what dash is doing during a wait that shows nothing — one grey line on the terminal, gone as soon as anything
+    """req 216: what selfprivacy is doing during a wait that shows nothing — one grey line on the terminal, gone as soon as anything
     else is written (never in the run's log). Only while a run log is open (its screen writer clears the line)."""
     global _DOING
     if not isinstance(sys.stdout, _ScreenAndLog) or not sys.stdout._screen.isatty():
@@ -228,7 +230,7 @@ def head_text(text):
 
 
 def number_heading(line):
-    """A line a step prints (run_entry's relay): its heading numbered as dash's own are (head_text); any other line as it is."""
+    """A line a step prints (run_entry's relay): its heading numbered as selfprivacy's own are (head_text); any other line as it is."""
     m = _SHOWN_HEAD.match(line) if HEADS is not None else None
     return f"{m.group(1)}== {head_text(m.group(2))} =={m.group(3)}{m.group(4)}" if m else line
 
@@ -239,11 +241,11 @@ def heading(text):
 
 
 def child_env(env=None):
-    """The environment of a tool dash starts: with the run log's name, so that the tool writes its details there (req 216)."""
+    """The environment of a tool selfprivacy starts: with the run log's name, so that the tool writes its details there (req 216)."""
     e = dict(os.environ if env is None else env)
     if RUNLOG:
         e["SP_RUN_LOG"] = RUNLOG.path
-    sys.stdout.flush()   # (dash's own lines first: the tool writes to the same screen and the same log)
+    sys.stdout.flush()   # (selfprivacy's own lines first: the tool writes to the same screen and the same log)
     return e
 
 
@@ -465,7 +467,7 @@ def setup_preflight(method):
 #    for; the rest is derived (the setup, the transport), offered (which drive, shown with the other removable drives and confirmed
 #    by name), made fresh (a key pair per install) or fetched from the public repo (the installer image) — and every value is
 #    printed and recorded (cmd_full), so the written command stays the whole truth (reqs 1, 2, 6). ─────────────────────────────
-ISO_FLAKE_URL = "github:selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-over-alternative-nets?dir=backend"   # the installer image: the public repo, never a checkout on this computer
+ISO_FLAKE_URL = "github:selfprivacy-over-alternative-nets/selfprivacy-installer?dir=backend"   # the installer image: the public repo, never a checkout on this computer
 ISO_FLAKE_ATTR = "#packages.x86_64-linux.default"
 NETBOOT_FLAKE_ATTR = "#packages.x86_64-linux.netboot"   # verify item 58: the same installer, started over the network (the backend's packages.netboot)
 USB_PROTECTED_MOUNTS = ("/", "/boot", "/boot/efi", "/efi", "/home", "/nix", "/var", "/usr")
@@ -791,7 +793,7 @@ def redact_cmdline(s):
 
 
 # ── A run's secrets are ASKED, never typed on a command line (req 192): a catalog entry lists what it needs in `asks`
-#    ({env, prompt, why, check}); dash asks each one hidden on the terminal before anything runs, checks its shape (a wrong
+#    ({env, prompt, why, check}); selfprivacy asks each one hidden on the terminal before anything runs, checks its shape (a wrong
 #    one re-asks, blank aborts — req 142) and hands it to the chain in its environment only: never on a command line (shell
 #    history, the process list), never in the record, the log or the terminal transcript. `--env NAME=…` still gives one
 #    (automation), checked and redacted the same way. ─────────────────────────────────────────────────────────────────────
@@ -859,7 +861,7 @@ def ts_authkey(v):
 
 def ts_apitoken(v):
     """(token, None) or (None, why): what was pasted, reduced to a Tailscale API access token (tskey-api-<id>-<secret>; req 202:
-    with it dash sets your tailnet up and makes the server's one-time auth key itself — tools/ts_api.py). Its shape only here:
+    with it selfprivacy sets your tailnet up and makes the server's one-time auth key itself — tools/ts_api.py). Its shape only here:
     whether Tailscale takes it, the set-up that follows asks Tailscale. A refusal never repeats what was pasted."""
     v = (v or "").strip()
     if not v:
@@ -873,7 +875,7 @@ def ts_apitoken(v):
         return None, "an API access token holds only letters, digits and dashes after tskey- (cut off, or something stuck to it, while copying?)"
     parts = v.split("-")
     if parts[1] == "auth":
-        return None, ("that is an auth key (tskey-auth-…), not an API access token — dash makes the server's auth key itself now: "
+        return None, ("that is an auth key (tskey-auth-…), not an API access token — selfprivacy makes the server's auth key itself now: "
                       "the Keys page's section API access tokens ▸ Generate access token gives one that starts with tskey-api-")
     if parts[1] != "api":
         return None, (f"that is {_TSKEY_KINDS.get(parts[1], 'another kind of Tailscale key')} (tskey-{parts[1]}-…), not an API access token — "
@@ -922,23 +924,23 @@ def backup_secret(v):
     if not v:
         return None, "nothing was given"
     if re.search(r"\s", v) or len(v) < 16:
-        return None, "the backups' encryption key is one long word (dash saved 342 characters) — cut off while copying?"
+        return None, "the backups' encryption key is one long word (selfprivacy saved 342 characters) — cut off while copying?"
     return v, None
 
 
 def cf_apitoken(v):
-    """(token, None) or (None, why): what was pasted, reduced to a Cloudflare API token (req 206: with it dash makes the tunnel, its
+    """(token, None) or (None, why): what was pasted, reduced to a Cloudflare API token (req 206: with it selfprivacy makes the tunnel, its
     routes and the six records itself — tools/cf_api.py). Since 2026 a user's token starts with cfut_ and an account's with cfat_
-    (40 characters and a checksum after it; req 211: the form dash shows makes an account's); one made before is one word of 40
+    (40 characters and a checksum after it; req 211: the form selfprivacy shows makes an account's); one made before is one word of 40
     letters and digits. A pasted `Authorization: Bearer …` or curl line is fine: its token is kept. Whether Cloudflare takes it,
     the set-up that follows asks Cloudflare. A refusal never repeats what was pasted."""
     v = (v or "").strip()
-    form = "the Cloudflare form dash shows above its question makes one (cfat_…)"
+    form = "the Cloudflare form selfprivacy shows above its question makes one (cfat_…)"
     if not v:
         return None, "nothing was given: an API token starts with cfat_ or cfut_ (made before 2026: 40 letters and digits)"
     words = [w.strip("'\"") for w in re.split(r"\s+", v)]
     if any(w.startswith("eyJ") for w in words):
-        return None, f"that is a tunnel token (eyJ…), not an API token — dash makes the tunnel and its token itself now: {form}"
+        return None, f"that is a tunnel token (eyJ…), not an API token — selfprivacy makes the tunnel and its token itself now: {form}"
     if any(re.fullmatch(r"cfk_\S+|[0-9a-f]{37,45}", w) for w in words):
         return None, ("that is your Global API Key: it can do everything in your Cloudflare account — make an API token with only the "
                       f"three permissions instead: {form}")
@@ -1022,7 +1024,7 @@ def choose_keepass(domain, ask=None, out=None, day=None, tries=3):
     their tag right after its start: selfprivacy_<domain, its dots as _>_<today>_<tag>.kdbx. Blank or wrong: said, asked again (`tries`
     times). The path, or None (said why; nothing written). `ask` (input) stands in for the terminal in the test.
     req 228 (asked 2026-12-17): an install makes a NEW database — a .kdbx that is there (pasted as the folder, or the name the tag
-    makes) is said and asked again, never opened: dash never writes into an earlier database and never deletes one. That one is
+    makes) is said and asked again, never opened: selfprivacy never writes into an earlier database and never deletes one. That one is
     for --reinstall --keepass <it>."""
     if ask is None and not sys.stdin.isatty():
         (out or print)(f"{RED}keepass{OFF}  no terminal to ask on where to keep this server's KeePass database — run the line in a "
@@ -1076,7 +1078,7 @@ def choose_keepass(domain, ask=None, out=None, day=None, tries=3):
             p = os.path.join(folder, kdbx_name(t, day, domain))
             if not os.path.exists(p):
                 return p
-            out(f"{AMBER}   {p} is there already — dash never writes into an earlier database (delete or move it yourself if it "
+            out(f"{AMBER}   {p} is there already — selfprivacy never writes into an earlier database (delete or move it yourself if it "
                 f"is no longer used) — another tag{OFF}")
             continue
         out(f"{AMBER}   a tag of letters, digits, - and _ (40 at most) — once more{OFF}")
@@ -1085,7 +1087,7 @@ def choose_keepass(domain, ask=None, out=None, day=None, tries=3):
 
 
 # req 228 (asked 2026-12-17, "For the reinstall … --reinstall … without asking the questions about the secrets … block if the file does
-# not yet exist"): set by `./dash run … --reinstall` — every key the line needs comes from its KeePass database, none is asked
+# not yet exist"): set by `./selfprivacy run … --reinstall` — every key the line needs comes from its KeePass database, none is asked
 # (ask_secrets, _ask_hidden refuse instead of asking)
 REINSTALL = False
 
@@ -1094,7 +1096,7 @@ def keepass_line_refusal(args):
     """req 228 (asked 2026-12-17: "make the CLI block if a keepass database name is entered that already exists, to ensure old valuable
     databases are not overwritten and to enforce the user to manually delete an unused/archived keepass database … the reinstall could
     do the exact oposite, block if the file does not yet exist"): a USB install line's KeePass database is NEW, or, with --reinstall,
-    the one an earlier install of the server made — never a guess. Without --reinstall a --keepass that is there is refused (dash
+    the one an earlier install of the server made — never a guess. Without --reinstall a --keepass that is there is refused (selfprivacy
     never writes into an earlier database and never deletes one: the user does that, by hand); with --reinstall one that is not
     there is. None, or why the line stops — before anything is asked or written."""
     again, usb, kp = bool(getattr(args, "reinstall", False)), install_via(args), getattr(args, "keepass", None)
@@ -1110,9 +1112,9 @@ def keepass_line_refusal(args):
     path = os.path.abspath(os.path.expanduser(kp))
     if again and not os.path.isfile(path):
         return (f"{RED}reinstall{OFF}  --keepass {path}: no such file. A reinstall reads its keys from the database an earlier install of "
-                "this server made. For a first install leave --reinstall out: dash then makes a new database.")
+                "this server made. For a first install leave --reinstall out: selfprivacy then makes a new database.")
     if not again and os.path.exists(path):
-        return (f"{RED}keepass{OFF}  --keepass {path} is there already. An install makes a NEW database: dash never writes into an earlier "
+        return (f"{RED}keepass{OFF}  --keepass {path} is there already. An install makes a NEW database: selfprivacy never writes into an earlier "
                 "one, and never deletes one — if it is no longer used, delete or move it yourself. To install this server again with the "
                 "keys in it (none asked): add --reinstall.")
     return None
@@ -1165,7 +1167,7 @@ def reinstall_check(args, cat, kp, out=None):
     out(f"{RED}reinstall{OFF}  a reinstall reads every key from {kp.path} and asks none — it lacks "
         + ", ".join(f'"{t}"' for t in lacks) + ". Nothing written. Put "
         + ("it" if len(lacks) == 1 else "them") + " there (KeePassXC: an entry with that title, the key as its password) and run the "
-        "same line again. Or install from scratch: leave --reinstall out and name a new database (dash never deletes this one — "
+        "same line again. Or install from scratch: leave --reinstall out and name a new database (selfprivacy never deletes this one — "
         "delete or move it yourself once it is no longer used).")
     return False
 
@@ -1182,7 +1184,7 @@ def reinstall_no_ask(what, why, kp=None, title=None, out=None):
 
 
 class KeePass:
-    """Your KeePass database (`--keepass <file.kdbx>`, req 193): the ONE password you type. dash asks it once, hidden, opens the
+    """Your KeePass database (`--keepass <file.kdbx>`, req 193): the ONE password you type. selfprivacy asks it once, hidden, opens the
     database with keepassxc-cli (the password goes to it on its stdin — never a command line, never a file) and reads the
     secrets a run needs from it by their entry's title (a catalog `asks` item's `keepass`), wherever the entry lies in the
     database. It reads — and, for the backups to Backblaze (req 205), writes: your Backblaze master application key once
@@ -1192,7 +1194,7 @@ class KeePass:
     for keepassxc-cli.
     req 210 (asked 2026-12-10: several servers, each with its own credentials; see what the latest run left and an old value of
     an earlier run): ONE DATABASE PER SERVER (req 216: named selfprivacy_<domain, its dots as _>_<date>_<your tag>.kdbx, chosen where on an install line). `server` is the run's domain: a
-    database dash makes or writes to says whose it is (the entry "SelfPrivacy server", its user name the domain), and a run for
+    database selfprivacy makes or writes to says whose it is (the entry "SelfPrivacy server", its user name the domain), and a run for
     another server stops at open() — its keys are never read for, or written next to, another server's. After every write a
     run makes, the database as the run left it is copied to <name>-runs/<name>-<the run's start>.kdbx next to it (`stamp`):
     the newest copy is the latest run, and an earlier run's values stay readable there, whatever happens to the database."""
@@ -1251,7 +1253,7 @@ class KeePass:
                     self._paths, self._pw = None, None
                     print(f"{RED}keepass{OFF}  {self.path} is the database of the server {owner}; this run is for {self.server}. One "
                           f"database per server, so that neither reads or overwrites the other's keys: --keepass "
-                          f"{os.path.join(os.path.dirname(self.path), kdbx_name('<yourname>', domain=self.server))} (dash makes it when it is "
+                          f"{os.path.join(os.path.dirname(self.path), kdbx_name('<yourname>', domain=self.server))} (selfprivacy makes it when it is "
                           "not there yet).")
                     return False
                 print(f"     KeePass database {name}: open ✓ ({len(self._paths)} entries"
@@ -1264,7 +1266,7 @@ class KeePass:
 
     def create(self):
         """req 205 (asked 2026-12-10: "ensure it gets into the keepass database automatically without the user having to make
-        one"): no database at `path` yet — dash makes a new, empty one there (keepassxc-cli db-create, the file yours only).
+        one"): no database at `path` yet — selfprivacy makes a new, empty one there (keepassxc-cli db-create, the file yours only).
         Its password — the one you type from then on — is asked hidden (or SP_KEEPASS_PASSWORD). True once it is made
         and open; False after a printed reason. A file that is there is never touched (that is open()).
         The user, 2026-12-12: "Don't stop on blank here, just tell user: please enter valid password. (Suggest user stores password for
@@ -1287,14 +1289,14 @@ class KeePass:
                   f"~/Documents/{kdbx_name('<yourname>', domain=self.server)} (and keep a copy of it, as of any password database).")
             return False
         if not kdbx_name_ok(os.path.basename(self.path), self.server):   # req 216: the user's format for a new one (this server's domain)
-            print(f"{RED}keepass{OFF}  --keepass {self.path}: no such file — dash makes a new database only under a name like "
+            print(f"{RED}keepass{OFF}  --keepass {self.path}: no such file — selfprivacy makes a new database only under a name like "
                   f"{kdbx_name('<yourname>', domain=self.server)} (letters, digits, - and _ for <yourname>)")
             return False
         if not self._cli_fn and not shutil.which("keepassxc-cli"):
             print(f"{RED}keepass{OFF}  --keepass needs keepassxc-cli to make the database (Ubuntu: sudo apt install keepassxc)")
             return False
         given = os.environ.get("SP_KEEPASS_PASSWORD")
-        detail(f"     there is no KeePass database at {self.path} yet: dash makes a new one there now. Its password is the one password "
+        detail(f"     there is no KeePass database at {self.path} yet: selfprivacy makes a new one there now. Its password is the one password "
                "you type from now on — keep it safe: without it nothing in the database can be read.")
         if given and len(given) < KDBX_MIN_PW:
             print(f"{RED}keepass{OFF}  SP_KEEPASS_PASSWORD is not a valid password for a new database: at least {KDBX_MIN_PW} characters "
@@ -1330,7 +1332,7 @@ class KeePass:
             os.chmod(self.path, 0o600)
             self._paths = []
             print(f"   {GREEN}✓{OFF} saved.")
-            detail(f"     KeePass database {self.path}: made ✓ (dash puts in it what this run asks and makes"
+            detail(f"     KeePass database {self.path}: made ✓ (selfprivacy puts in it what this run asks and makes"
                    + (f"; the server {self.server}'s only" if self.server else "") + ")")
             self._mark()
             self._keep_copy()
@@ -1346,11 +1348,11 @@ class KeePass:
         return (out.strip() or None) if code == 0 else None
 
     def _mark(self):
-        """req 210: the database names its server, once — before dash writes the first key of it there."""
+        """req 210: the database names its server, once — before selfprivacy writes the first key of it there."""
         if not self.server or self.server_of():
             return
-        notes = (f"This KeePass database holds the keys of the SelfPrivacy server {self.server}, and only of it: dash refuses a run "
-                 "for another server with it. Made or first written by dash on " + datetime.date.today().isoformat() + ".")
+        notes = (f"This KeePass database holds the keys of the SelfPrivacy server {self.server}, and only of it: selfprivacy refuses a run "
+                 "for another server with it. Made or first written by selfprivacy on " + datetime.date.today().isoformat() + ".")
         code, _ = self._cli(["add", "-q", "-u", self.server, "--notes", notes, self.path, self.SERVER_TITLE])
         if code == 0:
             self._paths = list(self._paths or []) + [self.SERVER_TITLE]
@@ -1389,9 +1391,9 @@ class KeePass:
         if not self.open():
             return False, "the database did not open"
         if any(e.rsplit("/", 1)[-1].lower() == title.lower() for e in self._paths or []):
-            return False, f'an entry titled "{title}" is there already (dash never changes one)'
+            return False, f'an entry titled "{title}" is there already (selfprivacy never changes one)'
         self._mark()
-        notes = (notes + " " if notes else "") + f"Written by dash in the run of {self.stamp}" + (f" for the server {self.server}." if self.server else ".")
+        notes = (notes + " " if notes else "") + f"Written by selfprivacy in the run of {self.stamp}" + (f" for the server {self.server}." if self.server else ".")
         argv = ["add", "-q", "-p"] + (["-u", username] if username else []) + (["--notes", notes] if notes else []) + [self.path, title]
         code, _ = self._cli(argv, value + "\n")
         if code != 0:
@@ -1510,8 +1512,8 @@ def ask_secrets(entry, env, ask_secret=None, isatty=None, kp=None, fresh=False):
             if got is None and REINSTALL:   # req 228: a reinstall asks no key
                 return reinstall_no_ask(what, where, kp, fill(a["keepass"]))
             if got is None:
-                print(f"     KeePass: {where} — it is asked instead" + (" (dash puts it there itself, once it is accepted)" if a.get("keep") else
-                      " (dash saves what you type there itself, at the end of a run that succeeds)"))
+                print(f"     KeePass: {where} — it is asked instead" + (" (selfprivacy puts it there itself, once it is accepted)" if a.get("keep") else
+                      " (selfprivacy saves what you type there itself, at the end of a run that succeeds)"))
             else:
                 v, why = chk(got) if chk else (got, None)
                 if not why and vfy:
@@ -1582,7 +1584,7 @@ def ask_secrets(entry, env, ask_secret=None, isatty=None, kp=None, fresh=False):
             print(f"   {GREEN}✓{OFF} {what}: {len(v)} characters" + (f" — {said}" if said else ""))
             detail("     (for this run only — never printed, recorded or put on a command line)")
             if kp and a.get("keepass") and not a.get("keep"):   # req 220: typed because the database lacked it — saved there at the
-                title = fill(a["keepass"])                      # end of a run that succeeds (keep_in_keepass), under the title dash reads
+                title = fill(a["keepass"])                      # end of a run that succeeds (keep_in_keepass), under the title selfprivacy reads
                 if not any(t["title"].lower() == title.lower() for t in TYPED_KEEPS):
                     TYPED_KEEPS.append({"title": title, "value": v, "what": what})
         out = [kv for kv in out if not kv.startswith(k + "=")] + [f"{k}={v}"]
@@ -1650,7 +1652,7 @@ def install_reach_prep(args, prep, cat, ask_secret=None, isatty=None, kp=None):
     the make-reachable entry reach.R-N (reach.R where the reach has no names) runs on the server the chain found by its key,
     with this install's key and domain. Its secrets are asked now (or read from your KeePass database, `kp`) — before the
     stick is written — so the rest needs only your hands on the server; req 193: the stick carries them to the server
-    (req 198: all but one marked `"stick": false` in the catalog — a Tailscale auth key stays in this run's memory, and dash
+    (req 198: all but one marked `"stick": false` in the catalog — a Tailscale auth key stays in this run's memory, and selfprivacy
     hands it to the server over SSH once it is installed). Returns {"entry", "env"} or None after a printed reason."""
     reach, name = args.reach, getattr(args, "name", None)
     rid = f"reach.{reach}" + (f"-{name}" if name else "")
@@ -1662,7 +1664,7 @@ def install_reach_prep(args, prep, cat, ask_secret=None, isatty=None, kp=None):
     on = prep["on"]
     if (setup_entry(on, cat) or {}).get("method") != "usb":
         # (the entry's own line: a route that takes no domain of yours — Tailscale, the quick tunnel — is not shown with one)
-        line = (e.get("cmd_template") or f"./dash run {rid} --on {{setup}} --ip <BOX_LAN_IP> --key <SSH_KEY> --env DOMAIN=<YOUR_DOMAIN>").replace("{setup}", on)
+        line = (e.get("cmd_template") or f"{PROG} run {rid} --on {{setup}} --ip <BOX_LAN_IP> --key <SSH_KEY> --env DOMAIN=<YOUR_DOMAIN>").replace("{setup}", on)
         print(f"{RED}reach{OFF}  --reach on an install works for a USB-stick install (it finds the server at its final address by its key); "
               f"after a {on} install the server moves to its own network — make it reachable then: {line}")
         return None
@@ -1677,14 +1679,14 @@ def install_reach_prep(args, prep, cat, ask_secret=None, isatty=None, kp=None):
 
 
 def reach_cmd_full(rid, on, ip, env):
-    """The make-reachable run that follows an install, every value written out (an asked secret is not: dash asks it again)."""
+    """The make-reachable run that follows an install, every value written out (an asked secret is not: selfprivacy asks it again)."""
     asked = {a["env"] for a in (entry_by_id(load_catalog(), rid) or {}).get("asks") or []}
-    parts = ["./dash", "run", rid, "--on", on, "--ip", ip]
+    parts = [PROG, "run", rid, "--on", on, "--ip", ip]
     for kv in env:
         k, _, v = kv.partition("=")
         if k == "KEY":
             parts += ["--key", v]
-        elif k not in asked and k not in SECRET_ENV:   # (req 202: nor a secret dash made itself — the server's auth key)
+        elif k not in asked and k not in SECRET_ENV:   # (req 202: nor a secret selfprivacy made itself — the server's auth key)
             parts += ["--env", kv]
     return redact_cmdline(" ".join(parts))
 
@@ -1788,7 +1790,7 @@ def found_marks(line):
 
 def app_marks(line):
     """A make-reachable step names the address the app talks to as '[dash-app] host=… apex=1|0 ip=… key=…' (req 201); {key: value}
-    for such a line, else None. dash shows it nowhere and records it nowhere (a Tailscale name is your tailnet's): it is said once,
+    for such a line, else None. selfprivacy shows it nowhere and records it nowhere (a Tailscale name is your tailnet's): it is said once,
     in the app's commands at the very end of the run (app_lines)."""
     m = re.match(r"^\[dash-app\]\s+(.*)$", line.strip())
     return dict(kv.split("=", 1) for kv in m.group(1).split() if "=" in kv) if m else None
@@ -1819,7 +1821,7 @@ def app_sections(mark, ask=False, saved=None, kp_path=None):
     KeePass and compared with the server's), "onion" (the onion address, the same). One commands part — the token's line, then the app
     on this computer, the phone's .apk, the integration test, all with that token as "$TOKEN" — and, with an onion address (req 209,
     the second way in), its part: the address to save, and the app over Tor. req 216 (asked 2026-12-12: "Wouldn't it be better if the
-    command just says: Your keepass database for this setup is over here"): `saved` — what dash put into your KeePass database itself
+    command just says: Your keepass database for this setup is over here"): `saved` — what selfprivacy put into your KeePass database itself
     ({"token": title, "onion": title}, keep_in_keepass): nothing to store or type back for those; `kp_path` that database — its own
     part last, the folder (a link) and the file's name on lines of their own."""
     saved = saved or {}
@@ -1838,13 +1840,13 @@ def app_sections(mark, ask=False, saved=None, kp_path=None):
     lines = []
     if host:
         apex = "--apex" if mark.get("apex", "1") == "1" else "--no-apex"
-        lines += ["   Build & run the app on this computer:", cmd(f'./dash app --domain {host} {apex} --token "$TOKEN"'),
-                  "   Build the Android app (.apk):", cmd(f'./dash apk --domain {host} {apex} --token "$TOKEN"')]
+        lines += ["   Build & run the app on this computer:", cmd(f'./selfprivacy app --domain {host} {apex} --token "$TOKEN"'),
+                  "   Build the Android app (.apk):", cmd(f'./selfprivacy apk --domain {host} {apex} --token "$TOKEN"')]
     else:
-        lines += ["   Build & run the app on this computer, over Tor (dash starts Tor here when it does not run):",
-                  cmd(f'./dash app --domain {onion} --token "$TOKEN"'),
+        lines += ["   Build & run the app on this computer, over Tor (selfprivacy starts Tor here when it does not run):",
+                  cmd(f'./selfprivacy app --domain {onion} --token "$TOKEN"'),
                   "   Build the Android app (.apk; the phone needs Orbot — Tor for Android — running):",
-                  cmd(f'./dash apk --domain {onion} --token "$TOKEN"')]
+                  cmd(f'./selfprivacy apk --domain {onion} --token "$TOKEN"')]
     lines += [f"   {AMBER}The .apk holds your token: put it on your OWN phone only.{OFF}"]
     l3, setup = mark.get("l3"), mark.get("setup")
     flags = " ".join(f"--{k} {mark[k]}" for k in ("reach", "name", "net") if mark.get(k))
@@ -1861,7 +1863,7 @@ def app_sections(mark, ask=False, saved=None, kp_path=None):
         out.append((lines, "onion" if ask and not saved.get("onion") else None))
         if host:
             out.append((["", "   Build & run the SelfPrivacy app on this computer, over Tor:",
-                         cmd(f'./dash app --domain {onion} --token "$TOKEN"')], None))
+                         cmd(f'./selfprivacy app --domain {onion} --token "$TOKEN"')], None))
     if kp_path:
         items = [w for k, w in (("token", "API token"), ("onion", "onion address"), ("sshkey", "SSH key (your way in as root)")) if saved.get(k)]
         lines = [head("Your KeePass database")]
@@ -1931,7 +1933,7 @@ def keep_in_keepass(mark, kp, read_token=None):
             ("token", f"SelfPrivacy API token ({when})", tok,
              f"The SelfPrivacy app logs in to the server with it ({keys}). A new install makes a new one."),
             ("onion", f"SelfPrivacy onion address ({when})", mark.get("onion"),
-             f"The server's second way in, over Tor: ./dash app --domain <this> ({keys}). A new install makes a new one.")):
+             f"The server's second way in, over Tor: ./selfprivacy app --domain <this> ({keys}). A new install makes a new one.")):
         if not value:
             continue
         with contextlib.redirect_stdout(_LogOnly()):
@@ -1950,7 +1952,7 @@ def keep_in_keepass(mark, kp, read_token=None):
                 pub = (f.read().strip().splitlines() or [""])[0]
         with contextlib.redirect_stdout(_LogOnly()):
             ok, why = kp.add(title, pub or "(the key pair is fastened to this entry)", username=kp.server or "",
-                             notes=f"The install's SSH key: it opens the server at {mark['ip']} as root (ssh -i). dash made it for "
+                             notes=f"The install's SSH key: it opens the server at {mark['ip']} as root (ssh -i). selfprivacy made it for "
                                    f"this install as {mark['key']}; the files fastened to this entry are that key pair — put them "
                                    "back there (chmod 600) if this computer loses them. A new install makes a new one.")
             for name in (os.path.basename(mark["key"]), os.path.basename(mark["key"]) + ".pub"):
@@ -1962,10 +1964,10 @@ def keep_in_keepass(mark, kp, read_token=None):
         else:
             print(f"{AMBER}   could not save the install's SSH key in your KeePass database ({why}) — it stays (only) as {mark['key']}{OFF}")
     # req 220: what you typed during this run because the database did not hold it yet (ask_secrets, TYPED_KEEPS) — saved under
-    # the very title dash reads (the ask's `keepass`), so the next run finds it there instead of asking.
+    # the very title selfprivacy reads (the ask's `keepass`), so the next run finds it there instead of asking.
     for t in list(TYPED_KEEPS):
         with contextlib.redirect_stdout(_LogOnly()):
-            ok, why = kp.add(t["title"], t["value"], notes=f"Typed during the {when}; dash reads it from this entry next time.")
+            ok, why = kp.add(t["title"], t["value"], notes=f"Typed during the {when}; selfprivacy reads it from this entry next time.")
         if ok:
             saved.setdefault("typed", []).append(t["what"])
             TYPED_KEEPS.remove(t)
@@ -1990,7 +1992,7 @@ class _LogOnly:
 
 def app_end(mark, interactive=None, kp=None):
     """The end of a run that made a server reachable: app_sections, and on a terminal its questions (req 217). req 216: `kp` the
-    install line's KeePass database — the token and the onion address saved there by dash, its place said last."""
+    install line's KeePass database — the token and the onion address saved there by selfprivacy, its place said last."""
     import getpass
     interactive = (sys.stdin.isatty() and sys.stdout.isatty()) if interactive is None else interactive
     saved = keep_in_keepass(mark, kp) if kp else {}
@@ -2011,7 +2013,7 @@ def app_end(mark, interactive=None, kp=None):
 def full_install_cmd(ids, on, args, env):
     """The command with every value written out — printed before the run and stored with it (cmd_full), so the run can be
     repeated on any device from the record alone. Secrets are redacted."""
-    parts = ["./dash", "run"] + list(ids) + ["--on", on]
+    parts = [PROG, "run"] + list(ids) + ["--on", on]
     flags = [("--to-usb", "to_usb"), ("--over-cable", "over_cable"), ("--over-wifi", "over_wifi"), ("--domain", "domain"), ("--wifi", "wifi"),
              ("--disk", "disk"), ("--keepass", "keepass"), ("--ip", "ip")]
     if install_via(args):   # req 192: … and the route the same run makes the server reachable by
@@ -2027,7 +2029,7 @@ def full_install_cmd(ids, on, args, env):
     if key:
         parts += ["--key", key]
     for kv in env:
-        # KEY … TARGET_DISK are on the line as their flag; a secret is never on it (dash asks it, or reads it from KeePass)
+        # KEY … TARGET_DISK are on the line as their flag; a secret is never on it (selfprivacy asks it, or reads it from KeePass)
         if kv.split("=", 1)[0] not in ("KEY", "DOMAIN", "WIFI_SSID", "TARGET_DISK", "TOR") + SECRET_ENV:
             parts += ["--env", kv]
     return redact_cmdline(" ".join(sh_word(p) for p in parts))
@@ -2352,7 +2354,7 @@ def resolve_lock(extra_env=None, entry=None):
     """The flake.lock that actually governs THIS run's build/deploy:
       1. $FLAKE/flake.lock when --env FLAKE=… (installs deploy that flake);
       2. a self-contained nixosTest's OWN flake.lock (its repo/cwd flake.lock) — e.g. L2 builds
-         the `selfprivacy-tor-tests` flake, whose lock (NOT the backend flake) pins the api /
+         the `selfprivacy-tests` flake, whose lock (NOT the backend flake) pins the api /
          manager / nixpkgs under test. Using it makes flake_pins + the pin gate check the right
          lock, so a stale test lock can no longer record a false pass;
       3. else catalog.pins_lock (the backend flake)."""
@@ -2603,6 +2605,12 @@ def checks_first(args, cat, state=None, out=None, table=False, row=None):
     return not bad
 
 
+def _typed(argv):
+    """req 232: a command line as it is typed now — `run install …` is `install …`."""
+    argv = list(argv)
+    return ["install"] + argv[2:] if argv[:2] == ["run", "install"] else argv
+
+
 def _line_without(argv, flags):
     """A command line's arguments without the given value flags and their values (--reach cloudflare, --reach=cloudflare)."""
     out, skip = [], False
@@ -2639,7 +2647,7 @@ def cloudflare_first(args, cat, run=None, out=None, argv=None):
             out(f"{AMBER}  {tool} is not in this checkout{OFF}")
         else:
             # req 216: in an install line that sets Cloudflare up through its API, the screen shows the registrar's part now and
-            # Cloudflare's once dash has set it up (cloudflare_setup); the rest of this look goes to the run's log
+            # Cloudflare's once selfprivacy has set it up (cloudflare_setup); the rest of this look goes to the run's log
             argv_ = [sys.executable, path, "--domain", domain] + (["--api"] if e.get("api_setup") else []) \
                 + (["--screen", "registrar"] if RUNLOG and e.get("api_setup") else [])
             if "--screen" in argv_:   # (req 216: what it looks at, said before the look begins — it takes a few seconds)
@@ -2651,9 +2659,9 @@ def cloudflare_first(args, cat, run=None, out=None, argv=None):
             # (cf_check has said what to do where, under each ✗: here only what was not done yet, and the line to run again)
             usb = install_via(args)
             out(f"{GREY}  (looked at first: nothing asked, {nothing_done(args)}){OFF}")
-            out(f"  Once the ✗ above is done, run this same line again:\n    ./dash {shlex.join(sys.argv[1:] if argv is None else argv)}")
+            out(f"  Once the ✗ above is done, run this same line again:\n    {PROG} {shlex.join(_typed(sys.argv[1:] if argv is None else argv))}")
             if usb and getattr(args, "reach", None):
-                line = "./dash " + shlex.join(_line_without(sys.argv[1:] if argv is None else argv, ("--reach", "--name")))
+                line = PROG + " " + shlex.join(_line_without(_typed(sys.argv[1:] if argv is None else argv), ("--reach", "--name")))
                 on, _err = line_setup(args, cat)
                 out(f"  To install now and make the server reachable later, the same line without --reach {args.reach}"
                     + (f" --name {args.name}" if getattr(args, "name", None) else "") + f":\n    {line}\n"
@@ -2694,13 +2702,13 @@ def tailscale_first(args, cat, run=None, out=None, argv=None):
         else:   # req 202: on the API route only Tailscale from this network — the tailnet itself is tailscale_setup's, with your token
             rc = (run or call_shown)([sys.executable, path] + (["--fresh"] if usb else []) + (["--net-only"] if e.get("api_setup") else []))
         if rc == 1:   # (the look has said what to do where, under each ✗: here only what was not done yet, and the line to run again)
-            line = sys.argv[1:] if argv is None else argv
+            line = _typed(sys.argv[1:] if argv is None else argv)
             out(f"{GREY}  (looked at first: nothing asked, {nothing_done(args)}){OFF}")
-            out(f"  Once the ✗ above is done, run this same line again:\n    ./dash {shlex.join(line)}")
+            out(f"  Once the ✗ above is done, run this same line again:\n    {PROG} {shlex.join(line)}")
             if usb and getattr(args, "reach", None):
                 on, _err = line_setup(args, cat)
                 out(f"  To install now and make the server reachable later, the same line without --reach {args.reach}:\n"
-                    f"    ./dash {shlex.join(_line_without(line, ('--reach', '--name')))}\n"
+                    f"    {PROG} {shlex.join(_line_without(line, ('--reach', '--name')))}\n"
                     f"  and, once the ✗ above is done (the install shows the server's address and the key it made):\n"
                     f"    {reach_cmd_full(e['id'], on or '<SETUP>', '<BOX_LAN_IP>', ['KEY=<SSH_KEY>'])}")
             return False
@@ -2748,9 +2756,9 @@ def tailscale_setup(args, entry, env, fresh, run=None, mint=None, out=None, argv
     path, child = os.path.join(ENGINE_ROOT, tool), dict(os.environ, TAILSCALE_API_TOKEN=token)
     rc = (run or (lambda a, e: subprocess.call(a, env=e)))([sys.executable, path, "setup"] + (["--fresh"] if fresh else []), child)
     if rc != 0:
-        line = sys.argv[1:] if argv is None else argv
+        line = _typed(sys.argv[1:] if argv is None else argv)
         out(f"{GREY}  (set up first: {nothing_done(args)}){OFF}")
-        out(f"  Once the ✗ above is done, run this same line again:\n    ./dash {shlex.join(line)}")
+        out(f"  Once the ✗ above is done, run this same line again:\n    {PROG} {shlex.join(line)}")
         return None
     r = (mint or (lambda a, e: subprocess.run(a, env=e, capture_output=True, text=True)))([sys.executable, path, "mint"], child)
     key, why = ts_authkey((r.stdout or "").strip()) if r.returncode == 0 else (None, (r.stderr or "").strip() or "no key")
@@ -2843,11 +2851,11 @@ def b2_keep_master(entry, values, kp, out):
         if got == v:
             continue
         if got is not None:
-            out(f"{AMBER}     your KeePass entry \"{title}\" holds another value than the one Backblaze accepted just now — dash never "
+            out(f"{AMBER}     your KeePass entry \"{title}\" holds another value than the one Backblaze accepted just now — selfprivacy never "
                 f"changes an entry: put the new one there yourself{OFF}")
             continue
-        ok, why = kp.add(title, v, notes=f"{a.get('what', a['env'])} — accepted by Backblaze and saved by dash (req 205) on "
-                                         f"{datetime.date.today().isoformat()}; dash reads it from here with --keepass.")
+        ok, why = kp.add(title, v, notes=f"{a.get('what', a['env'])} — accepted by Backblaze and saved by selfprivacy (req 205) on "
+                                         f"{datetime.date.today().isoformat()}; selfprivacy reads it from here with --keepass.")
         out(f"     {a.get('what', a['env'])}: saved in your KeePass database as \"{title}\" ✓" if ok else
             f"{AMBER}     {a.get('what', a['env'])} could NOT be saved in your KeePass database ({why}){OFF}")
 
@@ -2857,7 +2865,7 @@ def backblaze_setup(args, entry, env, kp=None, run=None, ask_secret=None, isatty
     Before anything is written — the stick, the server — the entry's `api_setup` tool (tools/b2_api.py, see its head): the key
     able to make buckets and keys · the bucket of DOMAIN found (its bucket info), or made — private · whether it already holds
     an earlier server's backups. Those need their encryption key: from your KeePass database (entry "SelfPrivacy backups
-    <bucket>"), else the file dash kept (BACKUP_KEYS_DIR), else asked hidden — without it no server can read them. Then the
+    <bucket>"), else the file selfprivacy kept (BACKUP_KEYS_DIR), else asked hidden — without it no server can read them. Then the
     SERVER's key, limited to that bucket (the app's rights: list, read, write — not delete), takes the master key's place in the
     env: the step hands it to the server over SSH; the master key never leaves this computer. Returns that env, or None after a
     printed reason (nothing written). `run(argv, env)` stands in for the tool in the test.
@@ -2873,14 +2881,14 @@ def backblaze_setup(args, entry, env, kp=None, run=None, ask_secret=None, isatty
         out(f"{RED}backblaze{OFF}  {entry['id']} needs the server's domain: --env DOMAIN=<YOUR_DOMAIN> (its backups' bucket is found by it; "
             "the step checks it is the server's own)")
         return None
-    line = sys.argv[1:] if argv is None else argv
+    line = _typed(sys.argv[1:] if argv is None else argv)
     nothing = nothing_done(args)
 
     def stop(why=None):
         if why:
             out(why)
         out(f"{GREY}  (set up first: {nothing}){OFF}")
-        out(f"  Once the ✗ above is done, run this same line again:\n    ./dash {shlex.join(line)}")
+        out(f"  Once the ✗ above is done, run this same line again:\n    {PROG} {shlex.join(line)}")
         return None
 
     tool, child = os.path.join(ENGINE_ROOT, entry["api_setup"]), dict(os.environ, B2_KEY_ID=kid, B2_APP_KEY=key)
@@ -2911,9 +2919,9 @@ def backblaze_setup(args, entry, env, kp=None, run=None, ask_secret=None, isatty
             v, why = backup_secret(open(kf).read())
             if v:
                 enc_key = v
-                out(f"     the backups' encryption key: from the file dash kept ({kf}), {len(v)} characters ✓")
+                out(f"     the backups' encryption key: from the file selfprivacy kept ({kf}), {len(v)} characters ✓")
         if not enc_key:
-            out(f"     {bucket} holds the backups of an earlier server of {domain}. Only their encryption key opens them: dash put it in "
+            out(f"     {bucket} holds the backups of an earlier server of {domain}. Only their encryption key opens them: selfprivacy put it in "
                 f"your KeePass database as \"{title}\" when they were made (or in {kf}).")
             enc_key = _ask_hidden("Encryption key of those backups (hidden; blank = stop): ", backup_secret, ask_secret, isatty, out)
             if not enc_key:
@@ -2935,7 +2943,7 @@ def backblaze_setup(args, entry, env, kp=None, run=None, ask_secret=None, isatty
             import secrets as _secrets
             enc_key = _secrets.token_urlsafe(256)   # (as SelfPrivacy's API makes it: restic's password, 342 characters)
             notes = (f"The encryption key of the SelfPrivacy backups of {domain} in the Backblaze B2 bucket {bucket}. Without it no "
-                     f"server can read them: a new server gets it from here (dash, req 205). Made {datetime.date.today().isoformat()}, "
+                     f"server can read them: a new server gets it from here (selfprivacy, req 205). Made {datetime.date.today().isoformat()}, "
                      "before the USB stick carried it to the server (req 193).")
             if kp:
                 ok, why = kp.add(title, enc_key, username=domain, notes=notes)
@@ -2951,7 +2959,7 @@ def backblaze_setup(args, entry, env, kp=None, run=None, ask_secret=None, isatty
                 with os.fdopen(os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
                     f.write(enc_key + "\n")
                 out(f"{AMBER}     the backups' encryption key is in {kf} (only you can read it). Put it in your password manager — in KeePass as "
-                    f"\"{title}\", where dash finds it by itself (--keepass) — then delete the file.{OFF}")
+                    f"\"{title}\", where selfprivacy finds it by itself (--keepass) — then delete the file.{OFF}")
         add = ["SP_BACKUP_MODE=new", f"SP_BACKUP_SECRET={enc_key}"]
         mode, kf = "new", None
     else:
@@ -2962,7 +2970,7 @@ def backblaze_setup(args, entry, env, kp=None, run=None, ask_secret=None, isatty
             got, _ = kp.get(backup_title(bucket))
             if got:
                 return stop(f"{RED}backblaze{OFF}  your KeePass database holds \"{backup_title(bucket)}\", but that bucket holds no backups any "
-                            "more (emptied at Backblaze?). dash never changes an entry: rename or delete that one, then run again.")
+                            "more (emptied at Backblaze?). selfprivacy never changes an entry: rename or delete that one, then run again.")
         if os.path.exists(kf):   # (a file kept for a bucket that holds no repository: of no use — set aside, never overwritten)
             aside = f"{kf}.unused-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
             os.replace(kf, aside)
@@ -2995,7 +3003,7 @@ def backblaze_after(eid, result, kp=None, run=None, out=None):
     """req 205: once the backup step has run. The encryption key the server made (new backups) goes into your KeePass database as
     a new entry, "SelfPrivacy backups <bucket>" (user name: the domain) — whether the step passed or stopped later: the repository
     is at Backblaze once the file is there — and the file is removed once the entry reads back the same; without --keepass the
-    file stays (only yours can read it) and dash says where. A step that passed: the server's key is the server's (not deleted at
+    file stays (only yours can read it) and selfprivacy says where. A step that passed: the server's key is the server's (not deleted at
     exit), and the keys an earlier server had for the bucket are deleted. `run(argv, env)` stands in for tools/b2_api.py."""
     out = out or print
     st = _B2_RUNS.pop(eid, None)
@@ -3008,16 +3016,16 @@ def backblaze_after(eid, result, kp=None, run=None, out=None):
         if kp:
             ok, why = kp.add(title, enc_key, username=st["domain"], notes=(
                 f"The encryption key of the SelfPrivacy backups of {st['domain']} in the Backblaze B2 bucket {st['bucket']}. Without it no "
-                f"server can read them: a new server gets it from here (dash, req 205). Made {datetime.date.today().isoformat()}."))
+                f"server can read them: a new server gets it from here (selfprivacy, req 205). Made {datetime.date.today().isoformat()}."))
             if ok:
                 os.remove(kf)
-                out(f"     the backups' encryption key: saved in your KeePass database as \"{title}\" ✓ (and the file dash kept removed)")
+                out(f"     the backups' encryption key: saved in your KeePass database as \"{title}\" ✓ (and the file selfprivacy kept removed)")
             else:
                 out(f"{AMBER}     the backups' encryption key could NOT be saved in your KeePass database ({why}). It is in {kf} (only you can "
                     f"read it): put it there yourself as \"{title}\", then delete the file. Without it no new server can read the backups.{OFF}")
         else:
             out(f"{AMBER}     the backups' encryption key is in {kf} (only you can read it). Put it in your password manager — in KeePass as "
-                f"\"{title}\", where dash finds it by itself (--keepass) — then delete the file. Without it no new server can read the "
+                f"\"{title}\", where selfprivacy finds it by itself (--keepass) — then delete the file. Without it no new server can read the "
                 f"backups.{OFF}")
     if not (result and result.get("status") in ("pass", "slow")):
         return
@@ -3076,9 +3084,9 @@ def backblaze_first(args, cat, run=None, out=None):
 
 def backup_cmd_full(eid, on, ip, env, keepass=None):
     """The backup step that follows an install, every value written out — the domain, this install's key and your KeePass
-    database; the rest dash finds again (the bucket by the domain) and the secrets it reads from KeePass (or asks again)."""
+    database; the rest selfprivacy finds again (the bucket by the domain) and the secrets it reads from KeePass (or asks again)."""
     key = _env_get(env, "KEY")
-    return redact_cmdline(" ".join(["./dash", "run", eid, "--on", on, "--ip", ip] + (["--key", key] if key else [])
+    return redact_cmdline(" ".join([PROG, "run", eid, "--on", on, "--ip", ip] + (["--key", key] if key else [])
                                    + ["--env", f"DOMAIN={_env_get(env, 'DOMAIN')}"]
                                    + ["--keepass", sh_word(keepass or "<FILE.kdbx>")]))
 
@@ -3087,7 +3095,7 @@ def cloudflare_setup(args, entry, env, fresh, run=None, fetch=None, look=None, o
     """req 206: the Cloudflare route with your API token (asked hidden, or from KeePass: CF_API_TOKEN). Before anything is written —
     the stick, the server — the entry's `api_setup` tool (tools/cf_api.py, see its head) makes the clicks with it: the server's
     tunnel (`fresh`, an install line: a NEW one, so an earlier install's token stops working), its six routes and the five DNS
-    records; what would cut off a server that is connected now, or delete what dash did not make, only after your yes. Then it
+    records; what would cut off a server that is connected now, or delete what selfprivacy did not make, only after your yes. Then it
     fetches the tunnel's token, which takes the API token's place in the env: the stick carries it to the server (req 193) as it
     carried the token you pasted before; the API token never leaves this computer. Last, the look of req 196 once more, now that
     the names are there (`tools/cf_check.py --token-env CF_TUNNEL_TOKEN`: Cloudflare answers for each name, at its edge too, with
@@ -3103,13 +3111,13 @@ def cloudflare_setup(args, entry, env, fresh, run=None, fetch=None, look=None, o
     if not token or not domain:
         out(f"{RED}cloudflare{OFF}  {entry['id']} needs your Cloudflare API token and the domain, and " + ("none was given" if not token else "no domain was given"))
         return None
-    line = sys.argv[1:] if argv is None else argv
+    line = _typed(sys.argv[1:] if argv is None else argv)
     not_done = f"{GREY}  (set up first: {nothing_done(args)}){OFF}"
     path, child = os.path.join(ENGINE_ROOT, tool), child_env(dict(os.environ, CF_API_TOKEN=token))
     rc = (run or (lambda a, e: subprocess.call(a, env=e)))([sys.executable, path, "setup", "--domain", domain] + (["--fresh"] if fresh else []), child)
     if rc != 0:
         out(not_done)
-        out(f"  Once the ✗ above is done, run this same line again:\n    ./dash {shlex.join(line)}")
+        out(f"  Once the ✗ above is done, run this same line again:\n    {PROG} {shlex.join(line)}")
         return None
     r = (fetch or (lambda a, e: subprocess.run(a, env=e, capture_output=True, text=True)))([sys.executable, path, "token", "--domain", domain], child)
     tun, why = cf_tunnel_token((r.stdout or "").strip()) if r.returncode == 0 else (None, (r.stderr or "").strip() or "no token")
@@ -3126,13 +3134,13 @@ def cloudflare_setup(args, entry, env, fresh, run=None, fetch=None, look=None, o
                 out(f"{GREY}  (Cloudflare's nameservers do not show every change yet — looked at again in {w} s){OFF}")
                 time.sleep(w)
             rc = (look or call_shown)([sys.executable, lpath, "--domain", domain, "--token-env", "CF_TUNNEL_TOKEN"]
-                                                                    + (["--screen", "cloudflare"] if RUNLOG else []),   # (req 216: under the heading dash showed)
+                                                                    + (["--screen", "cloudflare"] if RUNLOG else []),   # (req 216: under the heading selfprivacy showed)
                                                                     child_env(dict(os.environ, CF_TUNNEL_TOKEN=tun)))
             if rc != 1:
                 break
         if rc == 1:
             out(not_done)
-            out(f"  Once the ✗ above is done, run this same line again:\n    ./dash {shlex.join(line)}")
+            out(f"  Once the ✗ above is done, run this same line again:\n    {PROG} {shlex.join(line)}")
             return None
     return env
 
@@ -3143,7 +3151,7 @@ def route_api_setup(args, entry, env, fresh):
         return env
     setup = {"tools/cf_api.py": cloudflare_setup, "tools/ts_api.py": tailscale_setup}.get(entry["api_setup"])
     if setup is None:
-        raise SystemExit(f"{entry['id']}: api_setup {entry['api_setup']} is not a route's (dash knows tools/cf_api.py and tools/ts_api.py)")
+        raise SystemExit(f"{entry['id']}: api_setup {entry['api_setup']} is not a route's (selfprivacy knows tools/cf_api.py and tools/ts_api.py)")
     return setup(args, entry, env, fresh=fresh)
 
 
@@ -3169,7 +3177,7 @@ def resolve_reach(entry, net, setup, reach, name, cat=None, check_wired=True):
       - L2 / the inner L3 recorder on the VM: no choice exists, so it is derived from --net
         (tor→onion, chutney→onion over chutney, https→local) — and checked if given explicitly.
       - everything else (L1, installs): no row.
-    check_wired=False (a manual `report`): a human drove it, so "not wired into dash yet" doesn't apply."""
+    check_wired=False (a manual `report`): a human drove it, so "not wired into selfprivacy yet" doesn't apply."""
     cat = cat or load_catalog()
     rows = cat.get("reach_rows", [])
     sm = cat.get("setup_map") or {}
@@ -3232,7 +3240,7 @@ def resolve_reach(entry, net, setup, reach, name, cat=None, check_wired=True):
 # off = nothing in between; v6 = IPv6 where it is missing (the visitor's device through a VPN with an IPv6 exit, such
 # as Mullvad on THIS computer, and/or the box through a tunnel that lets IPv6 in); pf = the box has a tunnel to a VPN
 # that gives it a public IPv4 of its own with inbound 443; v6pf = both from one tunnel. `--vpn <level>` names it; left
-# out, dash derives what it can see (the Mullvad app here) and refuses what it cannot tell apart (a tunnel on the box:
+# out, selfprivacy derives what it can see (the Mullvad app here) and refuses what it cannot tell apart (a tunnel on the box:
 # say which level). Every claim is checked before the app runs — the Mullvad app's state here, an IPv6 way out of this
 # computer, a WireGuard interface up on the box — and recorded, never an address (the Mullvad app prints this
 # computer's public IP and place; they stay out of every record).
@@ -3414,7 +3422,7 @@ def read_box_stamp(ip, key):
 
 def stamp_pins(stamp, show=None):
     """The pins a server was installed with: its stamp's own (top level, or under "pins"). A stamp written without them — a
-    USB-stick install run by dash before 2026-12-04 left "pins": {} — still names the flake revision it was installed from
+    USB-stick install run by selfprivacy before 2026-12-04 left "pins": {} — still names the flake revision it was installed from
     (flake …?dir=<d>, flake_revision): then that revision's flake.lock says them, read from the local checkout that holds the
     commit (nothing is fetched; a commit that is in no checkout here leaves the pins unknown). `show(rev, path)` stands in for
     `git show` in the test."""
@@ -3700,7 +3708,7 @@ def classify(exit_code, duration, budget):
 
 
 class TermCast:
-    """req 221: a recording of what a run shows on this screen — every piece of text dash writes while the run goes (its own lines,
+    """req 221: a recording of what a run shows on this screen — every piece of text selfprivacy writes while the run goes (its own lines,
     the relayed ones, the progress bars, the result line), with the moment it came, as an asciicast v2 file (one JSON line per piece:
     [seconds, "o", text]), the same file a terminal recording of tools/rec_term.py is. tools/rec_render.py then draws it as a small GIF,
     a video and a poster, which are filed with the run (artifacts: cli_cast, cli_gif, cli_mp4, cli_poster; cli_seconds, cli_speedup) and
@@ -4107,8 +4115,8 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
         "repos": _repos, "pins": _pins, "pin_mismatch": next(iter(_g_pins), None), "state_hash": _state_hash,
         **{k: gs[k] for k in ("repo", "branch", "commit", "subject", "dirty", "diff_hash")},
         **extract_provenance(cmd),   # dial_domain (+ socks_port) for app runs → self-evident transport
-        # req 190: the dash command with every value written out (derived ones included), redacted — a run is repeatable from its record
-        "cmd_full": redact_cmdline(cmd_full or " ".join(["./dash"] + sys.argv[1:])),
+        # req 190: the selfprivacy command with every value written out (derived ones included), redacted — a run is repeatable from its record
+        "cmd_full": redact_cmdline(cmd_full or " ".join([PROG] + _typed(sys.argv[1:]))),
     }
 
     # (@todo / @manual and the args-only @flutter preconditions already short-circuited above, before
@@ -4307,8 +4315,8 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
         base["forced"] = bool(base["forced_reasons"])
         if base["forced"]:
             print(f"{AMBER}  FORCED past: {', '.join(base['forced_reasons'])} (--allow-dirty) — the run is recorded as forced{OFF}")
-        if "_dispatch_l3" not in globals():   # the app's flows are the tests' (selfprivacy-tor-tests' dash runs this engine)
-            print(f"{RED}error{OFF}  {entry['id']} — an L3 flow runs from the tests: cd ../selfprivacy-tor-tests && ./dash run {entry['id']} …")
+        if "_dispatch_l3" not in globals():   # the app's flows are the tests' (selfprivacy-tests' dash runs this engine)
+            print(f"{RED}error{OFF}  {entry['id']} — an L3 flow runs from the tests: cd ../selfprivacy-tests && ./dash run {entry['id']} …")
             return None
         return _dispatch_l3(entry, net, method_tag, ip, extra_env, allow_dirty, base,
                             reach=base.get("reach"), reach_name=base.get("reach_name"), vpn=vpn, vpn_choices=_vpns)
@@ -4451,7 +4459,7 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
                 _bar.clear()
                 _bar.reset_log()
                 line = number_heading(line)   # (req 216: an install line's headings, numbered)
-                if _fm and _quiet:   # (req 216: what the chain found is said by dash after the run; the line itself is for the logs)
+                if _fm and _quiet:   # (req 216: what the chain found is said by selfprivacy after the run; the line itself is for the logs)
                     RUNLOG.add(line.rstrip("\n"))
                 else:
                     sys.stdout.write(line)
@@ -4586,7 +4594,7 @@ def cmd_list(args):
         c = e.get("cmd", "")
         kind = "@todo" if c == "@todo" else "@manual" if c == "@manual" else ""
         print(f"  {e['id']:<26} {e['level']:<8} {e.get('client','-'):<8} net={nets:<16} {GREY}{kind}{OFF}")
-    print(f"\n{len(es)} commands. Run: ./dash run <id> [--on vm --reach onion --net tor]  |  ./dash setups  |  ./dash run --all")
+    print(f"\n{len(es)} commands. Run: {PROG} run <id> [--on vm --reach onion --net tor]  |  {PROG} run --all  |  the setups: cd ../dev-dashboard && ./dash setups")
 
 
 def select(args):
@@ -4630,7 +4638,7 @@ CHAIN_HEADS_TUNNEL = ("9. Verify Cloudflare tunnel runs from server",)   # (when
 
 
 def heading_plan(args, cat):
-    """How many blue headings this USB install line shows when all goes well (see CHAIN_HEADS): dash's own before the stick
+    """How many blue headings this USB install line shows when all goes well (see CHAIN_HEADS): selfprivacy's own before the stick
     (the run log's name; a route's look: the registrar's settings, Tailscale's; the drive; each question's section: the wifi,
     Cloudflare), the chain's, the route's after the install (what was installed, then its check), the commands at the end."""
     plan = run_plan(args, cat)
@@ -4657,8 +4665,8 @@ def heading_plan(args, cat):
 
 
 def call_shown(argv, env=None):
-    """subprocess.call for a look dash starts (it asks nothing) — in an install line its lines pass through here, so that a heading it
-    shows is numbered with dash's own (req 216); to the screen only, as before: what it keeps in the run's log it writes there itself."""
+    """subprocess.call for a look selfprivacy starts (it asks nothing) — in an install line its lines pass through here, so that a heading it
+    shows is numbered with selfprivacy's own (req 216); to the screen only, as before: what it keeps in the run's log it writes there itself."""
     if HEADS is None or not isinstance(sys.stdout, _ScreenAndLog):
         return subprocess.call(argv, env=env)
     e = dict(os.environ if env is None else env, PYTHONUNBUFFERED="1")
@@ -4829,9 +4837,9 @@ def _cmd_run(args):
         sys.exit(1)
     if getattr(args, "backup", None) and not install_via(args):
         sys.exit(f"{RED}backup{OFF}  --backup goes on an install line (--to-usb, --over-cable or --over-wifi … --domain …). For a server that is installed: "
-                 f"./dash run backup.{args.backup} --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> --env DOMAIN=<YOUR_DOMAIN> --keepass <FILE.kdbx>")
+                 f"./selfprivacy run backup.{args.backup} --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> --env DOMAIN=<YOUR_DOMAIN> --keepass <FILE.kdbx>")
     # req 205 (asked 2026-12-10): the backups' keys always end up in your KeePass database — so a backups' line names one, and
-    # dash makes it when it is not there yet
+    # selfprivacy makes it when it is not there yet
     _wants_backup = bool(getattr(args, "backup", None)) or any(e.get("category") == "backup" for e, _ in run_plan(args, load_catalog()))
     _usb = bool(install_via(args))   # (an install line: a stick, or the same installer over the network — verify item 58)
     global CARRIER
@@ -4841,7 +4849,7 @@ def _cmd_run(args):
     if _wants_backup and not getattr(args, "keepass", None) and not _ask_kp:
         _dom = getattr(args, "domain", None) or _env_get(getattr(args, "env", None), "DOMAIN") or "<YOUR_DOMAIN>"
         sys.exit(f"{RED}backup{OFF}  the backups need your KeePass database: add --keepass <FILE.kdbx> — one per server (req 210), e.g. "
-                 f"--keepass ~/Documents/{kdbx_name('<yourname>', domain=_dom)}. dash keeps your Backblaze key and the "
+                 f"--keepass ~/Documents/{kdbx_name('<yourname>', domain=_dom)}. selfprivacy keeps your Backblaze key and the "
                  "backups' encryption key there (a new server needs that key to read them); a file that is not there yet is made — its "
                  f"password ({KDBX_MIN_PW}+ characters) asked hidden.")
     if not backblaze_first(args, load_catalog()):   # req 205: … and, for backups to Backblaze, whether its API answers from here
@@ -4885,7 +4893,7 @@ def _cmd_run(args):
         # req 193: nothing is typed on the server, so the STICK carries the route's secrets to it (the chain writes them into the
         # stick's block; the installer puts them on the server's disk and wipes them off the stick): the install's chain gets them.
         # … all but a secret its catalog item marks `"stick": false` — your own API tokens (Tailscale's, Cloudflare's): they can do
-        # what your account can, and stay in this run's memory. What dash made with them rides on the stick (`api_makes`: the
+        # what your account can, and stay in this run's memory. What selfprivacy made with them rides on the stick (`api_makes`: the
         # Cloudflare tunnel's token, req 206; the server's one-time Tailscale key, which the server joins with at its first start).
         _asked = {a["env"] for a in _then["entry"].get("asks") or []}
         _stick = {a["env"] for a in _then["entry"].get("asks") or [] if a.get("stick", True)}
@@ -4902,9 +4910,9 @@ def _cmd_run(args):
         if _stick:
             detail(f"     {CARRIER} carries {', '.join(sorted(_stick))} to the server (" + ("the installer wipes it off the stick once the server has it)"
                    if CARRIER == "the stick" else "in its memory only — handed over SSH, never a file on this computer)"))
-        _kept = sorted(k for k in ((_asked | set(SECRET_ENV)) - _stick) if _env_get(_then["env"], k))   # (a key dash made and did not put there)
+        _kept = sorted(k for k in ((_asked | set(SECRET_ENV)) - _stick) if _env_get(_then["env"], k))   # (a key selfprivacy made and did not put there)
         if _kept:
-            print(f"     {', '.join(_kept)} is not handed to {CARRIER}: it stays in this run's memory, and once the server is installed dash hands it over SSH "
+            print(f"     {', '.join(_kept)} is not handed to {CARRIER}: it stays in this run's memory, and once the server is installed selfprivacy hands it over SSH "
                   f"to the server (keep this window open till the run ends — a run that ends before that asks it again)")
         detail(f"{BOLD}then{OFF} — once the server is found: {_then['entry']['id']} on it, with this install's key "
                f"(recorded as its own run)\n")
@@ -5023,7 +5031,7 @@ def _cmd_run(args):
     _sum = detail if RUNLOG and _prep and not refused and ok == len(results) else print
     _sum(f"\n{BOLD}Done.{OFF} {ok}/{len(results)} pass" + (f", {refused} not run" if refused else "") +
          f". Data → {os.path.relpath(DATA, ROOT)}")
-    _sum("View:  cd ../dev-dashboard && ./dash serve   Publish:  " + ("./dash publish" if ROOT != ENGINE_ROOT else "cd ../selfprivacy-tor-tests && ./dash publish"))
+    _sum("View:  cd ../dev-dashboard && ./dash serve   Publish:  " + ("./dash publish" if ROOT != ENGINE_ROOT else "cd ../selfprivacy-tests && ./dash publish"))
     # req 201: a run that made a server reachable ends with the app's commands — this computer first, then the phone's .apk
     # (req 209: the install names the onion — its last step —, the route after it the public address: one set of commands for both)
     _app = {}
@@ -5031,7 +5039,7 @@ def _cmd_run(args):
         if _r.get("_app") and _r["status"] in ("pass", "slow"):
             _app.update(_r["_app"])
     app_end(_app, kp=_kp if _usb else None)   # req 216: an install line's KeePass database gets the token and the onion address
-    # non-zero when anything was refused or did not complete, so `./dash run a && ./dash run b` stops there
+    # non-zero when anything was refused or did not complete, so `./selfprivacy run a && ./dash run b` stops there
     if refused or any(r["status"] not in ("pass", "slow") for r in results):
         sys.exit(1)
 
@@ -5167,7 +5175,7 @@ def cmd_find_target(args):
     else:
         print("install, e.g.:")
         print(CYAN + "\n".join([
-            "./dash run install.cable-0a --on cable-0a \\", f"  --ip {ip_for_cmd} \\",
+            "./selfprivacy run install.cable-0a --on cable-0a \\", f"  --ip {ip_for_cmd} \\",
             "  --key ~/.ssh/pcname_ed25519 \\", "  --env FLAKE=<flake> \\",
             f"  --env MAC={m} \\", "  --env DOMAIN=<domain> \\",
             "  --env NETBOOT=auto \\", "  --env TRANSPORT=none"]) + OFF)
@@ -5188,7 +5196,7 @@ def _flutter_app_dir():
 
 def clear_stale_linux_build(app, cxx, whose):
     """Remove the app's `build/linux` when CMake configured it with another C++ compiler than the `clang++` this
-    build will run (req 180: dash's L3 run in the app flake's `.#linux` shell; req 199: `./dash app` with the system
+    build will run (req 180: selfprivacy's L3 run in the app flake's `.#linux` shell; req 199: `./selfprivacy app` with the system
     Flutter). CMake keeps the compiler and every library path it found in its cache for good, so a build after the
     other toolchain's links a hybrid host/Nix binary (a hidden build input, req 91), or — once Nix has collected the
     store paths the cache names — cannot even generate its build files. `cxx` = that `clang++` ("" = not known: any
@@ -5210,7 +5218,7 @@ ONION_ADDR_RE = re.compile(r"^[a-z2-7]{56}\.onion$")
 
 
 def app_args(args):
-    """req 209: what `./dash app` / `./dash apk` build the app with — {name: value} of its --dart-define values. An onion address
+    """req 209: what `./selfprivacy app` / `./selfprivacy apk` build the app with — {name: value} of its --dart-define values. An onion address
     (the second way in) goes in as ONION_DOMAIN: the app then talks to https://<address>/graphql through a Tor client's SOCKS port
     127.0.0.1:9050 (on a phone: Orbot's); it takes no --apex/--no-apex. Any other address goes in as HTTPS_DOMAIN, with the choice of
     --apex (the host as given) or --no-apex (api.<domain>), which is then required. Exits with the reason when the arguments do not fit."""
@@ -5228,11 +5236,11 @@ def app_args(args):
 
 
 EMPTY_TOKEN = (f"{RED}--token is empty{OFF} — run the TOKEN=… line first, in this terminal (it reads the token over SSH: on the server's "
-               f"network only); elsewhere leave --token out: dash asks it hidden (paste it from KeePass).")
+               f"network only); elsewhere leave --token out: selfprivacy asks it hidden (paste it from KeePass).")
 
 
 def app_token(args, ask_secret=None, isatty=None):
-    """Verify item 55 (2026-12-17): `./dash app` / `./dash apk` without --token ask the server's API token hidden — a token typed on a
+    """Verify item 55 (2026-12-17): `./selfprivacy app` / `./selfprivacy apk` without --token ask the server's API token hidden — a token typed on a
     command line stays in the shell's history, so the matrix's lines show none. --token "$TOKEN" (the line at an install's end, req
     217) still works; given but empty: refused (EMPTY_TOKEN). The token, or exits after a printed reason. For the test: the last two."""
     if args.token is not None:
@@ -5270,7 +5278,7 @@ def api_token_accepted(domain, token, onion=False):
 
 
 def check_token(args, defines):
-    """req 217: `./dash app` / `./dash apk` look whether the server takes the --token before anything is built — a wrong one ("$TOKEN" of
+    """req 217: `./selfprivacy app` / `./selfprivacy apk` look whether the server takes the --token before anything is built — a wrong one ("$TOKEN" of
     another server, an old one) stops here; one that cannot be checked from here (off the internet, no Tor for an onion) is said and
     the build goes on."""
     onion = defines.get("ONION_DOMAIN")
@@ -5357,8 +5365,8 @@ def apk_path(appdir):
 
 
 def cmd_apk(args):
-    """Build the SelfPrivacy app for an Android phone — an .apk that talks to the box's PUBLIC url, as `./dash app` does on this
-    computer (req 201). Every argument is EXPLICIT and REQUIRED, as for `./dash app`. Built in the app flake's `.#android` shell (its
+    """Build the SelfPrivacy app for an Android phone — an .apk that talks to the box's PUBLIC url, as `./selfprivacy app` does on this
+    computer (req 201). Every argument is EXPLICIT and REQUIRED, as for `./selfprivacy app`. Built in the app flake's `.#android` shell (its
     pinned Flutter, JDK 21 and Android SDK) as a DEBUG build: the app sets itself up from the values it was built with only in a debug
     build (lib/main.dart, kDebugMode). The values reach Flutter in a file only you can read — never on a command line — which is
     removed afterwards; the .apk itself carries them, the token too."""
@@ -5449,7 +5457,7 @@ def _ensure_tor(bootstrap_timeout=150):
             ["tor", "--SocksPort", "9050", "--DataDirectory", datadir,
              "--Log", "notice file " + os.path.join(datadir, "tor.log")],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-            start_new_session=True)                # detached: survives this dash run for the app to use
+            start_new_session=True)                # detached: survives this selfprivacy run for the app to use
         for _ in range(10):
             time.sleep(2)
             if _port_open("127.0.0.1", 9050):
@@ -5520,7 +5528,7 @@ def cmd_spec(args):
         if have == want:
             print(f"{GREEN}✓{OFF} {name} is what the code and the catalog say")
             return
-        print(f"{RED}✗{OFF} {name} is not what the code and the catalog say — write it again: ./dash spec")
+        print(f"{RED}✗{OFF} {name} is not what the code and the catalog say — write it again: {PROG} spec")
         try:
             old = json.loads(have) if have else {}
         except ValueError:
@@ -5540,24 +5548,27 @@ def cmd_spec(args):
 # ── the commands ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 # Where the commands that left this program are (the split of 2026-12-17): each in its own clone, beside this one.
 MOVED_COMMANDS = {"here": "tests", "l3-baseline": "tests", "publish": "tests", "record": "tests", "report": "tests", "rerecord": "tests", "vm-reset": "tests", "vm-up": "tests", "wrap": "tests", "serve": "site", "setups": "site"}
-MOVED_TO = {"tests": ("selfprivacy-tor-tests", "the tests' (L1–L3, the recordings, the published results)"),
-            "site": ("dev-dashboard", "the site's (the setup diagram, the test matrix, the recordings player)"),
-            "installer": ("Manager-Ubuntu-SelfPrivacy-Over-Tor", "the installer's")}
+MOVED_TO = {"tests": ("selfprivacy-tests", "./selfprivacy", "the tests' (L1–L3, the recordings, the published results)"),
+            "site": ("dev-dashboard", "./selfprivacy", "the site's (the setup diagram, the test matrix, the recordings player)"),
+            "installer": ("selfprivacy-installer", "./selfprivacy", "the installer's")}
 EXTEND = None   # the tests' dash: its own commands, added to this parser (main(extend=…))
 
 
 def moved_command(cmd, where):
-    folder, whose = MOVED_TO[where]
-    sys.exit(f"{AMBER}./dash {cmd}{OFF} is {whose} now — in its clone beside this one:\n  cd ../{folder} && ./dash "
+    folder, prog, whose = MOVED_TO[where]
+    sys.exit(f"{AMBER}{PROG} {cmd}{OFF} is {whose} now — in its clone beside this one:\n  cd ../{folder} && {prog} "
              + " ".join(shlex.quote(a) for a in sys.argv[1:]))
 
 
 def build_parser():
-    p = argparse.ArgumentParser(prog="dash", description="the SelfPrivacy installer — and the engine the tests (selfprivacy-tor-tests) run on")
+    p = argparse.ArgumentParser(prog=os.path.basename(PROG), description="the SelfPrivacy installer — and the engine the tests (selfprivacy-tests) run on")
     sub = p.add_subparsers(dest="cmd", required=True)
 
 
     sub.add_parser("list").set_defaults(fn=cmd_list)
+    # req 232: `install …` is `run install …` (main() turns the one into the other before parsing): here for --help
+    sub.add_parser("install", help="the install line: install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> … "
+                                   "(the same as run install …; install --help shows its options)")
 
 
     r = sub.add_parser("run")
@@ -5577,13 +5588,13 @@ def build_parser():
     r.add_argument("--name", help="the setup diagram's Name, required where the reach has one: cloudflare buy|trycf, ipv6/portfwd buy|duckdns")
     r.add_argument("--vpn", help="the setup diagram's VPN toggle, the run's level: off|v6|pf|v6pf (v6 = IPv6 through a VPN: Mullvad on THIS computer and/or "
                                   "a tunnel on the box; pf = the box has a tunnel to a VPN with a public IPv4 of its own; v6pf = both). Only for an L3 flow over "
-                                  "--reach ipv6 (all four) or portfwd (off|pf|v6pf) on a box. Left out, dash derives off|v6 from the Mullvad app here and prints "
+                                  "--reach ipv6 (all four) or portfwd (off|pf|v6pf) on a box. Left out, selfprivacy derives off|v6 from the Mullvad app here and prints "
                                   "it; given, it is checked — the Mullvad app, this computer's IPv6 way out, a WireGuard tunnel on the box (req 191)")
     r.add_argument("--record", action="store_true", help="screen-record the client UI (local media)")
     r.add_argument("--server-log", help="shell cmd to fetch backend logs after the run (e.g. ssh ... journalctl)")
     r.add_argument("--ip", help="override the target IP for install runs (else the per-setup default; if unreachable the e2e auto-discovers the box on the LAN by MAC)")
     r.add_argument("--key", help="ssh private key path for a box target (required for L3/install/reach on cable-*/wifi-*/usb-*; injected as env KEY=)")
-    r.add_argument("--token", help="API token of the box backend, for automation only (L3 on a box: left out, dash reads it from --keepass or asks it hidden — verify item 55: a token on a command line stays in the shell's history; per-box + secret, never defaulted; injected as env API_TOKEN=)")
+    r.add_argument("--token", help="API token of the box backend, for automation only (L3 on a box: left out, selfprivacy reads it from --keepass or asks it hidden — verify item 55: a token on a command line stays in the shell's history; per-box + secret, never defaulted; injected as env API_TOKEN=)")
     r.add_argument("--env", action="append", metavar="KEY=VAL",
                    help="set/override an env var for the run (repeatable): --env DOMAIN=example.com --env MAC=aa:bb:...")
     r.add_argument("--domain", help="an install's public domain (yourname.duckdns.org / example.org): checked in DNS, baked into the install; "
@@ -5621,7 +5632,7 @@ def build_parser():
                    help="your KeePass database: its password is asked once (hidden) and the run's secrets are read from it by entry title "
                         "(\"Cloudflare tunnel token\", \"Wifi <SSID>\"; the value is the entry's password) — a missing one is asked instead (req 193). "
                         "Required with the backups (--backup, backup.*): their keys are saved in it, and a database that is not there yet is "
-                        "made (req 205). On a USB install line it must NOT be there yet — dash makes it and never writes into an earlier "
+                        "made (req 205). On a USB install line it must NOT be there yet — selfprivacy makes it and never writes into an earlier "
                         "one (req 228); with --reinstall it must be")
     r.add_argument("--reinstall", action="store_true",
                    help="a USB install line for a server installed before (req 228): every key it needs is read from --keepass <FILE.kdbx> "
@@ -5646,17 +5657,17 @@ def build_parser():
     ap = sub.add_parser("app", help="launch the Flutter app against the box's PUBLIC url (works from anywhere); ALL args explicit+required")
     ap.add_argument("--domain", required=True, help="the box's public host, e.g. selfprivacy.<tailnet>.ts.net (single-hostname tunnel) or api.<domain>; "
                     "or its onion address (<56 letters>.onion: the app talks to it through Tor on this computer — no --apex/--no-apex)")
-    ap.add_argument("--token", help="the box API token — leave it out: dash asks it hidden (verify item 55); --token \"$TOKEN\" is the line an install ends with")
+    ap.add_argument("--token", help="the box API token — leave it out: selfprivacy asks it hidden (verify item 55); --token \"$TOKEN\" is the line an install ends with")
     apx = ap.add_mutually_exclusive_group(required=False)
     apx.add_argument("--apex", dest="apex", action="store_true", help="app talks to the apex host (single-hostname tunnel: tailscale/cloudflare-quick/ngrok/pinggy/localtunnel)")
     apx.add_argument("--no-apex", dest="apex", action="store_false", help="app talks to api.<domain> (full real-domain stack)")
     ap.set_defaults(fn=cmd_app, apex=None)   # (--apex / --no-apex: required for an https address, none for an onion one — app_args)
 
     apkp = sub.add_parser("apk", help="build the app for an Android phone (.apk) that talks to the box's PUBLIC url (req 201); ALL args explicit+required")
-    apkp.add_argument("--domain", required=True, help="the box's public host, as for ./dash app")
-    apkp.add_argument("--token", help="the box API token — leave it out: dash asks it hidden (verify item 55; the .apk carries it: your own phone only)")
+    apkp.add_argument("--domain", required=True, help="the box's public host, as for ./selfprivacy app")
+    apkp.add_argument("--token", help="the box API token — leave it out: selfprivacy asks it hidden (verify item 55; the .apk carries it: your own phone only)")
     apkpx = apkp.add_mutually_exclusive_group(required=False)
-    apkpx.add_argument("--apex", dest="apex", action="store_true", help="app talks to the host as given (as for ./dash app)")
+    apkpx.add_argument("--apex", dest="apex", action="store_true", help="app talks to the host as given (as for ./selfprivacy app)")
     apkpx.add_argument("--no-apex", dest="apex", action="store_false", help="app talks to api.<domain>")
     apkp.set_defaults(fn=cmd_apk, apex=None)
 
@@ -5678,6 +5689,8 @@ def main(extend=None):
 
     # wrap uses REMAINDER; strip the leading '--' if present
     argv = sys.argv[1:]
+    if argv[:1] == ["install"]:   # req 232: the install line is `install …` — the entry `install` of `run`
+        argv = ["run"] + argv
     if len(argv) >= 2 and argv[0] == "wrap" and "--" in argv:
         argv.remove("--")
     args = p.parse_args(argv)

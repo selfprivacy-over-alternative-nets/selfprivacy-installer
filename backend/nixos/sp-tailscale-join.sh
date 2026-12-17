@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # selfprivacy-tailscale-join (sp-tailscale.nix): the first start of a server whose USB stick carried a one-time Tailscale auth key
-# (dev-dashboard req 193 + req 202: nothing typed on the server; dash made the key through your tailnet's API before the stick was
+# (dev-dashboard req 193 + req 202: nothing typed on the server; selfprivacy made the key through your tailnet's API before the stick was
 # written: pre-approved, one-time, valid 6 hours). The installer put it, for root only, in /etc/selfprivacy/tailscale-authkey.
 #   1. joins the tailnet with it, as `selfprivacy` — tried again while the server has no internet yet; a key Tailscale refuses
 #      (spent, run out, withdrawn) is not tried again
 #   2. deletes the key: once the server is in, it is spent; once it was refused, it is of no use
 #   3. switches Funnel on (https://<machine>.<tailnet>.ts.net → nginx on this server), tried again for a few minutes: your
-#      tailnet's policy may take a moment to show the line dash added for Funnel
+#      tailnet's policy may take a moment to show the line selfprivacy added for Funnel
 # What it did goes into /var/lib/selfprivacy/tailscale-join, one `key=value` a line, never a secret: state (joining | joined |
 # needs-approval | rejected | failed), name (the machine's name in the tailnet), funnel (on | off), why. dev-dashboard's Tailscale
 # step reads it over SSH and checks the way in from the internet.
@@ -22,7 +22,7 @@ state(){ "${TS[@]}" status --json 2>/dev/null | jq -r '.BackendState // empty' 2
 screen(){   # a key Tailscale refused is said on the server's screen too (below the login text), with what to do
   systemctl is-active --quiet selfprivacy-wifi-prompt 2>/dev/null && return 0   # (the wifi question has the screen: req 213)
   local ip; ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
-  printf '\nSelfPrivacy: this server could not join your tailnet — %s\nJoin it from the computer that wrote the stick (dash makes a new key): ./dash run reach.tailscale --on <SETUP> --ip %s --key <SSH_KEY>\n\n' \
+  printf '\nSelfPrivacy: this server could not join your tailnet — %s\nJoin it from the computer that wrote the stick (selfprivacy makes a new key): ./selfprivacy run reach.tailscale --on <SETUP> --ip %s --key <SSH_KEY>\n\n' \
     "$1" "${ip:-<BOX_LAN_IP>}" > /dev/console 2>/dev/null || true
 }
 t0=$SECONDS
@@ -41,7 +41,7 @@ while [ "$st" != Running ] && [ "$st" != NeedsMachineAuth ]; do
   { [ "$st" = Running ] || [ "$st" = NeedsMachineAuth ]; } && break
   if grep -qiE 'invalid key|not valid|expired|already been used|unauthori[sz]ed|revoked' <<< "$out"; then
     rm -f "$KEY"; result "state=rejected" "why=Tailscale refused the stick's key: $(one_line <<< "$out")"
-    screen "Tailscale refused the key the stick carried (used up, run out, or withdrawn: dash withdraws it when its run ends)"; exit 1
+    screen "Tailscale refused the key the stick carried (used up, run out, or withdrawn: selfprivacy withdraws it when its run ends)"; exit 1
   fi
   if [ $((SECONDS - t0)) -ge "$LIMIT" ]; then
     rm -f "$KEY"; result "state=failed" "why=not in the tailnet after $((LIMIT / 3600)) hours: $(one_line <<< "$out")"; exit 1

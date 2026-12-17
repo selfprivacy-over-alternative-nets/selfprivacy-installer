@@ -52,7 +52,7 @@ OVERVIEW = "https://dash.cloudflare.com/?to=/:account/:zone"
 PENDING = "Pending Nameserver Update"
 EDGE_NAME = "cloudflare.com"     # any address of Cloudflare's edge hands out the certificate of any domain active there
 SERVICE = "https://localhost:443"
-API_NEXT = "dash makes it through Cloudflare's API right after this look"   # req 206 (--api)
+API_NEXT = "selfprivacy makes it through Cloudflare's API right after this look"   # req 206 (--api)
 
 
 def https_get(ip, host, path="/", timeout=10):
@@ -198,7 +198,7 @@ def judge(f, server=False, routes="absent", tunnel=None, now=None, api=False):
     """The facts → [{"level": ok|bad|wait|note, "text", "fix": [lines], "part"}], in the order a person puts things right: the
     registrar first (parts registered · nameservers · dnssec · world: tools/registrar_check.py decides those, req 197), then
     Cloudflare (part cloudflare). `routes`: "absent" = not looked at; None = the tunnel's log holds none; else
-    routes_from_log()'s result. `server`: a server is connected to the tunnel (after the install). `api` (req 206): dash makes the
+    routes_from_log()'s result. `server`: a server is connected to the tunnel (after the install). `api` (req 206): selfprivacy makes the
     tunnel, its routes and the names' records through Cloudflare's API right after this look — what that puts right (a name
     without its record, a record in the way, a record "DNS only") is a note then, not a point for you."""
     out = []
@@ -252,7 +252,7 @@ def judge(f, server=False, routes="absent", tunnel=None, now=None, api=False):
     if plain:
         where = "; ".join(f"{n} → {', '.join(names[n].get('addrs') or [names[n].get('target', '?').rstrip('.')])}" for n in plain)
         by_api(f"Cloudflare: a record that is not the tunnel's is in the way — {where} (left from an earlier provider?)",
-               f"Delete those records:  {RECORDS}", *route_help(dom, plain, zone), then="dash replaces it through Cloudflare's API once you say yes")
+               f"Delete those records:  {RECORDS}", *route_help(dom, plain, zone), then="selfprivacy replaces it through Cloudflare's API once you say yes")
     if missing:
         by_api(f"Cloudflare: no route yet for {', '.join(missing)}", *route_help(dom, missing, zone))
     if raw:
@@ -281,7 +281,7 @@ def judge(f, server=False, routes="absent", tunnel=None, now=None, api=False):
                        "addresses, and that name leads nowhere",
                 f"Switch {'each of them' if len(raw) > 1 else 'it'} to Proxied:  {RECORDS}",
                 "   the record ▸ Edit ▸ Proxy status: Proxied ▸ Save",
-                "   " + txt.replace("(A TXT", "(Only these. A TXT"), then="dash sets them to Proxied through Cloudflare's API right after this look")
+                "   " + txt.replace("(A TXT", "(Only these. A TXT"), then="selfprivacy sets them to Proxied through Cloudflare's API right after this look")
         else:
             by_api(f"Cloudflare: for {said} it answers with the tunnel's own name, not with its addresses — Cloudflare is "
                        f"not proxying {zone}",
@@ -290,7 +290,7 @@ def judge(f, server=False, routes="absent", tunnel=None, now=None, api=False):
                 "     nameservers now (or wait: at most a day, Cloudflare sends an email when it is done) — nothing to change",
                 f"   it says Active → the records are \"DNS only\": switch {said} to Proxied —  {RECORDS}",
                 "     the record ▸ Edit ▸ Proxy status: Proxied ▸ Save",
-                "   " + txt, then="dash asks Cloudflare's API right after this look: it says which, and sets the records to Proxied")
+                "   " + txt, then="selfprivacy asks Cloudflare's API right after this look: it says which, and sets the records to Proxied")
     if not names and reg_ok:
         add("bad", f"Cloudflare's nameservers gave no answer about the names of {dom}")
     # 5. the way in, over HTTPS at Cloudflare
@@ -371,9 +371,9 @@ def verdict(findings):
 
 def render(findings, domain, server=False, color=False, out=None, api=False, brief=None, screen="all"):
     """Two parts, each under its own heading: your registrar (tools/registrar_check.py shows it), then Cloudflare. `brief` (req
-    216; default: when dash gave a run log) shows what is right as one short line per point, and the closing words only in the run's
+    216; default: when selfprivacy gave a run log) shows what is right as one short line per point, and the closing words only in the run's
     log. `screen` says which part an install line shows at this moment — registrar (the look before any question: Cloudflare's part
-    follows once dash has set it up) or cloudflare (the look after that: under dash's own Cloudflare heading) — the other one goes to
+    follows once selfprivacy has set it up) or cloudflare (the look after that: under selfprivacy's own Cloudflare heading) — the other one goes to
     the run's log whole; a part with something to put right or to wait for shows all the same."""
     brief = runlog.brief() if brief is None else brief
     c = {"ok": "\033[32m", "bad": "\033[1;31m", "wait": "\033[33m", "note": "\033[90m", "b": "\033[1;36m", "0": "\033[0m"} if color else {}
@@ -384,14 +384,14 @@ def render(findings, domain, server=False, color=False, out=None, api=False, bri
     if theirs:
         hide = brief and screen == "cloudflare" and registrar.verdict(theirs) == 0
         registrar.render(theirs, domain, color=color, out=runlog.LogOnly() if hide else out, brief=brief,
-                         heading=not (brief and screen == "registrar"))   # (there dash said what it looks at before the look began)
+                         heading=not (brief and screen == "registrar"))   # (there selfprivacy said what it looks at before the look began)
     if theirs and not mine and verdict(theirs) == 1:
         return v        # (a domain the registry does not publish: there is nothing at Cloudflare to look at yet)
     cout = runlog.LogOnly() if brief and screen == "registrar" and verdict(mine) == 0 else out
     say = lambda t: runlog.say(t, cout)
     det = runlog.keep if brief else say   # (for the run's log only, in brief mode)
     title = f"\n{c.get('b', '')}== Cloudflare: is {domain} ready for the tunnel? =={c.get('0', '')}"
-    (det if brief and screen == "cloudflare" else say)(title)   # (there dash has shown this heading, above its question)
+    (det if brief and screen == "cloudflare" else say)(title)   # (there selfprivacy has shown this heading, above its question)
     for x in mine:
         whole = not brief or x["level"] in ("bad", "wait")
         for t in registrar.lines_of(x, not whole):
@@ -410,7 +410,7 @@ def render(findings, domain, server=False, color=False, out=None, api=False, bri
     elif v == 2:
         say(f"   {c.get('wait', '')}everything is set right; it has not reached everywhere yet.{c.get('0', '')}")
     elif api and any(x["level"] == "note" and "Cloudflare's API" in x["text"] for x in mine):
-        det(f"   {c.get('ok', '')}nothing to put right by hand — the rest is dash's, through Cloudflare's API, next.{c.get('0', '')}")
+        det(f"   {c.get('ok', '')}nothing to put right by hand — the rest is selfprivacy's, through Cloudflare's API, next.{c.get('0', '')}")
     else:
         det(f"   {c.get('ok', '')}everything is in place"
             + (" — the server answers from the internet." if server else " — the server can be installed.") + c.get("0", ""))
@@ -424,7 +424,7 @@ def main(argv=None):
     ap.add_argument("--server", action="store_true", help="a server is connected to the tunnel (after the install)")
     ap.add_argument("--config", metavar="FILE|-", help="the server's cloudflared log lines: the routes Cloudflare sent the tunnel")
     ap.add_argument("--token-env", metavar="NAME", help="the NAME of the environment variable that holds the tunnel token")
-    ap.add_argument("--api", action="store_true", help="req 206: dash makes the routes and records through Cloudflare's API right after this look")
+    ap.add_argument("--api", action="store_true", help="req 206: selfprivacy makes the routes and records through Cloudflare's API right after this look")
     ap.add_argument("--screen", choices=("all", "registrar", "cloudflare"), default="all",
                     help="req 216, in an install line (SP_RUN_LOG): which part the screen shows now — the other goes to the run's log")
     ap.add_argument("--json", action="store_true")

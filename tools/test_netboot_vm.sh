@@ -12,7 +12,7 @@
 #   router  a router hands out the addresses (its own DHCP); your computer is only on its network and answers the network boot
 #           next to it (proxy DHCP). A UEFI server (its firmware's own network boot → ipxe.efi → the built-in script, which
 #           must take this computer's address from the proxy, not the router's) and a BIOS one; each found by its key only.
-#   chain   the install line's own chain (tools/e2e_install_usb.sh, INSTALL_VIA=cable) on "your computer", as dash runs it: it
+#   chain   the install line's own chain (tools/e2e_install_usb.sh, INSTALL_VIA=cable) on "your computer", as selfprivacy runs it: it
 #           starts the boot server, a UEFI server with an empty disk starts from the network, the chain finds it by its key and
 #           hands it what a stick carries (/sp and the credentials, into its memory) — the installer must take them and come to
 #           its disk question (--disk ask: nothing is erased, no internet needed). Stopping the chain puts everything back.
@@ -51,7 +51,7 @@ let
       else "-device virtio-net-pci,netdev=n0,mac=${mac} ")
     + "-boot order=n";
   run = mode: "systemd-run --collect --unit nbs python3 ${serve} --mode ${mode} --iface eth1 --files ${nb} --pubkey /root/k.pub --run-dir /root/nb --dnsmasq ${nb}/dnsmasq --append console=ttyS0,115200";
-  # the install line's chain as dash starts it for `./dash run install --over-cable eth1 --domain example.org --disk ask` (here as root:
+  # the install line's chain as selfprivacy starts it for `./selfprivacy install --over-cable eth1 --domain example.org --disk ask` (here as root:
   # no sudo; the network installer prebuilt — the same packages.netboot)
   chain = "systemd-run --collect --unit chain -p StandardOutput=file:/root/chain.log -p StandardError=file:/root/chain.log "
     + "--setenv=HOME=/root --setenv=PATH=/run/current-system/sw/bin --setenv=DOMAIN=example.org --setenv=TRANSPORT=https "
@@ -221,7 +221,7 @@ in pkgs.testers.runNixOSTest {
             assert laptop.succeed(ck + "cat /iso/sp/authorized_keys") == laptop.succeed("cat /root/ck.pub")
             laptop.succeed(ck + "'head -1 /iso/sp/block | grep -qx SP-SECRETS-V1 && grep -q ^API_TOKEN= /iso/sp/block && test $(stat -c %a /iso/sp/block) = 600'")
             laptop.fail(ck + "'grep -qi stick /run/sp-install/detail'")   # (its words: the installer, not a stick)
-            # the chain stopped (as when dash is stopped): the boot server ends and puts everything back
+            # the chain stopped (as when selfprivacy is stopped): the boot server ends and puts everything back
             laptop.succeed("systemctl stop chain")
             try:
                 laptop.wait_until_succeeds("grep -qx stopped /root/cc/netboot-run.*/events", timeout=60)

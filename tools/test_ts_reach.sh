@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Tests the Tailscale part of tools/add-cloudflare.sh (req 198) the way dash runs it — `--method tailscale`, nobody to ask,
+# Tests the Tailscale part of tools/add-cloudflare.sh (req 198) the way selfprivacy runs it — `--method tailscale`, nobody to ask,
 # the auth key in the environment — without a server, a tailnet or the internet: `ssh` is a stand-in that runs what the
 # script sends "to the server" in a folder that plays the server's disk, with a stand-in `tailscale` whose answers each
 # case sets (a key it takes or rejects, a name that is taken, Funnel off, a tailnet that wants every machine approved).
 # Shown: the key never is on a command line (here or on the server) and its file is gone afterwards; every stop says
-# whether the next run needs a NEW key or none (req 202: dash makes that key itself, with your API access token); Tailscale
+# whether the next run needs a NEW key or none (req 202: selfprivacy makes that key itself, with your API access token); Tailscale
 # runs as the installed system's own service, which starts with the server (req 203).
 #   bash tools/test_ts_reach.sh
 set -uo pipefail
@@ -76,7 +76,7 @@ server(){   # a freshly installed server; then the case's own settings: name=val
   echo NeedsLogin > "$SRV/ts/state"; echo selfprivacy > "$SRV/ts/name"; echo "$KEY_GOOD" > "$SRV/ts/good-key"; echo Running > "$SRV/ts/after-up"
   echo selfprivacy > "$SRV/ts/name-given"; echo off > "$SRV/ts/funnel"; echo yes > "$SRV/ts/funnel-allowed"; echo 0 > "$SRV/curl-rc"
   local kv; for kv in "$@"; do echo "${kv#*=}" > "$SRV/ts/${kv%%=*}"; done; }
-step(){   # the make-reachable step as dash runs it: nobody to ask; $1 = the auth key in its environment ('' = none given)
+step(){   # the make-reachable step as selfprivacy runs it: nobody to ask; $1 = the auth key in its environment ('' = none given)
   OUT=$(TAILSCALE_AUTHKEY="$1" SP_APP_AT_END="${APP_END:-}" SP_NONINTERACTIVE=1 SP_TS_POLL=0 SP_REACH_TIMEOUT=1 SP_SETUP=usb-0d PATH="$T/local:$PATH" \
         bash "$HERE/add-cloudflare.sh" --key "$T/no-such-key" --ip 192.0.2.10 --setup usb-0d --method tailscale 2>&1); RC=$?; }
 nowhere(){ ! grep -qF -- "$1" "$SRV/ssh-argv" "$SRV/ts-argv" 2>/dev/null && ! grep -qF -- "$1" <<< "$OUT"; }
@@ -102,7 +102,7 @@ check "a server from an image without that service: stopped at once — install 
 echo "== 2. the key's question left blank"
 server; step ""
 [ "$RC" = 2 ] && grep -q 'not in your tailnet yet, and no Tailscale auth key was given' <<< "$OUT" && grep -q "makes the server's one-time key itself" <<< "$OUT"
-check "a server that has not joined: stopped at once — dash makes a NEW key when the step runs again" $? "rc=$RC"
+check "a server that has not joined: stopped at once — selfprivacy makes a NEW key when the step runs again" $? "rc=$RC"
 ! grep -q ' up ' "$SRV/ts-argv"; check "… nothing was tried on the server" $?
 server state=Running; step ""
 [ "$RC" = 0 ] && grep -q 'already on your tailnet' <<< "$OUT" && ! grep -q ' up ' "$SRV/ts-argv"; check "a server that is in the tailnet already: no key needed, none used" $? "rc=$RC"
@@ -111,16 +111,16 @@ server state=Running; step "$KEY_GOOD"
 
 echo "== 3. what stops the step, and what the next run needs"
 server; step "$KEY_SPENT"
-[ "$RC" = 1 ] && grep -q 'rejected by Tailscale' <<< "$OUT" && grep -q 'dash makes a NEW auth key for it' <<< "$OUT" && nowhere "$KEY_SPENT"
+[ "$RC" = 1 ] && grep -q 'rejected by Tailscale' <<< "$OUT" && grep -q 'selfprivacy makes a NEW auth key for it' <<< "$OUT" && nowhere "$KEY_SPENT"
 check "a key Tailscale rejects (used up, expired): a NEW key, the install is not repeated" $? "rc=$RC $(tail -2 <<< "$OUT")"
 [ ! -e "$SRV/fs/run/tailscale/sp-authkey" ]; check "… the rejected key's file is gone too" $?
 server; step "eyJ-not-a-tailscale-key"
 [ "$RC" = 2 ] && grep -q "isn't a Tailscale auth key" <<< "$OUT" && ! grep -q ' up ' "$SRV/ts-argv"; check "something that is no Tailscale key: not sent to the server" $? "rc=$RC"
 server name-given=selfprivacy-1; step "$KEY_GOOD"
-[ "$RC" = 3 ] && grep -q 'leftover-node collision' <<< "$OUT" && grep -q 'admin/machines' <<< "$OUT" && grep -q 'dash makes a NEW auth key for it (the one just used is spent' <<< "$OUT"
+[ "$RC" = 3 ] && grep -q 'leftover-node collision' <<< "$OUT" && grep -q 'admin/machines' <<< "$OUT" && grep -q 'selfprivacy makes a NEW auth key for it (the one just used is spent' <<< "$OUT"
 check "the name was taken (a machine left from an earlier install): delete them, then a NEW key" $? "rc=$RC $(tail -2 <<< "$OUT")"
 server funnel-allowed=no; step "$KEY_GOOD"
-[ "$RC" = 3 ] && grep -q 'https://login.tailscale.com/f/funnel?node=nTESTnodeCNTRL' <<< "$OUT" && grep -q "the server is in your tailnet: the key dash makes for that run goes unused" <<< "$OUT"
+[ "$RC" = 3 ] && grep -q 'https://login.tailscale.com/f/funnel?node=nTESTnodeCNTRL' <<< "$OUT" && grep -q "the server is in your tailnet: the key selfprivacy makes for that run goes unused" <<< "$OUT"
 check "Funnel never switched on for the tailnet: the one-click link, and the next run needs NO key" $? "rc=$RC $(tail -2 <<< "$OUT")"
 echo yes > "$SRV/ts/funnel-allowed"; step ""
 [ "$RC" = 0 ] && grep -q 'already on your tailnet' <<< "$OUT" && grep -q 'done (tailscale)' <<< "$OUT"; check "… that next run, the question left blank, finishes the route" $? "rc=$RC"
@@ -128,7 +128,7 @@ server funnel-after=2; step "$KEY_GOOD"
 [ "$RC" = 0 ] && grep -q 'done (tailscale)' <<< "$OUT" && ! grep -q 'switch Funnel ON' <<< "$OUT"
 check "Funnel's line reaches the server a moment after the API added it (req 202): looked at again, the step passes" $? "rc=$RC $(tail -2 <<< "$OUT")"
 server after-up=NeedsMachineAuth; step "$KEY_GOOD"
-[ "$RC" = 3 ] && grep -q 'waits for your approval' <<< "$OUT" && grep -q 'Needs approval' <<< "$OUT" && grep -q "the key dash makes for that run goes unused" <<< "$OUT"
+[ "$RC" = 3 ] && grep -q 'waits for your approval' <<< "$OUT" && grep -q 'Needs approval' <<< "$OUT" && grep -q "the key selfprivacy makes for that run goes unused" <<< "$OUT"
 check "a tailnet that wants every machine approved: said, with where to approve; the next run needs NO key" $? "rc=$RC $(tail -2 <<< "$OUT")"
 step ""
 [ "$RC" = 3 ] && grep -q 'waits for your approval' <<< "$OUT" && ! grep -q 'no Tailscale auth key was given' <<< "$OUT"; check "… run again before it is approved: the same, and no key asked for" $? "rc=$RC"
@@ -137,22 +137,22 @@ echo Running > "$SRV/ts/state"; step ""
 server; echo 7 > "$SRV/curl-rc"; step "$KEY_GOOD"
 [ "$RC" = 1 ] && grep -q 'not reachable from the internet yet' <<< "$OUT"; check "everything set, but the address does not answer from the internet yet: the step does not pass" $? "rc=$RC"
 
-echo "== 4. the app's commands (req 201): this computer's, then the phone's .apk — at the end of the run when dash runs the step"
+echo "== 4. the app's commands (req 201): this computer's, then the phone's .apk — at the end of the run when selfprivacy runs the step"
 H=selfprivacy.tail0000.ts.net
 server; step "$KEY_GOOD"
-A=$(grep -n -- "./dash app --domain $H --apex --token \"\$(ssh -i $T/no-such-key " <<< "$OUT" | cut -d: -f1)
-P=$(grep -n -- "./dash apk --domain $H --apex --token \"\$(ssh -i $T/no-such-key " <<< "$OUT" | cut -d: -f1)
+A=$(grep -n -- "./selfprivacy app --domain $H --apex --token \"\$(ssh -i $T/no-such-key " <<< "$OUT" | cut -d: -f1)
+P=$(grep -n -- "./selfprivacy apk --domain $H --apex --token \"\$(ssh -i $T/no-such-key " <<< "$OUT" | cut -d: -f1)
 [ "$RC" = 0 ] && [ -n "$A" ] && [ -n "$P" ] && [ "$A" -lt "$P" ]; check "run by hand: the step prints the app's command for this computer, then the .apk's — the token read over SSH" $? "app=$A apk=$P"
 ! grep -q 'not-a-real-token' <<< "$OUT"; check "… and never the token itself" $?
-! grep -q '^\[dash-app\]' <<< "$OUT"; check "… and no line meant for dash" $?
+! grep -q '^\[dash-app\]' <<< "$OUT"; check "… and no line meant for selfprivacy" $?
 APP_END=1; server; step "$KEY_GOOD"; APP_END=
 [ "$RC" = 0 ] && grep -qx "\[dash-app\] host=$H apex=1 ip=192.0.2.10 key=$T/no-such-key setup=usb-0d l3=report reach=tailscale net=https" <<< "$OUT"
-check "run by dash: one line for dash with the address, the server's IP and the key — dash says the commands at the very end" $? "$(grep 'dash-app' <<< "$OUT")"
-! grep -q -- './dash app --domain\|./dash apk --domain' <<< "$OUT"
+check "run by selfprivacy: one line for selfprivacy with the address, the server's IP and the key — selfprivacy says the commands at the very end" $? "$(grep 'dash-app' <<< "$OUT")"
+! grep -q -- './selfprivacy app --domain\|./selfprivacy apk --domain' <<< "$OUT"
 check "… and the step itself prints neither command" $?
-! grep -q 'Integration test' <<< "$OUT"; check "… nor the integration test's (req 217: in the line for dash — l3=report and the matrix row's flags — dash says it at the end)" $?
+! grep -q 'Integration test' <<< "$OUT"; check "… nor the integration test's (req 217: in the line for selfprivacy — l3=report and the matrix row's flags — selfprivacy says it at the end)" $?
 
-echo "== 5. req 217: in an install line (dash's run log, SP_RUN_LOG; its step number, SP_STEP) — the short version"
+echo "== 5. req 217: in an install line (selfprivacy's run log, SP_RUN_LOG; its step number, SP_STEP) — the short version"
 APP_END=1; server; SP_RUN_LOG=x SP_STEP=12 step "$KEY_GOOD"; APP_END=
 SCREEN=$(grep -v '^\[sp-detail\]' <<< "$OUT" | sed 's/\x1b\[[0-9;]*m//g')   # (without its colours)
 [ "$RC" = 0 ] && grep -qx "== 12. Verify $H is reachable from the internet (max 1 s) ==" <<< "$SCREEN" && grep -q "✓ check #1 (.*): https://$H is live" <<< "$SCREEN"
@@ -174,7 +174,7 @@ check "the server joined by itself: said, the public way in proven, no key used 
 ! grep -q 'tskey' "$SRV/ssh-argv"; check "… and nothing like a key went over SSH" $?
 server; joined state=rejected "why=Tailscale refused the key"; stick_step
 [ "$RC" = 1 ] && grep -q 'did not join your tailnet with the stick' <<< "$OUT" && grep -q 'Tailscale refused the key' <<< "$OUT" \
-  && grep -q -- './dash run reach.tailscale --on usb-0d --ip 192.0.2.10' <<< "$OUT" && ! grep -q ' up ' "$SRV/ts-argv" 2>/dev/null
+  && grep -q -- './selfprivacy run reach.tailscale --on usb-0d --ip 192.0.2.10' <<< "$OUT" && ! grep -q ' up ' "$SRV/ts-argv" 2>/dev/null
 check "the server could not join (the key refused): said why, and the line that joins it with a new key over SSH; nothing tried" $? "rc=$RC $(tail -3 <<< "$OUT")"
 server; joined state=joining; echo "$KEY_GOOD" > "$SRV/fs/etc/selfprivacy/tailscale-authkey"; stick_step
 [ "$RC" != 0 ] && grep -q "key is still on the server's disk" <<< "$OUT" && nowhere "$KEY_GOOD"

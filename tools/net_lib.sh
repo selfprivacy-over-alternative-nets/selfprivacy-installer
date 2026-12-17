@@ -30,13 +30,13 @@ reach_args(){
   esac
   case "$3" in *.duckdns.org) echo "--reach $r --name duckdns --net https";; *) echo "--reach $r --name buy --net https";; esac
 }
-# One-hostname tunnels (Tailscale Funnel, Cloudflare quick) serve the API at the apex only; `dash` has no
-# automated L3 over them yet (catalog reach_rows[].l3_wired) — use `./dash app … --apex` + `./dash report`.
+# One-hostname tunnels (Tailscale Funnel, Cloudflare quick) serve the API at the apex only; `selfprivacy` has no
+# automated L3 over them yet (catalog reach_rows[].l3_wired) — use `./selfprivacy app … --apex` + `./dash report`.
 # ngrok / pinggy / localtunnel have no setup-diagram view at all, so no matrix row either.
 reach_l3_wired(){ case "$1" in tailscale|ngrok|pinggy|localtunnel) return 1;; cloudflare) [ "$2" = 1 ];; *) return 0;; esac; }
 reach_in_diagram(){ case "$1" in ngrok|pinggy|localtunnel) return 1;; *) return 0;; esac; }
 
 # The text of a command that READS the box API token over SSH — printed in hints instead of the token itself,
-# so the secret never lands in a terminal transcript or a dash run log.   token_cmd <ssh-key> <box-ip>
+# so the secret never lands in a terminal transcript or a selfprivacy run log.   token_cmd <ssh-key> <box-ip>
 token_cmd(){ printf '"$(ssh -i %s -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@%s %s)"' \
   "$1" "$2" "\"python3 -c 'import json;print(json.load(open(\\\"/etc/selfprivacy/secrets.json\\\"))[\\\"api\\\"][\\\"token\\\"])'\""; }

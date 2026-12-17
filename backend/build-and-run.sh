@@ -35,7 +35,7 @@ VM_MEMORY=${SP_VM_MEMORY:-4096}
 VM_CPUS=2
 VM_DISK_SIZE=10240
 SSH_PORT=2222
-GITHUB_REPO="selfprivacy-over-alternative-nets/Manager-Ubuntu-SelfPrivacy-Over-alternative-nets"
+GITHUB_REPO="selfprivacy-over-alternative-nets/selfprivacy-installer"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"

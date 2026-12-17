@@ -10,14 +10,14 @@
 #                         the computer off stops it); a disk's serial number — that disk, the same way (a serial number
 #                         stays the same; a name like sda can be another disk at the next start); `ask`, or whenever the
 #                         stick cannot tell by itself (several disks, no disk with that number) — it waits for the disk's
-#                         name or serial number: from dash on your own computer, or typed on this computer's screen
+#                         name or serial number: from selfprivacy on your own computer, or typed on this computer's screen
 #   /sp/never-erase       the serial numbers of the disks of the computer that WROTE the stick: never offered, never erased —
 #                         a stick left in that computer cannot wipe it
 #   /sp/secrets           the names of the credentials the stick carries: CF_TUNNEL_TOKEN (the Cloudflare tunnel), WIFI_SSID +
-#                         WIFI_PSK (the wifi), API_TOKEN (the app's token, made by dash), TAILSCALE_AUTHKEY (the server's one-time
+#                         WIFI_PSK (the wifi), API_TOKEN (the app's token, made by selfprivacy), TAILSCALE_AUTHKEY (the server's one-time
 #                         key to join your tailnet), and for the backups to Backblaze B2: B2_BUCKET_ID, B2_BUCKET_NAME,
 #                         B2_SERVER_KEY_ID + B2_SERVER_KEY (a key for that bucket only), SP_BACKUP_MODE (new | attach) and
-#                         SP_BACKUP_SECRET (the backups' encryption key, which dash keeps in your KeePass database); DUCKDNS_TOKEN
+#                         SP_BACKUP_SECRET (the backups' encryption key, which selfprivacy keeps in your KeePass database); DUCKDNS_TOKEN
 #                         (Direct IPv6 + DuckDNS: the server keeps its name's AAAA record pointed at itself)
 #   /sp/tor               `on` — the server is an onion service too (the API and Nextcloud each at an onion address of its own);
 #                         `off` — https only (the install line's --no-tor). No file: on, as every stick before req 214 did.
@@ -29,13 +29,13 @@
 #
 # The install: partition the disk (UEFI: GPT with an EFI partition; BIOS: MBR), copy the configuration from the stick, add
 # the domain, the key and this machine's hardware, nixos-install /etc/nixos#default (upstream's config + nixos/sp-server.nix), put the
-# credentials in place (the Cloudflare tunnel then starts with the server; the wifi is joined; the app's API token is the one dash
+# credentials in place (the Cloudflare tunnel then starts with the server; the wifi is joined; the app's API token is the one selfprivacy
 # made; at its first start the server joins your tailnet with its one-time key and switches its backups on by itself — each key's
 # file deleted once used: nixos/sp-tailscale.nix, nixos/sp-backup.nix), restart into the server.
 #
 #   sp-install run             the install itself (the systemd service; root, and only in the live installer)
 #   sp-install console         what the screen shows: the disks, the countdown or the question, then the progress
-#   sp-install status          state=… detail=… domain=… firmware=… choice=…   (for dash, over SSH)
+#   sp-install status          state=… detail=… domain=… firmware=… choice=…   (for selfprivacy, over SSH)
 #   sp-install disks           the disks, as the screen shows them
 #   sp-install answer <disk>   choose the disk to erase (its name or its serial number), when it asks — checked: a wrong one
 #                              says why (exit 1)
@@ -51,13 +51,13 @@
 # minutes) → installed (it restarts) | failed. And pull-stick: the stick started again on the computer it has installed (its
 # firmware prefers the stick) — it restarts by itself, from its own disk, as soon as the stick is pulled out.
 #
-# The log (/run/sp-install/log, what `follow` gives; dev-dashboard req 216): a line "~ …" is a detail — dash keeps it in its run
+# The log (/run/sp-install/log, what `follow` gives; dev-dashboard req 216): a line "~ …" is a detail — selfprivacy keeps it in its run
 # log, the screens show it dim or not at all (nixos-install's own lines are such details) —, "## …" a heading, "== <state>: …" a
 # state, "-- n/6 …" a step, "[sp-progress] <percent> <done> <total> <what>" a count that is redrawn in place (the wait for the wifi).
 set -euo pipefail
 
 SP=${SP_STICK_DIR:-/iso/sp}                          # what the stick was given
-RUN=${SP_RUN_DIR:-/run/sp-install}                   # the state, for the screen and for dash
+RUN=${SP_RUN_DIR:-/run/sp-install}                   # the state, for the screen and for selfprivacy
 CONFIG_SRC=${SP_CONFIG_SRC:-/iso/selfprivacy-config}   # the backend flake, as the image carries it
 ATTR=${SP_CONFIG_ATTR:-default}   # backend/server/flake.nix: upstream's template names its one system `default` (req 207)
 SERVER_MODULES="sp-server.nix sp-install-key.nix sp-cloudflared.nix sp-tailscale.nix sp-tailscale-join.sh sp-backup.nix sp-backup-setup.py sp-duckdns.nix sp-duckdns.sh sp-wifi-prompt.nix sp-wifi-prompt.sh"   # → /etc/nixos/altnet/ (Tor: our selfprivacy-nixos-config fork's tor/tor.nix, req 214)
@@ -74,7 +74,7 @@ LIST_PAUSE=${SP_LIST_PAUSE:-3}                       # seconds between two looks
 
 state(){ local s=""; [ ! -f "$RUN/state" ] || read -r s < "$RUN/state" || true; printf '%s\n' "${s:-starting}"; }   # (bash alone: see nap)
 log(){ printf '%s\n' "$*" >> "$RUN/log"; printf '%s\n' "$*"; }
-note(){ log "~ $*"; }   # a detail: kept in the log, not on dash's screen
+note(){ log "~ $*"; }   # a detail: kept in the log, not on selfprivacy's screen
 set_state(){   # <state> <what it means, for a person> [quiet: its line in the log is a detail]
   printf '%s\n' "$2" > "$RUN/detail.tmp"; mv "$RUN/detail.tmp" "$RUN/detail"
   printf '%s\n' "$1" > "$RUN/state.tmp"; mv "$RUN/state.tmp" "$RUN/state"
@@ -86,7 +86,7 @@ set_state(){   # <state> <what it means, for a person> [quiet: its line in the l
 nap_open(){ local f; f="$RUN/nap.$$.$RANDOM"; mkfifo -m 600 "$f" 2>/dev/null && exec 7<>"$f"; rm -f "$f"; }
 nap(){ read -r -t "$1" -u 7 _ 2>/dev/null || { [ "$?" -gt 128 ] || sleep "$1"; }; }
 fail(){ set_state failed "$*"; exit 1; }
-# Started over the network (dev-dashboard's LAN-cable and wifi install lines; nixos/sp-netboot.nix) there is no stick: dash copies
+# Started over the network (dev-dashboard's LAN-cable and wifi install lines; nixos/sp-netboot.nix) there is no stick: selfprivacy copies
 # /sp over SSH and sends the credentials as the FILE $SP/block (in this computer's memory, root only) — what a stick carries after
 # its image. The words then name the installer and the install line, never a stick. (/iso/netboot: made at its start.)
 on_net(){ [ -e "${SP%/*}/netboot" ] || [ -f "$SP/block" ]; }
@@ -246,7 +246,7 @@ image_bytes(){   # <device>: how long the installer image on it is — from the 
 
 block_find(){   # → "<device> <MiB offset> <fresh|done>": the stick's block — the first MiB boundary after the image that starts with a mark
   local d dev iso start off head
-  if on_net; then   # (over the network: the file dash sent, read and marked the same way)
+  if on_net; then   # (over the network: the file selfprivacy sent, read and marked the same way)
     head=$(head -c 16 "$SP/block" 2>/dev/null | tr -d '\000' | head -1 || true)
     case "$head" in
       "$SECRETS_MAGIC") printf '%s 0 fresh\n' "$SP/block"; return 0 ;;
@@ -281,7 +281,7 @@ secrets_load(){   # the stick's block → SECRET_<name>: it must be THIS stick's
         printf -v "SECRET_$k" '%s' "$v" ;;
     esac
   done <<< "$text"
-  [ "$for" = "$fp" ] || fail "$(if on_net; then echo "the credentials dash sent belong to another install (not to this installer's key)"; else echo "what is written after the stick's image belongs to another install (not to this stick's key)"; fi) — $(again)"
+  [ "$for" = "$fp" ] || fail "$(if on_net; then echo "the credentials selfprivacy sent belong to another install (not to this installer's key)"; else echo "what is written after the stick's image belongs to another install (not to this stick's key)"; fi) — $(again)"
   want=$(tr '\n' ' ' < "$SP/secrets" 2>/dev/null || true)
   for k in $want; do
     n="SECRET_$k"; [ -n "${!n:-}" ] || fail "$(it) does not hold $k — $(again)"
@@ -342,7 +342,7 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
     if starts_with_server selfprivacy-cloudflared.service; then log "   ✓ the Cloudflare tunnel starts with the server"
     else log "   (that the Cloudflare tunnel starts with the server could not be looked at in the installed system)"; fi
   fi
-  if [ -n "${SECRET_API_TOKEN:-}" ]; then   # the app's token, made by dash: the API takes it into its token store at its first start
+  if [ -n "${SECRET_API_TOKEN:-}" ]; then   # the app's token, made by selfprivacy: the API takes it into its token store at its first start
     ( umask 077; printf '{"api":{"token":"%s"}}\n' "$SECRET_API_TOKEN" > "$MNT/etc/selfprivacy/secrets.json" )
     log "   ✓ the app's API token, made on your computer, is on the server's disk (only root reads it)"
   fi
@@ -393,7 +393,7 @@ stick_done(){   # the stick has done its install: its credentials are wiped off 
      && { blockdev --flushbufs "$BLOCK_DEV" 2>/dev/null || true; [ "$(block_find)" = "$BLOCK_DEV $BLOCK_OFF done" ]; }; then
     echo used > "$RUN/stick"
     if on_net; then
-      log "   ✓ the credentials dash sent are erased (they were in this computer's memory only)"
+      log "   ✓ the credentials selfprivacy sent are erased (they were in this computer's memory only)"
     else
       log "   ✓ the stick is marked as used"
       log "   ✓ the stick's credentials are erased"
@@ -401,7 +401,7 @@ stick_done(){   # the stick has done its install: its credentials are wiped off 
     fi
   else
     echo kept > "$RUN/stick"
-    if on_net; then log "   WARNING: the credentials dash sent could not be erased ($BLOCK_DEV): they are gone once this computer restarts"
+    if on_net; then log "   WARNING: the credentials selfprivacy sent could not be erased ($BLOCK_DEV): they are gone once this computer restarts"
     else log "   WARNING: the stick could not be written ($BLOCK_DEV): it still holds its credentials and would install again — erase it yourself before it lies around"; fi
   fi
 }
@@ -514,7 +514,7 @@ same_disk(){   # right before the erase the chosen disk is looked at once more: 
 }
 
 must(){   # <what it is, for a person> <command…>: a step of the erase that has to work. When it does not, what the command
-  local what=$1 out   # said goes into the log (the screen and dash show it), and the install stops there, saying which step
+  local what=$1 out   # said goes into the log (the screen and selfprivacy show it), and the install stops there, saying which step
   shift
   out=$("$@" 2>&1) || { [ -z "$out" ] || log "$out"; fail "$what did not work — the lines above say why"; }
 }
@@ -803,7 +803,7 @@ cmd_run(){
     fresh) ;;
     done) if on_net; then fail "this installer has done its install: it erases nothing any more. To install again, $(again)"; fi
           fail "this stick has done its install (on another computer — or this computer's disk was changed since): it erases nothing any more. To install again, write the stick again" ;;
-    *) if on_net; then fail "the installer was not given its credentials (dash sends them before the install starts): nothing is erased. To install, $(again)"; fi
+    *) if on_net; then fail "the installer was not given its credentials (selfprivacy sends them before the install starts): nothing is erased. To install, $(again)"; fi
        fail "this stick was not written completely (what dev-dashboard writes after the image is missing): nothing is erased. Write the stick again" ;;
   esac
   secrets_load
@@ -830,7 +830,7 @@ cmd_run(){
     esac
   fi
   if [ -z "$CHOSEN" ]; then
-    set_state choose "waiting for the disk to erase — its name or its serial number: answer dash on your own computer, or type it on this computer's screen"
+    set_state choose "waiting for the disk to erase — its name or its serial number: answer selfprivacy on your own computer, or type it on this computer's screen"
     i=0
     while [ ! -s "$RUN/choice" ]; do
       sleep 1; i=$((i + 1))
@@ -855,7 +855,7 @@ remove_stick(){
   if [ -z "$d" ] || [ "$(field TYPE "/dev/$d")" != disk ] || [ ! -e "$SYS/block/$d" ]; then
     if on_net; then set_state installed "SelfPrivacy for $DOMAIN is on $DISK — restarting from it"
     else set_state installed "SelfPrivacy for $DOMAIN is on $DISK — restarting from it (the stick can come out)"; fi
-    sleep 8; systemctl reboot; return 0   # (8 s: time for the screen and dash to read the last lines)
+    sleep 8; systemctl reboot; return 0   # (8 s: time for the screen and selfprivacy to read the last lines)
   fi
   nap_open
   set_state remove-stick "TAKE THE STICK OUT NOW — this computer then restarts by itself, from its own disk"
@@ -880,7 +880,7 @@ scr(){   # for the screen: the console's font has no long dash (it shows a block
   done
 }
 
-paint(){   # the installer's own lines in colour — on the screen only: the log stays plain (dash reads it, and colours it itself).
+paint(){   # the installer's own lines in colour — on the screen only: the log stays plain (selfprivacy reads it, and colours it itself).
   local l c bar=""   # Bash alone (it shows the last lines after the stick is out). The console's font has no ✓ and no long dash.
   if [ -z "$K_0" ]; then while IFS= read -r l; do printf '%s\n' "$l"; done; return 0; fi
   while IFS= read -r l; do
@@ -944,7 +944,7 @@ cmd_console(){   # the screen of the computer being installed
           shown=choose
           echo; scr < "$RUN/disks"; echo
           echo "${K_WARN}Type the name (or the serial number) of the disk to ERASE and put SelfPrivacy for $(read_domain 2>/dev/null || echo '?') on, then Enter.${K_0}"
-          echo "(Or answer on your own computer: dash asks the same there. Nothing is erased before an answer.)"
+          echo "(Or answer on your own computer: selfprivacy asks the same there. Nothing is erased before an answer.)"
           printf '> '
         fi
         if read -r -t 3 ans; then

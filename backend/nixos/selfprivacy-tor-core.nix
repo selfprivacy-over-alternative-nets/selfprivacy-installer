@@ -1,6 +1,6 @@
 # Minimal NixOS module for SelfPrivacy Tor backend.
 # Used by the Manager's nixosConfigurations AND exported as nixosModules.default
-# so the selfprivacy-tor-tests nixosTest can import it directly.
+# so the selfprivacy-tests nixosTest can import it directly.
 #
 # Provides:
 #   - selfprivacy-api + huey worker + redis

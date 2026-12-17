@@ -15,7 +15,7 @@ machine that is in it. So this look has two parts:
                        without the app (or logged out) it cannot be seen from here: the look says so, and where you see
                        each of the points yourself.
 The auth key is no part of this look. Tailscale tells whether a key is still good only when a machine joins with it, and
-that uses a one-time key up; dash checks the key's shape when you paste it (dash: ts_authkey).
+that uses a one-time key up; selfprivacy checks the key's shape when you paste it (selfprivacy: ts_authkey).
 It never prints, keeps or returns the tailnet's name, a machine's address or a key.
 
   python3 tools/ts_check.py --fresh      before an install: the server is not in the tailnet yet

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """check_backup — the install line's backup step (requirements.md req 205 + req 193): it only LOOKS. No secret goes over SSH.
 
-On a USB-stick install the stick carried the server's Backblaze key and the backups' encryption key (dash made it, or took an
+On a USB-stick install the stick carried the server's Backblaze key and the backups' encryption key (selfprivacy made it, or took an
 earlier server's, and keeps it in your KeePass database), and the server switched its backups on by itself at its first start
 (the backend's nixos/sp-backup.nix: selfprivacy-backup-setup). This step:
 
@@ -12,10 +12,10 @@ earlier server's, and keeps it in your KeePass database), and the server switche
      snapshot (the pass test of the backups, answers1 table B: "a snapshot appears in the Backblaze bucket")
 
   python3 tools/check_backup.py --key <SSH_KEY> --ip <BOX_LAN_IP>
-Its settings come from dash in the environment: DOMAIN, SP_BACKUP_MODE (new|attach), B2_BUCKET_ID, B2_BUCKET_NAME, B2_SERVER_KEY_ID,
+Its settings come from selfprivacy in the environment: DOMAIN, SP_BACKUP_MODE (new|attach), B2_BUCKET_ID, B2_BUCKET_NAME, B2_SERVER_KEY_ID,
 B2_SERVER_KEY (step 2 only: it never leaves this computer here). SP_B2_API: tools/b2_api.py's address (the test's stand-in);
 SP_BACKUP_SSH: the command that reaches the server (the test). Exit 0: the backups work; 1: they do not (it says why); 2: a
-setting is missing. A server whose switch-on failed: `./dash run backup.backblaze --on … --ip … --key … --keepass …` sets the
+setting is missing. A server whose switch-on failed: `./selfprivacy run backup.backblaze --on … --ip … --key … --keepass …` sets the
 backups up over SSH, with the same encryption key from your KeePass database.
 """
 import argparse, os, subprocess, sys, time
@@ -74,7 +74,7 @@ def main(argv=None):
         return 1
     if not got.get("state"):
         print(f"{R}✗{O} the server shows no sign of the backups' keys from the stick (no /var/lib/selfprivacy/backup-setup) — was the "
-              "stick written with --backup? Switch them on over SSH: ./dash run backup.backblaze …")
+              "stick written with --backup? Switch them on over SSH: ./selfprivacy run backup.backblaze …")
         return 1
     print(f"   the stick's file with the keys is gone from the server's disk ✓")
     if got["state"] != "ok":

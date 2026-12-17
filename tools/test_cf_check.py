@@ -4,9 +4,9 @@ the wire (against a small nameserver on this computer: every record kind it read
 server that stays silent), and every decision — on a pretend internet (the root, a registry, the domain's nameservers, three
 public resolvers, Cloudflare's edge) set up as each state of a real domain: everything in place, the three states of the domain
 this was built on (2026-12-08), each single thing that can be wrong at the registrar, at Cloudflare and in the tunnel's routes,
-before the install and after it. Then the wiring in dash: the look comes before any question, stops the run when something is
+before the install and after it. Then the wiring in selfprivacy: the look comes before any question, stops the run when something is
 to be put right, and lets it go on when it could not look. Writes nothing.
-  python3 tools/test_cf_check.py [./dash]"""
+  python3 tools/test_cf_check.py [./selfprivacy]"""
 import contextlib, importlib.machinery, importlib.util, io, json, os, socket, struct, sys, threading, types
 
 sys.dont_write_bytecode = True
@@ -487,17 +487,17 @@ def look_api(wd, **kw):
     found = c.judge(f, now=NOW, api=True, **kw)
     return f, found, c.verdict(found)
 f, found, v = look_api(World(names={n: ("missing",) for n in c.NAMES}))
-check("no route yet for the six names: a note that dash makes them next — nothing to put right by hand (exit 0)",
+check("no route yet for the six names: a note that selfprivacy makes them next — nothing to put right by hand (exit 0)",
       v == 0 and not lv(found, "bad") and has(found, "note", f"no route yet for {', '.join(c.NAMES)}", c.API_NEXT)
       and not any("Published application" in "\n".join(x["fix"]) for x in found), str(found))
 o = io.StringIO()
 c.render(found, "example.org", out=o, api=True)
-check("…and the closing line says the rest is dash's, through the API", "nothing to put right by hand — the rest is dash's, through Cloudflare's API, next." in o.getvalue(), o.getvalue())
+check("…and the closing line says the rest is selfprivacy's, through the API", "nothing to put right by hand — the rest is selfprivacy's, through Cloudflare's API, next." in o.getvalue(), o.getvalue())
 f, found, v = look_api(World(names={"api": ("plain", "203.0.113.7")}), )
-check("a record of an earlier provider in a name's way: a note that dash replaces it once you say yes (exit 0)",
+check("a record of an earlier provider in a name's way: a note that selfprivacy replaces it once you say yes (exit 0)",
       v == 0 and has(found, "note", "in the way", "once you say yes"), str(found))
 f, found, v = look_api(World(names=raw, edge_cert=True))
-check("names \"DNS only\": a note that dash sets them to Proxied (exit 0)", v == 0 and has(found, "note", "DNS only", "sets them to Proxied"), str(found))
+check("names \"DNS only\": a note that selfprivacy sets them to Proxied (exit 0)", v == 0 and has(found, "note", "DNS only", "sets them to Proxied"), str(found))
 f, found, v = look_api(World(names=raw, edge_cert=False))
 check("still Pending at Cloudflare: still a point to put right — no API makes a domain active (exit 1)", v == 1 and has(found, "bad", "Pending Nameserver Update"), str(found))
 f, found, v = look_api(World(ns=["ns1.registrar.example.", "ns2.registrar.example."], names={n: ("missing",) for n in c.NAMES}))
@@ -565,15 +565,15 @@ c.render(look(World(names=raw, edge_cert=False))[1], "example.org", out=o)
 check("one point, at Cloudflare: the registrar is said to be right, the count says where the point is, and no advice on the order",
       o.getvalue().rstrip().endswith("1 point to put right at Cloudflare.") and "everything at your registrar is right — nothing to do there." in o.getvalue()
       and "first one first" not in o.getvalue() and "top down" not in o.getvalue(), o.getvalue()[-300:])
-# req 216: under dash the screen is the short version, shown in two moments — the registrar before any question, Cloudflare after
-# the token's question (whose heading dash has shown) — and the whole of it in the run's log
+# req 216: under selfprivacy the screen is the short version, shown in two moments — the registrar before any question, Cloudflare after
+# the token's question (whose heading selfprivacy has shown) — and the whole of it in the run's log
 _good = look(World())[1]
 o = io.StringIO(); c.render(_good, "example.org", out=o, brief=True, screen="registrar"); t_r = o.getvalue()
 o = io.StringIO(); c.render(_good, "example.org", out=o, brief=True, screen="cloudflare"); t_c = o.getvalue()
-check("req 216, brief: before any question only the registrar's points, short (DNSSEC: off) — its heading is dash's, said before the look "
+check("req 216, brief: before any question only the registrar's points, short (DNSSEC: off) — its heading is selfprivacy's, said before the look "
       "began; Cloudflare's part, all right, not on the screen",
       "== Your registrar" not in t_r and "   ✓ DNSSEC: off" in t_r and "== Cloudflare" not in t_r and "everything at your registrar is right" not in t_r, t_r)
-check("… after the token's question only Cloudflare's points, short (each name proxied), without its heading (dash showed it) or the closing words",
+check("… after the token's question only Cloudflare's points, short (each name proxied), without its heading (selfprivacy showed it) or the closing words",
       "== Your registrar" not in t_c and "== Cloudflare" not in t_c and "proxied by Cloudflare" in t_c and "everything is in place" not in t_c
       and "nothing to put right by hand" not in t_c and len(t_c.splitlines()) <= 6, t_c)
 o = io.StringIO(); c.render(look(World(ds=[4711], names=old, world="SERVFAIL"))[1], "example.org", out=o, brief=True, screen="registrar")
@@ -615,17 +615,17 @@ try:
 finally:
     c.gather = orig
 
-# ── 5. the wiring in dash ────────────────────────────────────────────────────────────────────────────────────────────────
-dash_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "dash")
-loader = importlib.machinery.SourceFileLoader("dash", dash_path)
-d = importlib.util.module_from_spec(importlib.util.spec_from_loader("dash", loader))
+# ── 5. the wiring in selfprivacy ────────────────────────────────────────────────────────────────────────────────────────────────
+dash_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "selfprivacy")
+loader = importlib.machinery.SourceFileLoader("selfprivacy", dash_path)
+d = importlib.util.module_from_spec(importlib.util.spec_from_loader("selfprivacy", loader))
 loader.exec_module(d)
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
 import tempfile as _tf, atexit as _ax, shutil as _sh; d.RUN_LOGS = _tf.mkdtemp(prefix="dash-run-logs-"); _ax.register(_sh.rmtree, d.RUN_LOGS, True)   # (req 216: never the real run logs)
 if not hasattr(d, "cloudflare_first"):
-    check("dash looks at Cloudflare and the registrar before it asks (cloudflare_first)", False, "this dash has no cloudflare_first")
+    check("selfprivacy looks at Cloudflare and the registrar before it asks (cloudflare_first)", False, "this selfprivacy has no cloudflare_first")
 else:
-    print("== 5. dash: the look comes before any question")
+    print("== 5. selfprivacy: the look comes before any question")
     cat = d.load_catalog()
 
     def args(**kw):
@@ -644,7 +644,7 @@ else:
           "with --api: the names are made through Cloudflare's API right after (req 206)",
           d.cloudflare_first(args(), cat, run=run(0, seen), out=o.append) is True and len(seen) == 1 and seen[0][2:] == ["--domain", "example.org", "--api"]
           and seen[0][1].endswith("tools/cf_check.py") and os.path.isfile(seen[0][1]) and not o, str(seen) + str(o))
-    # req 216: in an install line (a run log open) dash says what it looks at BEFORE the look — which takes a few seconds
+    # req 216: in an install line (a run log open) selfprivacy says what it looks at BEFORE the look — which takes a few seconds
     import tempfile as _tf2
     _lp = _tf2.NamedTemporaryFile(suffix=".log", delete=False).name
     d.RUNLOG, said = d.RunLog(_lp), io.StringIO()
@@ -667,17 +667,17 @@ else:
           "line to run again, and the line that installs without the route",
           d.cloudflare_first(args(), cat, run=run(1, seen), out=o.append, argv=line) is False
           and "(looked at first: nothing asked, /dev/sdz not written, no disk erased)" in "\n".join(o)
-          and "  Once the ✗ above is done, run this same line again:\n    ./dash run install --to-usb /dev/sdz --domain example.org --wifi 'Home Wifi' --reach cloudflare --name=buy" in "\n".join(o)
+          and "  Once the ✗ above is done, run this same line again:\n    ./selfprivacy install --to-usb /dev/sdz --domain example.org --wifi 'Home Wifi' --reach cloudflare --name=buy" in "\n".join(o)
           and "top down" not in "\n".join(o) and "Put the points above right" not in "\n".join(o)
           and "without --reach cloudflare --name buy" in "\n".join(o)
-          and "    ./dash run install --to-usb /dev/sdz --domain example.org --wifi 'Home Wifi'\n" in "\n".join(o)
-          and "    ./dash run reach.cloudflare-buy --on usb-0a --ip <BOX_LAN_IP> --key <SSH_KEY> --env DOMAIN=example.org" in "\n".join(o), "\n".join(o))
+          and "    ./selfprivacy install --to-usb /dev/sdz --domain example.org --wifi 'Home Wifi'\n" in "\n".join(o)
+          and "    ./selfprivacy run reach.cloudflare-buy --on usb-0a --ip <BOX_LAN_IP> --key <SSH_KEY> --env DOMAIN=example.org" in "\n".join(o), "\n".join(o))
     seen, o = [], []
     reach_line = ["run", "reach.cloudflare-buy", "--on", "usb-0a", "--ip", "192.0.2.10", "--key", "/home/u/.ssh/sp_key", "--env", "DOMAIN=example.net"]
     check("… for the make-reachable step alone: nothing sent to the server, its very line to run again, no install line",
           d.cloudflare_first(args(to_usb=None, domain=None, reach=None, name=None, ids=["reach.cloudflare-buy"], env=["DOMAIN=example.net"]), cat, run=run(1, seen), out=o.append, argv=reach_line) is False
           and "(looked at first: nothing asked, nothing sent to the server)" in "\n".join(o)
-          and "run this same line again:\n    ./dash run reach.cloudflare-buy --on usb-0a --ip 192.0.2.10 --key /home/u/.ssh/sp_key --env DOMAIN=example.net" in "\n".join(o)
+          and "run this same line again:\n    ./selfprivacy run reach.cloudflare-buy --on usb-0a --ip 192.0.2.10 --key /home/u/.ssh/sp_key --env DOMAIN=example.net" in "\n".join(o)
           and "without --reach" not in "\n".join(o), "\n".join(o))
     seen, o = [], []
     check("set right but not visible everywhere yet (exit 2): the run goes on, and says what that means for its last step",
@@ -686,7 +686,7 @@ else:
     check("it could not look (exit 3): the run goes on, and says the settings are not verified",
           d.cloudflare_first(args(), cat, run=run(3, seen), out=o.append) is True and "not verified" in "\n".join(o), "\n".join(o))
     seen = []
-    check("the make-reachable step alone (./dash run reach.cloudflare-buy --env DOMAIN=…): the same look, with its domain",
+    check("the make-reachable step alone (./selfprivacy run reach.cloudflare-buy --env DOMAIN=…): the same look, with its domain",
           d.cloudflare_first(args(to_usb=None, domain=None, reach=None, name=None, ids=["reach.cloudflare-buy"], env=["DOMAIN=example.net"]), cat, run=run(0, seen), out=o.append) is True
           and seen and seen[0][2:] == ["--domain", "example.net", "--api"], str(seen))
     seen = []

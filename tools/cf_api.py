@@ -8,7 +8,7 @@ What stays by hand: the Cloudflare account, the domain at Cloudflare (bought the
 your registrar — tools/registrar_check.py looks at that), and ONE API token with three permissions: Cloudflare Tunnel · Edit (the
 account), DNS · Edit and Zone · Read (your one domain). req 211: `link` gives the address of Cloudflare's form with those three
 already chosen (Cloudflare's "template URL" for an ACCOUNT token: cfat_…); you choose your domain there and create it.
-dash asks that token hidden (or reads it from your KeePass database) and this tool does the rest with it, from this computer:
+selfprivacy asks that token hidden (or reads it from your KeePass database) and this tool does the rest with it, from this computer:
   look   reads: the token (accepted? until when?), the domain at Cloudflare (active, or still "Pending"?), the six names'
          records, and the tunnels that have to do with them (named for this domain by an earlier install, routing one of the
          names, or the one a name points at) — each with whether a server is connected to it right now
@@ -18,14 +18,14 @@ dash asks that token hidden (or reads it from your KeePass database) and this to
            point at is kept, so the server's token stays good
          · its six routes: api auth cloud git matrix meet .<domain> → https://localhost:443, certificate verification off (the
            server's own certificate is self-signed); routes the tunnel has for other names are kept
-         · the six DNS records: CNAME <name> → <tunnel id>.cfargotunnel.com, Proxied, with a comment that dash made it
+         · the six DNS records: CNAME <name> → <tunnel id>.cfargotunnel.com, Proxied, with a comment that selfprivacy made it
          · an earlier install's tunnel deleted (or, when it also routes names of yours that are not the server's, only the
            server's names taken out of it)
-         What would cut off a server that is connected right now, or delete a record or tunnel dash did not make (a record of
+         What would cut off a server that is connected right now, or delete a record or tunnel selfprivacy did not make (a record of
          an earlier provider in a name's way, a tunnel you made by hand), is done only once you say yes — ONE question that
          lists it all (SP_CF_REPLACE_OLD=yes|no where there is no terminal; no terminal and no answer = no). Any ✗ before the
          changes = nothing changed.
-  token  the token of the tunnel the six names point at, on stdout for dash — the stick carries it to the server (req 193)
+  token  the token of the tunnel the six names point at, on stdout for selfprivacy — the stick carries it to the server (req 193)
   link   the address of Cloudflare's token form, filled in (req 211) — no token needed for it
 
 The API token comes in the environment (CF_API_TOKEN), never on a command line. Nothing printed holds a token, the account's
@@ -52,7 +52,7 @@ API = "https://api.cloudflare.com/client/v4"
 NAMES = ["api", "auth", "cloud", "git", "matrix", "meet"]   # auth: Kanidm, where Nextcloud's users log in (req 207); = cf_check.NAMES
 SERVICE = "https://localhost:443"           # the server's nginx, on the same machine as its cloudflared (as the hand-made routes had it)
 CATCH_ALL = "http_status:404"               # Cloudflare wants a last rule without a hostname
-COMMENT = "SelfPrivacy server: made by dash (req 206)"
+COMMENT = "SelfPrivacy server: made by selfprivacy (req 206)"
 PREFIX = "selfprivacy"
 # the dashboard's pages, as Cloudflare's docs name them (read 2026-12-10); :account and :zone are filled in by the dashboard itself
 TOKENS_PAGE = "https://dash.cloudflare.com/profile/api-tokens"
@@ -126,7 +126,7 @@ def tunnel_name(domain, now):
 
 
 def is_ours(name, domain):
-    """A tunnel an install of dash made for this domain (selfprivacy-<domain>, with or without its date)."""
+    """A tunnel an install of selfprivacy made for this domain (selfprivacy-<domain>, with or without its date)."""
     return bool(re.fullmatch(re.escape(f"{PREFIX}-{slug(domain)}") + r"(-\d{8}-\d{4})?", name or ""))
 
 
@@ -144,7 +144,7 @@ def token_link(domain=None):
 
 def make_token(domain, what="Make one", then="then run the same line again and paste the new token (cfat_…)."):
     """The lines that say how to make the token (req 211): the filled-in form on a line of its own (a terminal makes it a link),
-    and the one choice left on it. dash prints them above its question too (`link --how`)."""
+    and the one choice left on it. selfprivacy prints them above its question too (`link --how`)."""
     return [f"{what} in Cloudflare's form — the three permissions are already chosen there (log in first if it asks):",
             f"  {token_link(domain)}",
             f"There: the policy with DNS · Edit and Zone · Read ▸ scope Specified Domains ▸ {domain} ▸ Review token ▸ Create token;",
@@ -320,7 +320,7 @@ def plan(f, fresh, names=NAMES):
                         + ("it is deleted, and that server loses its way in" if act == "delete" else
                            "the server's names leave it, and that server loses them"))
         elif act == "delete" and not t["ours"]:
-            asks.append(f"tunnel {t['name']} ({short(t['id'])}): not made by dash (by hand?), no server connected — it is deleted")
+            asks.append(f"tunnel {t['name']} ({short(t['id'])}): not made by selfprivacy (by hand?), no server connected — it is deleted")
     rec_del = {}
     for n in names:
         gone = []
@@ -330,7 +330,7 @@ def plan(f, fresh, names=NAMES):
                 continue      # a CNAME to a tunnel: changed in place to the server's tunnel
             gone.append(r)
             asks.append(f"record {n}.{d}  {r['type']} {r.get('content') or ''}".rstrip() + " — not the tunnel's: deleted"
-                        + (" (made by dash)" if (r.get("comment") or "") == COMMENT else ""))
+                        + (" (made by selfprivacy)" if (r.get("comment") or "") == COMMENT else ""))
         if gone:
             rec_del[n] = gone
     return {"target": target, "old": old, "records": rec_del, "asks": asks}
@@ -500,7 +500,7 @@ def setup(token, domain, fresh=False, names=NAMES, confirm=None, now=None):
                 call(token, "DELETE", f"/accounts/{acc}/cfd_tunnel/{ot['id']}/connections")
             st, j = call(token, "DELETE", f"/accounts/{acc}/cfd_tunnel/{ot['id']}")
             if ok(st, j) or st == 404:
-                what = f"tunnel {ot['name']} ({short(ot['id'])}) " + ("of an earlier install" if ot["ours"] else "(not made by dash)") + " deleted"
+                what = f"tunnel {ot['name']} ({short(ot['id'])}) " + ("of an earlier install" if ot["ours"] else "(not made by selfprivacy)") + " deleted"
                 add("set", what + (" — its server was cut off" if ot["live"] else ""), sh=what)
             else:
                 add("note", f"tunnel {ot['name']} ({short(ot['id'])}) could not be deleted ({why(st, j)}) — no name points at it any more; "
@@ -522,14 +522,14 @@ def verdict(findings):
 
 
 def render(findings, domain, color=False, out=None, brief=None):
-    """`brief` (req 216; default: when dash gave a run log): under dash's own Cloudflare heading, one short line per point; a
+    """`brief` (req 216; default: when selfprivacy gave a run log): under selfprivacy's own Cloudflare heading, one short line per point; a
     point to put right shows whole, with what to do."""
     brief = runlog.brief() if brief is None else brief
     c = {"ok": "\033[32m", "set": "\033[1;32m", "bad": "\033[1;31m", "note": "\033[90m", "b": "\033[1;36m", "0": "\033[0m"} if color else {}
     mark = {"ok": "✓", "set": "✓", "bad": "✗", "note": "·"}
     say = lambda t: runlog.say(t, out)
     title = f"\n{c.get('b', '')}== Cloudflare: {domain}'s tunnel and names, set up through its API =={c.get('0', '')}"
-    (runlog.keep if brief else say)(title)   # (in an install line dash has headed this part, above its question)
+    (runlog.keep if brief else say)(title)   # (in an install line selfprivacy has headed this part, above its question)
     for x in findings:
         whole = not brief or x["level"] == "bad"
         say(f"   {c.get(x['level'], '')}{mark[x['level']]} {x['text'] if whole else x.get('short') or x['text']}{c.get('0', '')}")
@@ -581,7 +581,7 @@ def main(argv=None):
         if name not in ("token", "link"):
             p.add_argument("--fresh", action="store_true", help="an install: a new tunnel for the server")
         if name == "link":
-            p.add_argument("--how", action="store_true", help="the lines dash prints above its question, the link among them")
+            p.add_argument("--how", action="store_true", help="the lines selfprivacy prints above its question, the link among them")
         if name == "look":
             p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

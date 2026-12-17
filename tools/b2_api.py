@@ -3,20 +3,20 @@
 
 Asked 2026-12-10: "prepare the backups to Backblaze (I do not yet have an account, prep everything so that when I give it /
 set it up, it works)". SelfPrivacy's API backs up with restic through rclone to a B2 bucket; its app asks for a Backblaze key,
-makes a private bucket and a key limited to that bucket, and hands the server only that limited key. dash does the same,
+makes a private bucket and a key limited to that bucket, and hands the server only that limited key. selfprivacy does the same,
 here, so nothing is typed into the app or on the server:
 
 What stays by hand: the Backblaze account (a browser — B2 has no sign-up API) and, once, its MASTER application key
 (secure.backblaze.com ▸ B2 Cloud Storage ▸ Application Keys ▸ Generate New Master Application Key: a keyID and an
-applicationKey). dash asks both hidden (or reads them from your KeePass database) and this tool does the rest with them:
+applicationKey). selfprivacy asks both hidden (or reads them from your KeePass database) and this tool does the rest with them:
   look   from this network: does Backblaze's API answer? (nothing is sent but a sign-in without a key)
   setup  the key accepted and able to make buckets and keys · the server's bucket found by the domain it is for (its bucket
          info `selfprivacy-domain`), or made: private, a name of its own (sp-<domain>-<8 hex digits>: bucket names are
          unique across all of Backblaze), hidden files deleted after 30 days (what the app sets) · whether it already holds
-         backups (restic's `config`, its `snapshots/`). Prints one JSON line on stdout for dash; the rest on stderr.
+         backups (restic's `config`, its `snapshots/`). Prints one JSON line on stdout for selfprivacy; the rest on stderr.
   mint   a key for the SERVER, limited to that one bucket, with the rights the app gives it (list, read and write files — not
          delete: a server that falls into the wrong hands can hide files, which Backblaze keeps 30 days, but not destroy
-         them). Printed on stdout for dash ({"keyId": …, "key": …}), which hands it to the server over SSH: the master key
+         them). Printed on stdout for selfprivacy ({"keyId": …, "key": …}), which hands it to the server over SSH: the master key
          never leaves this computer
   prune  deletes the keys made for that bucket before, all but the one named — they belong to a server that is gone
   drop   deletes one key by its ID (a key made by a run that did not finish)
@@ -111,7 +111,7 @@ class Account:
 def signin():
     kid, key = os.environ.get("B2_KEY_ID", "").strip(), os.environ.get("B2_APP_KEY", "").strip()
     if not kid or not key:
-        say("✗ no Backblaze key: B2_KEY_ID and B2_APP_KEY are read from the environment (dash asks them hidden)")
+        say("✗ no Backblaze key: B2_KEY_ID and B2_APP_KEY are read from the environment (selfprivacy asks them hidden)")
         return None
     try:
         return Account(kid, key)
@@ -176,7 +176,7 @@ def setup(args):
         return 1
     lacks = [f"{c} ({why})" for c, why in NEED.items() if c not in acc.caps]
     if lacks:
-        say(f"✗ this key may not: {', '.join(lacks)}. dash needs the MASTER application key ({KEYS_PAGE}")
+        say(f"✗ this key may not: {', '.join(lacks)}. selfprivacy needs the MASTER application key ({KEYS_PAGE}")
         say("  ▸ Generate New Master Application Key): a key you made with \"Add a New Application Key\" cannot make keys.")
         return 1
     found = find_buckets(acc, args.domain)
@@ -193,7 +193,7 @@ def setup(args):
             return 1
     else:
         if "writeBuckets" not in acc.caps:
-            say(f"✗ this key may not make buckets (writeBuckets) — dash needs the MASTER application key ({KEYS_PAGE}).")
+            say(f"✗ this key may not make buckets (writeBuckets) — selfprivacy needs the MASTER application key ({KEYS_PAGE}).")
             return 1
         for _ in range(3):
             name = bucket_name_for(args.domain)

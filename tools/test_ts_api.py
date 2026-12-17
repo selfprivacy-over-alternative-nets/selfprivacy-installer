@@ -4,7 +4,7 @@ its settings, MagicDNS, a policy file with comments, machines, keys) answers eve
 Shown: what a fresh tailnet lacks is set right (MagicDNS, HTTPS, Funnel's line — your own lines and comments kept, the change
 made only if the file is still the one read); a machine left from an earlier install is deleted only after a yes; a refused,
 powerless or nearly run-out token changes nothing; a policy that gives Funnel to some only is not widened; the one-time key is
-what dash needs; nothing printed holds the token, a key or the tailnet's name.
+what selfprivacy needs; nothing printed holds the token, a key or the tailnet's name.
 
     python3 tools/test_ts_api.py"""
 import contextlib, copy, datetime, http.server, io, json, os, socket, sys, threading
@@ -273,9 +273,9 @@ with contextlib.redirect_stderr(e), contextlib.redirect_stdout(io.StringIO()):
 check("Tailscale's API does not answer: exit 3, said", rc == 3 and "does not answer from here" in e.getvalue(), e.getvalue())
 os.environ["SP_TS_API"] = f"http://127.0.0.1:{srv.server_address[1]}/api/v2"
 
-print("== 9. dash's tailscale_setup with this very tool (subprocesses, no stand-in for it), then the key withdrawn at the end")
+print("== 9. selfprivacy's tailscale_setup with this very tool (subprocesses, no stand-in for it), then the key withdrawn at the end")
 import importlib.machinery, importlib.util, types
-dpath = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dash")
+dpath = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "selfprivacy")
 loader = importlib.machinery.SourceFileLoader("dash_under_test", dpath)
 d = importlib.util.module_from_spec(importlib.util.spec_from_loader("dash_under_test", loader)); loader.exec_module(d)
 # (the tool runs here as a subprocess, on the real clock — not on NOW: the stand-in's token must run out a day from today, not on a

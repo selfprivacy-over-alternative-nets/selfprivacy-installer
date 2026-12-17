@@ -475,7 +475,7 @@ check("… it says where it read this, what plays no part, and what only the reg
       "Read from the registry" in text and "behind your login" in text and "glue records" in text and "DynDNS" in text and "Automatic renewal" in text, text)
 check("… no colour codes when the output is not a terminal", "\033[" not in text, repr(text[:80]))
 rc, text = run(World(), "--domain", "example.org", env={"SP_COLOR": "1"})
-check("… colour when dash asks for it (SP_COLOR=1)", "\033[32m✓" in text and "\033[1;36m==" in text, repr(text[:120]))
+check("… colour when selfprivacy asks for it (SP_COLOR=1)", "\033[32m✓" in text and "\033[1;36m==" in text, repr(text[:120]))
 rc, text = run(World(db=db(ds=[4711]), reg_ds=[4711], res="SERVFAIL"), "--domain", "example.org")
 check("one point to put right: exit 1, '1 point to put right at your registrar.', each line of what to do under its ✗",
       rc == 1 and text.count("✗") == 1 and "1 point to put right at your registrar." in text and "\n       At your registrar switch DNSSEC off for example.org" in text, text)
@@ -486,7 +486,7 @@ check("set right, not everywhere yet: exit 2, 'nothing to do there but wait'", r
 rc, text = run(World(dead=True), "--domain", "example.org")
 check("it could not look: exit 3, and 'nothing is wrong by that alone'",
       rc == 3 and "== Your registrar: example.org could not be looked at ==" in text and "Nothing is wrong by that alone" in text, text)
-# req 216: under dash (SP_RUN_LOG) the screen is the short version — a line per point that is right; the rest only in the run's log
+# req 216: under selfprivacy (SP_RUN_LOG) the screen is the short version — a line per point that is right; the rest only in the run's log
 import tempfile as _tf
 _lf = _tf.NamedTemporaryFile("w+", suffix=".log", delete=False); _lf.close()
 os.environ["SP_RUN_LOG"] = _lf.name
@@ -496,7 +496,7 @@ try:
 finally:
     os.environ.pop("SP_RUN_LOG", None)
 log = open(_lf.name).read(); os.unlink(_lf.name)
-check("req 216, under dash: every point right → its short line (registered, DNSSEC: off …), the closing words and the note only in the run's log",
+check("req 216, under selfprivacy: every point right → its short line (registered, DNSSEC: off …), the closing words and the note only in the run's log",
       rc == 0 and "registered: example.org is active" in text and "DNSSEC: off" in text and "everything at your registrar is right" not in text
       and "Read from the registry" not in text and "everything at your registrar is right" in log and "Read from the registry" in log
       and "registered: example.org is active" in log, text)
