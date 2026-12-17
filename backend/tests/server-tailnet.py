@@ -141,6 +141,27 @@ with subtest("the API's links: a password reset at auth., Nextcloud's at cloud."
     print("the services' links:", urls)
     assert urls.get("nextcloud") == f"https://cloud.{DOMAIN}", urls
 
+with subtest("this server's own certificate is the system's: every service takes it (not only the API and Nextcloud)"):
+    # a plain curl checks the certificate against the system's CA file — auth.<domain> is this machine (/etc/hosts)
+    machine.succeed(f"curl --fail --silent --show-error --output /dev/null https://auth.{DOMAIN}/oauth2/openid/forgejo/.well-known/openid-configuration")
+    # … and every service NixOS defines is pointed at that file (systemd.globalEnvironment is put into each one's environment)
+    env = machine.succeed("systemctl show -p Environment --value forgejo.service").split()
+    print("Forgejo's environment:", env)
+    for v in ("SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"):
+        assert f"{v}=/etc/ssl/certs/ca-certificates.crt" in env, (v, env)
+
+with subtest("Git (Forgejo) at git.: it starts, its login goes to Kanidm at auth. and back to git., and Kanidm takes it"):
+    # Forgejo's start waits until Kanidm's OpenID page answers at auth.<domain> — over this server's own certificate (2026-12-18:
+    # on the first real server it waited for ever)
+    machine.wait_for_unit("forgejo.service", timeout=300)
+    code, where = redirect(funnel(f"git.{DOMAIN}", "/user/login"))
+    print("Forgejo's login:", code, where)
+    assert code in ("302", "303", "307") and where.startswith(f"https://auth.{DOMAIN}/ui/oauth2"), (code, where)
+    q = query_of(where)
+    assert q.get("client_id") == ["forgejo"] and (q.get("redirect_uri") or [""])[0].startswith(f"https://git.{DOMAIN}/user/oauth2/"), q
+    assert kanidm_takes(where), f"Kanidm refused Forgejo's login request: {where}"
+    assert "git" in machine.succeed("cat /etc/selfprivacy/tailscale-machines").split()
+
 with subtest("Tor beside it: Nextcloud's onion still answers"):
     status = json.loads(onion_answers("nextcloud", "/status.php"))
     assert status.get("installed") is True, status

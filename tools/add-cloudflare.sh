@@ -426,8 +426,9 @@ funnel_machines_live(){ local jr want on l st n code k
       case "$jr" in ""|*state=joining*|*sub=running*|*sub=start*) sleep 5 ;; *) break ;; esac
     done
   elif [ -n "$k" ]; then
-    msg "${Y}   the server's machines ${B}${k% }${X}${Y} are not in your tailnet yet: they need a key — run this step again through selfprivacy, which makes one:${X}"
-    msg "   ${GR}./selfprivacy run reach.tailscale --on ${SETUP:-<SETUP>} --ip $IP --key $KEY${X}"
+    msg "${Y}   the server's machines ${B}${k% }${X}${Y} are not in your tailnet yet: they need a key — run this step again through selfprivacy, which makes one${X}"
+    msg "${Y}   (--allow-dirty: after the app switched a service on, the server is no longer what was installed on it — the run is marked so):${X}"
+    msg "   ${GR}./selfprivacy run reach.tailscale --on ${SETUP:-<SETUP>} --ip $IP --key $KEY --env SP_TS_ON_STICK=1 --allow-dirty${X}"
   fi
   on=$(sed -n 's/^machines=//p' <<< "$jr" | head -1)
   for l in $want; do

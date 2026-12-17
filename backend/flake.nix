@@ -102,10 +102,10 @@
       };
 
       # The REAL server in a VM: upstream's configuration + nixos/sp-server.nix, with the given userdata.json.
-      serverCheck = { name, userdata, extraModule ? { }, script }:
+      serverCheck = { name, userdata, extraModule ? { }, script, modules ? [ "monitoring" "nextcloud" ] }:
         let
           parts = spServerParts {
-            inherit userdata;
+            inherit userdata modules;
             hardware = { };
             testVm = true;
           };
@@ -1019,11 +1019,17 @@ EOFLAKE
       # writes it after it joined the tailnet — each web address a machine of its own there (nixos/sp-tailscale.nix). A VM has
       # no tailnet: curl stands in for Funnel (TLS ended before nginx, the visitor's Host handed on to https://localhost:443, as
       # each machine's Funnel does). The machines named, the API at the app's address and at api., Kanidm, Nextcloud, both
-      # logins and Kanidm taking them, the reset link, the services' links, the LDAP base, Tor beside it.
+      # logins and Kanidm taking them, the reset link, the services' links, the LDAP base, Tor beside it; and Git (Forgejo)
+      # switched on, as the app does it: it starts — its start waits for Kanidm's OpenID page, over this server's own certificate
+      # (sp-server.nix: the system's CA file is this server's) — and its login goes to Kanidm and back to git.
       # `nix build .#checks.x86_64-linux.server-tailnet` (KVM, ~10 minutes).
       checks.x86_64-linux.server-tailnet = serverCheck {
         name = "selfprivacy-server-tailnet";
-        userdata = spExampleUserdata // { domain = "example-tailnet.ts.net"; };
+        userdata = spExampleUserdata // {
+          domain = "example-tailnet.ts.net";
+          modules = spExampleUserdata.modules // { gitea = { enable = true; location = "sda"; }; };
+        };
+        modules = [ "monitoring" "nextcloud" "gitea" ];
         extraModule = { pkgs, ... }: { environment.systemPackages = [ pkgs.openldap ]; };   # ldapsearch: Kanidm's LDAP base
         script = ./tests/server-tailnet.py;
       };

@@ -136,6 +136,29 @@ in
   systemd.services.selfprivacy-api-worker.environment.SSL_CERT_FILE = lib.mkForce "/var/lib/selfprivacy/ca-bundle.pem";
   services.nextcloud.settings.user_oidc."httpclient.allowselfsigned" = true;
 
+  # … and so does every other service: the services the app switches on log in at auth.<domain> too — Forgejo, Matrix (its
+  # logins, mas), Roundcube, Vikunja, HedgeDoc … —, and Forgejo's start waits until Kanidm's OpenID page answers there. Found on
+  # the first real server with Git switched on (2026-12-18): it waited for ever ("self-signed certificate in certificate chain").
+  # They are written in Go, Rust, Python, PHP and Node, and each reads its CAs elsewhere, so the system's CA file itself is this
+  # server's (/etc/ssl/certs/ca-certificates.crt and its two other names: OpenSSL, libcurl, PHP and Rust's native roots read
+  # it there), and every service NixOS defines is pointed at it (globalEnvironment goes into each one's environment; a unit's
+  # own value wins — the API's above): Go and the curl command through SSL_CERT_FILE, Python's certifi through
+  # NIX_SSL_CERT_FILE (else certifi takes the store's copy, without this CA), Node through NODE_EXTRA_CA_CERTS. The file is
+  # never missing: every activation (each start, each rebuild — before any service starts) puts the system's authorities in
+  # it when it is missing or empty; selfprivacy-ca-bundle above adds this server's CA once the ACME module made it.
+  environment.etc = lib.genAttrs [ "ssl/certs/ca-certificates.crt" "ssl/certs/ca-bundle.crt" "pki/tls/certs/ca-bundle.crt" ]
+    (_: { source = lib.mkForce "/var/lib/selfprivacy/ca-bundle.pem"; });
+  system.activationScripts.selfprivacy-ca-bundle = ''
+    ${pkgs.coreutils}/bin/install -d -m 755 /var/lib/selfprivacy
+    [ -s /var/lib/selfprivacy/ca-bundle.pem ] || ${pkgs.coreutils}/bin/install -m 644 ${config.security.pki.caBundle} /var/lib/selfprivacy/ca-bundle.pem
+  '';
+  systemd.globalEnvironment = {
+    SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+    NIX_SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+    NODE_EXTRA_CA_CERTS = "/etc/ssl/certs/ca-certificates.crt";
+  };
+  systemd.services.selfprivacy-ca-bundle.wantedBy = [ "multi-user.target" ];   # (also with no API service waiting for it)
+
   # ── The Tailscale route (sp-tailscale.nix): Funnel gives this server ONE name, <machine>.<tailnet>.ts.net, and hands nginx
   # that name (tailscale ipn/ipnlocal/serve.go: Out.Host = In.Host). Upstream's nginx answers only for its own names and
   # sends any other to its 404 server; the API answers for that one too, as before — the app connects there (dev-dashboard

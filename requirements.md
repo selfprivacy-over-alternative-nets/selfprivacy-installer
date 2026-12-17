@@ -2428,8 +2428,10 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       and writes how each went (`machine.<label>=on | needs-key | name-taken … | funnel-off …`) into
       /var/lib/selfprivacy/tailscale-join. A machine whose address is gone (its service switched off) is stopped.
     - **A service switched on later** gets its machine at that rebuild if a key is on the disk; else it needs one: the install
-      line's Tailscale step (`./selfprivacy run reach.tailscale --on <SETUP> --ip <IP> --key <SSH_KEY>`) puts the key selfprivacy
-      makes on the server and starts the join again, then checks each address from the internet (a line each).
+      line's Tailscale step (`./selfprivacy run reach.tailscale --on <SETUP> --ip <IP> --key <SSH_KEY> --env SP_TS_ON_STICK=1
+      --allow-dirty`) puts the key selfprivacy makes on the server and starts the join again, then checks each address from the
+      internet (a line each). (`--allow-dirty`: the app's rebuild made the server other than what was installed on it, and a step
+      against such a server is refused without it — req 212; its result is marked *server-changed*.)
     - **Before a fresh install** `tools/ts_api.py setup --fresh` offers to delete machines left from an earlier install named
       selfprivacy, api, auth or cloud (Tailscale would name the new ones auth-1 …, which their addresses would not reach).
     - **Not through Funnel:** mail (Funnel carries HTTPS only), and a Jitsi call's sound and picture (UDP): Jitsi's page loads,
@@ -2452,4 +2454,16 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
         <domain>*), so the install failed and the route after it was not run. On the Tailscale route it now checks the domain
         the server was built for, read in its `userdata.json` (a `….ts.net` name, or the step fails). Tried against that server:
         verified.
-      Not tried yet: a login in a browser to the end (a user's password), Git or Matrix switched on.
+    - **Git switched on, on that server (2026-12-18)** found one more, on every route (not Tailscale's alone): Forgejo never
+      started — its start waits until Kanidm's OpenID page answers at `auth.<domain>`, which is this server (`/etc/hosts`), and
+      refused nginx's certificate there, made by the ACME module's own CA (no DNS provider's token: sp-server.nix). Until then
+      only the API (`SSL_CERT_FILE`) and Nextcloud (`allowselfsigned`) were told to take it. Now the system's CA file is this
+      server's (`/etc/ssl/certs/ca-certificates.crt` and its two other names → `/var/lib/selfprivacy/ca-bundle.pem`: the system's
+      authorities, plus that CA once it is made; never missing — each activation fills it before any service starts), and every
+      service is pointed at it (`systemd.globalEnvironment`: `SSL_CERT_FILE` for Go and curl, `NIX_SSL_CERT_FILE` for Python's
+      certifi, `NODE_EXTRA_CA_CERTS` for Node) — for the services the app switches on later too: Matrix, Roundcube, Vikunja,
+      HedgeDoc … all log in at `auth.`. `server-tailnet` now switches Git on: Forgejo starts, its login goes to Kanidm and back
+      to `git.`, Kanidm takes it, a plain curl takes the certificate, a service has the three variables.
+      And the key for `git.`: the app's rebuild had made the server other than what was installed on it, so the Tailscale step
+      is refused without `--allow-dirty` (req 212) — the line above says so now.
+      Not tried yet: a login in a browser to the end (a user's password), Matrix switched on.
