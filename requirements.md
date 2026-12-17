@@ -2374,3 +2374,21 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       too (`selfprivacy install`, which writes into the tests' results).
     - **Not changed:** the recordings made before 2026-12-17 show `./dash run install …` being typed; they show the new line once
       they are made again (`cd selfprivacy-tests && ./dash record all`).
+
+## The Tailscale question's screen (2026-12-17)
+233. **The Tailscale API access token is asked in a section of its own, the Keys page on a line of its own.**
+    (Asked 2026-12-17, the install line's screen pasted: "Ensure there is a newline between the erase and tailscale bit (and a
+    new header). Give a deeplink to the page. … That url is not clickable. Put the hyperlink on a separate line so it stands
+    out.")
+    - **Its section.** After the drive's ERASE: a blank line and the heading `Configuring Tailscale for the server` (as Cloudflare's
+      question has `Configuring Cloudflare for the <domain> tunnel`); under it the KeePass line, what the token does, the link,
+      then the question.
+    - **The link.** `No token yet? Log in and make it at:`, then `https://console.tailscale.com/admin/settings/keys` on a line by
+      itself (with https://, so that a terminal makes it a link), then `▸ API access tokens ▸ Generate access token — 1 day is
+      enough; it starts with tskey-api-`. That page is the deepest link there is: Tailscale's docs (kb/1101 and kb/1085, read
+      2026-12-17) give the Keys page, and no address for the token form or its section. `tools/ts_api.py link --how` says it, as
+      `tools/cf_api.py link --how` says Cloudflare's; it needs no domain, so `./selfprivacy run reach.tailscale …` (no
+      `--domain`) shows it too.
+    - **Every Tailscale address on the screen starts with https://**: the refusals of a pasted auth key or API token, and the
+      hint to withdraw a key by hand.
+    - The long text, the link in it, goes to the run's log, as Cloudflare's does (req 216).

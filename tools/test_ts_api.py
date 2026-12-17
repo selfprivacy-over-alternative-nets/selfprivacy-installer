@@ -302,5 +302,14 @@ check("the old machine kept (no): the run stops before the stick, no key made", 
       and any("/dev/sdz not written" in x for x in said), str(said))
 os.environ.pop("SP_TS_DELETE_OLD", None)
 srv.shutdown()
+# req 233: where to make the token, before there is one — the Keys page on a line of its own (selfprivacy shows it above its question)
+os.environ.pop("TAILSCALE_API_TOKEN", None)
+o = io.StringIO()
+with contextlib.redirect_stdout(o):
+    rc = T.main(["link", "--how", "--domain", "selfprivacy.box"]), T.main(["link", "--how"]), T.main(["link"])
+lines = o.getvalue().splitlines()
+check("link --how needs no token and no domain: the Keys page on a line of its own, then where on it; link alone: the page",
+      rc == (0, 0, 0) and lines.count(f"  {T.KEYS_PAGE}") == 2 and lines[-1] == T.KEYS_PAGE and T.KEYS_PAGE.startswith("https://")
+      and sum("API access tokens ▸ Generate access token" in l for l in lines) == 2, o.getvalue())
 print(f"total problems: {bad}")
 sys.exit(1 if bad else 0)

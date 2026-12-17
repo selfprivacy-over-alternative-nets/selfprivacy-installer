@@ -846,7 +846,7 @@ def ts_authkey(v):
     words = re.findall(r"tskey-[^\s'\"=]*", v)
     if not words:
         return None, ("no tskey-… word in what you pasted — an auth key starts with tskey-auth- "
-                      "(login.tailscale.com/admin/settings/keys ▸ Generate auth key ▸ Generate key)")
+                      "(https://console.tailscale.com/admin/settings/keys ▸ Generate auth key ▸ Generate key)")
     v = words[-1]
     if not re.fullmatch(r"tskey(-[A-Za-z0-9]+)+", v):
         return None, "an auth key holds only letters, digits and dashes after tskey- (cut off, or something stuck to it, while copying?)"
@@ -869,7 +869,7 @@ def ts_apitoken(v):
     words = re.findall(r"tskey-[^\s'\"=:]*", v)   # (":" too: curl -u "<token>:")
     if not words:
         return None, ("no tskey-… word in what you pasted — an API access token starts with tskey-api- "
-                      "(console.tailscale.com/admin/settings/keys ▸ API access tokens ▸ Generate access token)")
+                      "(https://console.tailscale.com/admin/settings/keys ▸ API access tokens ▸ Generate access token)")
     v = words[-1]
     if not re.fullmatch(r"tskey(-[A-Za-z0-9]+)+", v):
         return None, "an API access token holds only letters, digits and dashes after tskey- (cut off, or something stuck to it, while copying?)"
@@ -1459,13 +1459,15 @@ class KeePass:
 
 def ask_link(a, env):
     """req 211: the lines above a question whose item names a `link` tool — where to make what is asked, the company's form already
-    filled in (tools/cf_api.py link --how: Cloudflare's token form with the three permissions chosen). The tool says them, so the
-    words are the ones its own fixes use; [] without a domain or when the tool says nothing (the question is asked all the same)."""
+    filled in (tools/cf_api.py link --how: Cloudflare's token form with the three permissions chosen; req 233: tools/ts_api.py link
+    --how, Tailscale's Keys page — its console has no address for the token form itself). The tool says them, so the
+    words are the ones its own fixes use; [] when the tool says nothing (the question is asked all the same) — cf_api's form is
+    for one domain, so it says nothing without one; ts_api's page is every server's (`./selfprivacy run reach.tailscale` has none)."""
     domain = _env_get(env, "DOMAIN")
-    if not a.get("link") or not domain:
+    if not a.get("link"):
         return []
     try:
-        r = subprocess.run([sys.executable, os.path.join(ENGINE_ROOT, a["link"]), "link", "--how", "--domain", domain],
+        r = subprocess.run([sys.executable, os.path.join(ENGINE_ROOT, a["link"]), "link", "--how"] + (["--domain", domain] if domain else []),
                            capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -1556,8 +1558,8 @@ def ask_secrets(entry, env, ask_secret=None, isatty=None, kp=None, fresh=False):
                 (detail if a.get("say") else print)(f"     {a['why']}")
             how = ask_link(a, out)
             url = next((w for line in how for w in line.split() if w.startswith("https://")), None) if a.get("say") else None
-            if url:
-                print(f"\n{a.get('link_say', 'Make it here:')}\n{url}\n")
+            if url:   # req 233: the link on a line of its own, so the terminal makes it one; `link_then` says where on that page
+                print(f"\n{a.get('link_say', 'Make it here:')}\n{url}" + (f"\n{a['link_then']}" if a.get("link_then") else "") + "\n")
             for line in how:
                 (detail if url else print)(f"     {line}")
             if may_skip:
@@ -2734,7 +2736,7 @@ def ts_drop_minted(run=None, out=None):
             [sys.executable, os.path.join(ENGINE_ROOT, "tools/ts_api.py"), "drop", kid], dict(os.environ, TAILSCALE_API_TOKEN=token))
         out(f"{GREY}  the server's one-time Tailscale auth key: withdrawn ✓{OFF}" if rc == 0 else
             f"{AMBER}  the server's one-time Tailscale auth key could not be withdrawn — it runs out by itself within 6 hours "
-            f"(or withdraw it: console.tailscale.com/admin/settings/keys){OFF}")
+            f"(or withdraw it at https://console.tailscale.com/admin/settings/keys ){OFF}")
 
 
 def tailscale_setup(args, entry, env, fresh, run=None, mint=None, out=None, argv=None):

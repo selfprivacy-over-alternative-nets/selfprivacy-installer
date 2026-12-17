@@ -24,6 +24,7 @@ the tailnet's name or a machine's address: a machine is named by its first label
   TAILSCALE_API_TOKEN=… python3 tools/ts_api.py setup [--fresh]
   TAILSCALE_API_TOKEN=… python3 tools/ts_api.py mint
   TAILSCALE_API_TOKEN=… python3 tools/ts_api.py drop <key id>
+  python3 tools/ts_api.py link [--how]          where to make the token (req 233: selfprivacy prints it above its question)
 
 Exit: 0 everything is set (setup: after what it set right) · 1 something only you can put right (it says where and what) ·
 3 Tailscale's API could not be reached from here (it says how far it got).
@@ -402,6 +403,15 @@ def drop(token, kid):
     return (True, None) if st in (200, 204, 404) else (False, _why(st, text))
 
 
+def token_how():
+    """req 233: the lines that say where to make the token — selfprivacy prints them above its question (`link --how`; on the screen
+    the Keys page only, on a line of its own so that the terminal makes it a link). Tailscale's console has no address for the
+    token form itself: the page, then where on it."""
+    return ["No token yet? Make it on Tailscale's Keys page (log in first if it asks):",
+            f"  {KEYS_PAGE}",
+            "There: API access tokens ▸ Generate access token — 1 day is enough; copy it (shown once) and paste it below (tskey-api-…)."]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Your tailnet set up for the server through Tailscale's API (req 202).")
     sub = ap.add_subparsers(dest="what", required=True)
@@ -413,7 +423,13 @@ def main(argv=None):
             p.add_argument("--json", action="store_true")
     sub.add_parser("mint")
     p = sub.add_parser("drop"); p.add_argument("id")
+    p = sub.add_parser("link")
+    p.add_argument("--how", action="store_true", help="the lines selfprivacy prints above its question, the link among them")
+    p.add_argument("--domain", help="(not used: one Keys page for every server — selfprivacy passes it to every link tool)")
     a = ap.parse_args(argv)
+    if a.what == "link":   # (req 233: before there is a token)
+        print("\n".join(token_how()) if a.how else KEYS_PAGE)
+        return 0
     token = os.environ.get("TAILSCALE_API_TOKEN") or ""
     if not token_id(token):
         print("ts_api: TAILSCALE_API_TOKEN holds no API access token (tskey-api-…) — it is given in the environment, never on a command line",

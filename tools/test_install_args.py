@@ -813,6 +813,20 @@ check("a wrong paste re-asks (an auth key pasted: selfprivacy makes that one now
       and "selfprivacy makes the server's auth key itself" in out.getvalue(), out.getvalue())
 check("…the terminal shows its length, never the token; before the question: what it does", TOK not in out.getvalue() and "a1B2c3D4" not in out.getvalue()
       and f"{len(TOK)} characters" in out.getvalue() and "Your Tailscale API access token" in out.getvalue(), out.getvalue())
+# req 233 (asked 2026-12-17: "a newline between the erase and tailscale bit (and a new header)", "That url is not clickable. Put
+# the hyperlink on a separate line so it stands out."): its own section, the Keys page on a line of its own — with a domain (the
+# install line) and without (the step on its own) — and no address on the screen a terminal cannot open (no https://)
+import re
+for env0 in (["KEY=/k", "DOMAIN=selfprivacy.box"], ["KEY=/k"]):
+    seen = []
+    o = io.StringIO()
+    with contextlib.redirect_stdout(o):
+        d.ask_secrets(TSE, list(env0), ask_secret=lambda p: (seen.append(o.getvalue()), TOK)[1], isatty=True, fresh=True)
+    before = seen[0] if seen else ""
+    check(f"req 233 ({'DOMAIN' if len(env0) > 1 else 'no DOMAIN'}): the question has its own section, after a blank line; the Keys page "
+          "on a line of its own, where on it under it", "\n\n" in before.split("Configuring Tailscale for the server")[0][-12:]
+          and "\nhttps://console.tailscale.com/admin/settings/keys\n▸ API access tokens ▸ Generate access token" in before
+          and not re.search(r"(?<!https://)console\.tailscale\.com", before), before)
 with contextlib.redirect_stdout(io.StringIO()):
     check("a blank answer aborts — on an install and for the step on its own; no terminal → refused",
           d.ask_secrets(TSE, [], ask_secret=lambda p: "", isatty=True, fresh=True) is None and d.ask_secrets(TSE, [], ask_secret=lambda p: "", isatty=True) is None
