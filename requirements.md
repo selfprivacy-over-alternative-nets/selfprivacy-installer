@@ -1510,7 +1510,8 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
        `network_explanations.md`). With the API token (req 206) the install line makes all six itself; a tunnel made before has
        five, and the install line's look says `auth` is missing.
      - **The Tailscale route** keeps working: Funnel gives ONE name and hands nginx that name; upstream's nginx sends unknown names
-       to a 404 server, so the API's vhost also answers for `*.ts.net`. Nextcloud and Kanidm are not reached from outside there.
+       to a 404 server, so the API's vhost also answers for `*.ts.net`. Nextcloud and Kanidm are not reached from outside there
+       (until req 234: on a stick install each is a machine of its own in your tailnet).
      - **Nothing goes to SelfPrivacy's own machines because of a setting of ours**: the server's binary cache is cache.nixos.org only
        (upstream's `cache.selfprivacy.org` forced out), and the image carries the sources the server's `flake.lock` names (the same
        store paths as the backend's inputs — `checks.server-pins` compares revisions and content hashes), so `nixos-install` fetches
@@ -2396,3 +2397,48 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
     - **Every Tailscale address on the screen starts with https://**: the refusals of a pasted auth key or API token, and the
       hint to withdraw a key by hand.
     - The long text, the link in it, goes to the run's log, as Cloudflare's does (req 216).
+
+## Every web address on the Tailscale route (2026-12-17)
+234. **On Tailscale the server takes your tailnet's domain, and each of its web addresses is a machine of its own there.**
+    (Asked 2026-12-17: "https://<the server's name>.ts.net/login/ Loads but when I click login it doesnt load at …/login/oauth
+    … when I request password reset: https://auth.<domain>/ui/reset?token=… It doesnt load"; then "why are there no ports left
+    for git matrtix and jitsi?", and "make sure it is compeletely done, also the support for git matrix etc. Use your best guess
+    to make it work. (Keep this change for tailscale as a clear separate functionality as I feel like you are making a lot of
+    changes to the upstream repo which increases the size of the pull request, which is undesirable.")")
+    - **Why it did not load.** Funnel gives a machine ONE name, `<machine>.<tailnet>.ts.net`, and only the API was behind it
+      (`selfprivacy.<tailnet>.ts.net`). The server's other addresses — `auth.<domain>` (Kanidm: the logins, the reset links),
+      `cloud.<domain>` (Nextcloud) … — existed only on the server: its domain was a made-up one.
+    - **First tried, and dropped:** that one name's three Funnel ports (443 the API, 8443 Kanidm, 10000 Nextcloud). It needed
+      changes in our API and nixos-config forks (the links, the LDAP base), and left Git, Matrix and every other service out —
+      each needs an address of its own. Never pushed.
+    - **The server takes your tailnet's domain.** The live installer joins the tailnet with the stick's key as `selfprivacy`
+      (`installer/sp-install.sh`: tailscaled in userspace, in RAM), reads `selfprivacy.<tailnet>.ts.net`, and writes
+      `"domain": "<tailnet>.ts.net"` into userdata.json — before the first start, as Kanidm keeps its domain for good. Tailscale's
+      state goes onto the server's disk: the installed server is that machine.
+    - **Each web address is a machine of its own** (`backend/nixos/sp-tailscale.nix`): for each nginx virtual host
+      `<label>.<tailnet>.ts.net` — whatever service made it, at the install or when the app switches a service on — a tailscaled
+      of its own on the server (`selfprivacy-tailscaled@<label>`), joined as `<label>`, Funnel on its 443 to the server's nginx,
+      which knows the name. At the install: api, auth, cloud; Git adds git; Matrix synapse, element and mas. Upstream's names,
+      links, logins and LDAP base are then right as they are: **nothing in the API or nixos-config forks changes**. Two lines of
+      ours: Kanidm also takes the API's login coming back to the app's address (`selfprivacy.<tailnet>.ts.net/login`), and the
+      server reaches its own addresses on itself (/etc/hosts).
+    - **The key.** selfprivacy's auth key (`tools/ts_api.py mint`: pre-approved, valid 6 hours, withdrawn when the run ends) is now
+      reusable: the server joins with it, then its machines. The installer puts it on the server's disk for root only; the
+      server's `selfprivacy-tailscale-join` joins the machines at its first start, switches Funnel on for each, deletes the key,
+      and writes how each went (`machine.<label>=on | needs-key | name-taken … | funnel-off …`) into
+      /var/lib/selfprivacy/tailscale-join. A machine whose address is gone (its service switched off) is stopped.
+    - **A service switched on later** gets its machine at that rebuild if a key is on the disk; else it needs one: the install
+      line's Tailscale step (`./selfprivacy run reach.tailscale --on <SETUP> --ip <IP> --key <SSH_KEY>`) puts the key selfprivacy
+      makes on the server and starts the join again, then checks each address from the internet (a line each).
+    - **Before a fresh install** `tools/ts_api.py setup --fresh` offers to delete machines left from an earlier install named
+      selfprivacy, api, auth or cloud (Tailscale would name the new ones auth-1 …, which their addresses would not reach).
+    - **Not through Funnel:** mail (Funnel carries HTTPS only), and a Jitsi call's sound and picture (UDP): Jitsi's page loads,
+      a call does not connect from outside. Matrix works for its apps at `https://synapse.<tailnet>.ts.net`; servers elsewhere
+      cannot reach it (federation looks at `<tailnet>.ts.net` itself, which is no machine).
+    - **Where the server was not installed from a stick** (`--method tailscale` over SSH) its domain is not the tailnet's: the app
+      only, as before; the step says so.
+    - Checked: `nix build .#checks.x86_64-linux.server-tailnet` (a VM on a made-up `example-tailnet.ts.net`, curl standing in for
+      Funnel: the machines named, the API at the app's address and at api., Kanidm, Nextcloud, the three login requests and
+      Kanidm taking them (and no other way back), the reset link and page, Nextcloud's link, the LDAP base, Tor beside it);
+      `checks.tailnet-machines` (Git and Matrix switched on: git, synapse, element, mas named); `backend/tests/tailscale_join.sh`
+      (the server's join, with stand-ins for tailscale and systemctl). Not tried yet: a real stick install, a login in a browser.

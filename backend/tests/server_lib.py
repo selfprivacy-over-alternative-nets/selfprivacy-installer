@@ -3,13 +3,16 @@ import json
 import re
 
 
+API_HOST = "api.example.org"   # the API's address in the test's userdata.json (the Tailscale test's is on its tailnet's domain)
+
+
 def graphql(query: str) -> dict:
     token = machine.succeed("jq -r .api.token /etc/selfprivacy/secrets.json").strip()
     body = json.dumps({"query": query}).replace("'", "'\\''")
     answer = json.loads(machine.succeed(
         "curl --fail --silent --show-error --insecure "
         f"--header 'Authorization: Bearer {token}' --header 'Content-Type: application/json' "
-        f"--data '{body}' https://api.example.org/graphql"))
+        f"--data '{body}' https://{API_HOST}/graphql"))
     assert "errors" not in answer, answer
     return answer["data"]
 

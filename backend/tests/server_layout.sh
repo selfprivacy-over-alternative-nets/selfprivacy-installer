@@ -98,11 +98,12 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
   [ "$(get tailscale)" = /etc/selfprivacy/tailscale ] && [ "$(get cloudflared)" = /etc/selfprivacy/cloudflared.env ] \
     && ok "the Tailscale and Cloudflare services wait for their files" || bad "route services: $(get tailscale) $(get cloudflared)"
   # dev-dashboard req 193: every credential on the stick — the server joins its tailnet and switches its backups on by itself at
-  # its first start, each when the installer left the stick's file for it (and the program from altnet/ is in the system)
-  [ "$(get tsjoin)" = /etc/selfprivacy/tailscale-authkey ] && [ "$(get b2setup)" = /etc/selfprivacy/backup-setup.env ] \
+  # its first start, each when the installer left the stick's file for it (and the program from altnet/ is in the system). The
+  # Tailscale join runs at every start of a server on that route (req 234: it starts each web address's machine, Funnel on)
+  [ "$(get tsjoin)" = /etc/selfprivacy/tailscale ] && [ "$(get b2setup)" = /etc/selfprivacy/backup-setup.env ] \
     && [ "$(get tsjoinwant)" = '["multi-user.target"]' ] && [ "$(get b2setupwant)" = '["multi-user.target"]' ] \
     && case "$(get tsjoinexec) $(get b2setupexec)" in *sp-tailscale-join.sh*sp-backup-setup.py*) true ;; *) false ;; esac \
-    && ok "first start: the Tailscale join and the backups' switch-on wait for the stick's files (req 193)" \
+    && ok "the Tailscale join (every start, on that route) and the backups' switch-on (the stick's file) wait for their files (req 193, 234)" \
     || bad "first-start services: $(get tsjoin) $(get b2setup) $(get tsjoinwant) $(get b2setupwant) $(get tsjoinexec) $(get b2setupexec)"
   [ "$(get duck)" = /etc/selfprivacy/duckdns.env ] && case "$(get duckexec)" in *sp-duckdns.sh*) true ;; *) false ;; esac \
     && ok "the DuckDNS updater runs when the stick left its token (req 193), as a service of the system" \

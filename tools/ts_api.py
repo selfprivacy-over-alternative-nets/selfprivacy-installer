@@ -11,10 +11,12 @@ that token hidden (or reads it from your KeePass database) and this tool does th
   setup  the look, then sets right what is not: MagicDNS on · HTTPS certificates on (your machine names go into the public
          certificate log, as every HTTPS certificate's do) · the policy file's line that lets your machines use Funnel (what
          the admin console's "Add Funnel to policy" adds; your own lines and comments are kept, and the change is made only
-         if the file is still the one read) · and, before a fresh install, a machine left from an earlier install deleted —
-         only once you say yes (else Tailscale would name the new server selfprivacy-1)
-  mint   a ONE-TIME auth key for the server (pre-approved, valid KEY_HOURS hours), printed on stdout for selfprivacy, which hands it
-         to the server over SSH — the token itself never leaves this computer
+         if the file is still the one read) · and, before a fresh install, machines left from an earlier install deleted —
+         only once you say yes (else Tailscale would name the new ones selfprivacy-1, auth-1 …: the server's name and those of
+         its web addresses' machines, req 234)
+  mint   the server's auth key (pre-approved, valid KEY_HOURS hours; reusable: the server joins with it, then a machine for each
+         of its web addresses — api, auth, cloud …, req 234), printed on stdout for selfprivacy, which hands it to the server
+         (the stick, or SSH) — the token itself never leaves this computer
   drop   withdraws an auth key by its id (selfprivacy, at the end of the run: a key left unused is no key at all)
 
 The token comes in the environment (TAILSCALE_API_TOKEN), never on a command line. Nothing printed holds the token, a key,
@@ -35,7 +37,10 @@ import argparse, datetime, json, os, re, sys, urllib.error, urllib.request
 
 API = "https://api.tailscale.com/api/v2"
 MACHINE = "selfprivacy"                    # the name the server asks Tailscale for (tools/add-cloudflare.sh)
-KEY_HOURS = 6                              # the server's one-time key: a stick install takes 20-50 minutes, plus your walk to the server
+# req 234: the machines of the server's web addresses at the install (backend nixos/sp-tailscale.nix: one per nginx virtual host
+# <label>.<tailnet>.ts.net) — the API, the logins (Kanidm), Nextcloud; a service switched on later adds its own
+ADDRESS_MACHINES = ("api", "auth", "cloud")
+KEY_HOURS = 6                              # the server's key: a stick install takes 20-50 minutes, plus your walk to the server
 MIN_TOKEN_HOURS = 2                        # a token that runs out sooner cannot see a stick install through
 # Tailscale's admin console, its pages as Tailscale's docs name them (read 2026-12-09). A change at the site is a change here.
 KEYS_PAGE = "https://console.tailscale.com/admin/settings/keys"
@@ -224,7 +229,7 @@ def look(token, machine=MACHINE):
     else:
         f["policy_why"] = _why(st, text)
     st, text, _ = call(token, "GET", "/tailnet/-/devices")
-    like = re.compile(re.escape(machine) + r"(-\d+)?")
+    like = re.compile("(" + "|".join(re.escape(m) for m in (machine,) + ADDRESS_MACHINES) + r")(-\d+)?")
     f["machines"] = None
     if st == 200:
         devs = (_json(text) or {}).get("devices") or []
@@ -298,8 +303,8 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
     else:
         st, text, _ = call(token, "PATCH", "/tailnet/-/settings", {"httpsEnabled": True})
         if st == 200 and (_json(text) or {}).get("httpsEnabled") is True:
-            add("set", "HTTPS certificates switched on — the server's name (selfprivacy.<your tailnet>.ts.net) will be in the public "
-                "certificate log, as every HTTPS certificate's name is")
+            add("set", "HTTPS certificates switched on — the server's names (selfprivacy.<your tailnet>.ts.net, and those of its web "
+                "addresses: auth., cloud. …) will be in the public certificate log, as every HTTPS certificate's name is")
         else:
             add("bad", f"HTTPS certificates could not be switched on ({_why(st, text)})",
                 f"Switch them on:  {DNS_PAGE}  ▸ under HTTPS Certificates: Enable HTTPS")
@@ -337,9 +342,9 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
     if named is None:
         add("bad", f"the tailnet's machines could not be listed ({f.get('machines_why')})", f"Look at them:  {MACHINES_PAGE}")
     elif named and fresh:
-        print(f"\n   Your tailnet already holds {'a machine' if len(named) == 1 else str(len(named)) + ' machines'} named like the server: "
-              + ", ".join(say(m) for m in named) + ".")
-        print(f"   Left in, Tailscale would name the new server {machine}-1 (and the run would stop at its last step).")
+        print(f"\n   Your tailnet already holds {'a machine' if len(named) == 1 else str(len(named)) + ' machines'} named like the server "
+              f"or its web addresses ({', '.join((machine,) + ADDRESS_MACHINES)}): " + ", ".join(say(m) for m in named) + ".")
+        print(f"   Left in, Tailscale would give the new ones other names ({machine}-1, auth-1 …), and their addresses would not reach them.")
         if any(m["online"] for m in named):
             print("   One of them is ONLINE: an earlier install that is still switched on — deleting it takes it off your tailnet.")
         if confirm(f"   ▸ delete {'it' if len(named) == 1 else 'them all'} from your tailnet now? [y/N] "):
@@ -351,14 +356,14 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
                 else:
                     add("bad", f"{m['name']} could not be deleted ({_why(st, text)})", f"Delete it (its ⋯ menu ▸ Remove):  {MACHINES_PAGE}")
             if gone:
-                add("set", f"deleted from your tailnet: {', '.join(gone)} — the name {machine} is free for the new server")
+                add("set", f"deleted from your tailnet: {', '.join(gone)} — the names are free for the new server")
         else:
-            add("bad", f"left in your tailnet: {', '.join(m['name'] for m in named)} — the new server would be named {machine}-1",
+            add("bad", f"left in your tailnet: {', '.join(m['name'] for m in named)} — the new server would get other names ({machine}-1 …)",
                 f"Run the same line again and answer y, or delete {'it' if len(named) == 1 else 'them'} yourself:  {MACHINES_PAGE}")
     elif named:
         add("note", f"in your tailnet: {', '.join(say(m) for m in named)} — this server, if it joined before; the step says so")
     else:
-        add("ok", f"no machine named {machine} among the {f.get('count', 0)} in your tailnet: the name is free")
+        add("ok", f"no machine named {machine} (or {', '.join(ADDRESS_MACHINES)}) among the {f.get('count', 0)} in your tailnet: the names are free")
     return out
 
 
@@ -385,8 +390,9 @@ def render(findings, color=False, out=None):
 
 
 def mint(token):
-    """A one-time, pre-approved auth key for the server, valid KEY_HOURS hours: (key, None) or (None, why)."""
-    body = {"capabilities": {"devices": {"create": {"reusable": False, "ephemeral": False, "preauthorized": True}}},
+    """The server's pre-approved auth key, valid KEY_HOURS hours: (key, None) or (None, why). Reusable (req 234): the server joins
+    with it, then a machine for each of its web addresses; selfprivacy withdraws it when its run ends."""
+    body = {"capabilities": {"devices": {"create": {"reusable": True, "ephemeral": False, "preauthorized": True}}},
             "expirySeconds": KEY_HOURS * 3600, "description": "selfprivacy server install"}
     st, text, _ = call(token, "POST", "/tailnet/-/keys", body)
     key = (_json(text) or {}).get("key") if st == 200 else None

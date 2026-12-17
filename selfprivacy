@@ -2734,8 +2734,8 @@ def ts_drop_minted(run=None, out=None):
         token, kid = _TS_MINTED.pop()
         rc = (run or (lambda argv, env: subprocess.run(argv, env=env, capture_output=True, text=True).returncode))(
             [sys.executable, os.path.join(ENGINE_ROOT, "tools/ts_api.py"), "drop", kid], dict(os.environ, TAILSCALE_API_TOKEN=token))
-        out(f"{GREY}  the server's one-time Tailscale auth key: withdrawn ✓{OFF}" if rc == 0 else
-            f"{AMBER}  the server's one-time Tailscale auth key could not be withdrawn — it runs out by itself within 6 hours "
+        out(f"{GREY}  the server's Tailscale auth key: withdrawn ✓{OFF}" if rc == 0 else
+            f"{AMBER}  the server's Tailscale auth key could not be withdrawn — it runs out by itself within 6 hours "
             f"(or withdraw it at https://console.tailscale.com/admin/settings/keys ){OFF}")
 
 
@@ -2765,13 +2765,14 @@ def tailscale_setup(args, entry, env, fresh, run=None, mint=None, out=None, argv
     r = (mint or (lambda a, e: subprocess.run(a, env=e, capture_output=True, text=True)))([sys.executable, path, "mint"], child)
     key, why = ts_authkey((r.stdout or "").strip()) if r.returncode == 0 else (None, (r.stderr or "").strip() or "no key")
     if not key:
-        out(f"{RED}tailscale{OFF}  the server's one-time auth key could not be made through the API ({why}) — nothing written; run the same line again")
+        out(f"{RED}tailscale{OFF}  the server's auth key could not be made through the API ({why}) — nothing written; run the same line again")
         return None
     if not _TS_MINTED:
         import atexit
         atexit.register(ts_drop_minted)
     _TS_MINTED.append((token, key.split("-")[2]))
-    out(f"     the server's Tailscale auth key: made just now through the API — one-time, pre-approved, valid 6 hours, withdrawn when this run ends")
+    out(f"     the server's Tailscale auth key: made just now through the API — pre-approved, for the server and its web addresses' "
+        f"machines (req 234), valid 6 hours, withdrawn when this run ends")
     return [kv for kv in env if kv.split("=", 1)[0] not in ("TAILSCALE_API_TOKEN", "TAILSCALE_AUTHKEY")] + [f"TAILSCALE_AUTHKEY={key}"]
 
 

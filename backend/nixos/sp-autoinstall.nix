@@ -12,7 +12,8 @@ in {
   options.spAutoInstall.enable = lib.mkEnableOption "install SelfPrivacy by itself when the stick carries /sp/domain";
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ sp-install ];
+    # (req 234: the installer joins your tailnet itself, to learn the server's name there before it writes the configuration)
+    environment.systemPackages = [ sp-install pkgs.tailscale pkgs.jq ];
 
     systemd.services.sp-autoinstall = {
       description = "SelfPrivacy: install on this computer, for the domain on the stick";

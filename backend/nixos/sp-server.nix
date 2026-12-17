@@ -139,7 +139,8 @@ in
   # ── The Tailscale route (sp-tailscale.nix): Funnel gives this server ONE name, <machine>.<tailnet>.ts.net, and hands nginx
   # that name (tailscale ipn/ipnlocal/serve.go: Out.Host = In.Host). Upstream's nginx answers only for its own names and
   # sends any other to its 404 server; the API answers for that one too, as before — the app connects there (dev-dashboard
-  # HTTPS_APEX). Nextcloud and Kanidm need a name of their own: on Tailscale they are not reached from outside.
+  # HTTPS_APEX). The other web addresses: on your tailnet's domain (a stick install, req 234) each is a machine of its own in
+  # the tailnet, whose Funnel hands nginx its exact name — sp-tailscale.nix.
   services.nginx.virtualHosts."api.${domain}".serverAliases = [ "~\\.ts\\.net$" ];
   }
   { systemd.services = lib.genAttrs (map (c: "acme-order-renew-${c}") certs) (_: { enable = false; }); }

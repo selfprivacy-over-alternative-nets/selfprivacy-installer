@@ -192,6 +192,16 @@ check("… the laptop was not touched", not any(x["p"].endswith("/device/nLAPTOP
 check("every request: the token in the Authorization header, never in an address", all(x["auth"] == f"Bearer {TOKEN}" for x in LOG) and not any(TOKEN in x["p"] for x in LOG))
 check("nothing printed holds the token or the tailnet's name", TOKEN not in out and TAILNET not in out and "tail-test" not in out)
 
+print("== 2b. req 234: machines left of an earlier install's web addresses (auth, cloud-1) are offered too; others are not")
+fresh_tailnet()
+S["devices"] += [{"nodeId": f"n{n.upper().replace('-', '')}CNTRL", "name": f"{n}.{TAILNET}", "hostname": n, "connectedToControl": False,
+                  "lastSeen": "2026-11-30T10:00:00Z"} for n in ("auth", "cloud-1", "authelia", "api2")]
+fs, v, out, asked = run_setup(answer=True)
+check("selfprivacy, auth and cloud-1 deleted; the laptop, authelia and api2 kept", v == 0
+      and sorted(d["hostname"] for d in S["devices"]) == ["api2", "authelia", "laptop"], [d["hostname"] for d in S["devices"]])
+check("… the question named them, and why (the new ones would get other names)", len(asked) == 1 and "auth (offline" in out
+      and "cloud-1 (offline" in out and "other names" in out, out)
+
 print("== 3. … and you say no")
 fresh_tailnet()
 fs, v, out, asked = run_setup(answer=False)
@@ -233,12 +243,13 @@ fs, v, out, asked = run_setup(fresh=False, answer=True)
 check("the step on an installed server: a selfprivacy machine may be this server — named, never deleted, nothing asked",
       v == 0 and asked == [] and len(S["devices"]) == 2 and "this server, if it joined before" in out, out)
 
-print("== 7. the server's one-time key, and withdrawing it")
+print("== 7. the server's key, and withdrawing it")
 fresh_tailnet()
 key, why = T.mint(TOKEN)
 body = S["keys"].get("kTESTmint1CNTRL") or {}
-check("a key made: one-time, not ephemeral, pre-approved, valid 6 hours", key == MINTED and why is None
-      and body.get("capabilities") == {"devices": {"create": {"reusable": False, "ephemeral": False, "preauthorized": True}}}
+check("a key made: reusable (the server, then its web addresses' machines: req 234), not ephemeral, pre-approved, valid 6 hours",
+      key == MINTED and why is None
+      and body.get("capabilities") == {"devices": {"create": {"reusable": True, "ephemeral": False, "preauthorized": True}}}
       and body.get("expirySeconds") == 6 * 3600, body)
 check("its id is what drop takes (and holds nothing secret)", T.key_id(key) == "kTESTmint1CNTRL" and T.key_id(TOKEN) is None)
 check("drop withdraws it; a key Tailscale no longer knows counts as gone", T.drop(TOKEN, "kTESTmint1CNTRL") == (True, None)

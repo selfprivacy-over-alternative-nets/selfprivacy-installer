@@ -30,8 +30,12 @@
 # The install: partition the disk (UEFI: GPT with an EFI partition; BIOS: MBR), copy the configuration from the stick, add
 # the domain, the key and this machine's hardware, nixos-install /etc/nixos#default (upstream's config + nixos/sp-server.nix), put the
 # credentials in place (the Cloudflare tunnel then starts with the server; the wifi is joined; the app's API token is the one selfprivacy
-# made; at its first start the server joins your tailnet with its one-time key and switches its backups on by itself — each key's
-# file deleted once used: nixos/sp-tailscale.nix, nixos/sp-backup.nix), restart into the server.
+# made; the server switches its backups on by itself at its first start — that key's file deleted once used: nixos/sp-backup.nix),
+# restart into the server. The Tailscale route: THIS installer joins your tailnet with the stick's key as `selfprivacy` before it
+# writes the configuration, gives the server your tailnet's domain (<tailnet>.ts.net) and puts Tailscale's state on the disk: the
+# installed server is that machine (req 234: each web address — api., auth., cloud. … — then a machine of its own in your
+# tailnet; nixos/sp-tailscale.nix). The key goes onto the disk for those machines, which the server joins at its first start.
+# Where this installer cannot join, the server joins at its first start too, on the domain the stick names (only the app then).
 #
 #   sp-install run             the install itself (the systemd service; root, and only in the live installer)
 #   sp-install console         what the screen shows: the disks, the countdown or the question, then the progress
@@ -334,7 +338,7 @@ picked_wifis(){   # the wifis picked on this computer's screen while it waited f
 }
 
 secrets_apply(){   # onto the server's disk, for root only — and each said only once it is looked at
-  local f name picked
+  local f name picked ms
   install -d -m 700 "$MNT/etc/selfprivacy"
   if [ -n "${SECRET_CF_TUNNEL_TOKEN:-}" ]; then
     ( umask 077; printf 'TUNNEL_TOKEN=%s\n' "$SECRET_CF_TUNNEL_TOKEN" > "$MNT/etc/selfprivacy/cloudflared.env" )
@@ -346,11 +350,22 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
     ( umask 077; printf '{"api":{"token":"%s"}}\n' "$SECRET_API_TOKEN" > "$MNT/etc/selfprivacy/secrets.json" )
     log "   ✓ the app's API token, made on your computer, is on the server's disk (only root reads it)"
   fi
-  if [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ]; then   # nixos/sp-tailscale.nix: the route's service, and the join at the first start
+  if [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ]; then   # nixos/sp-tailscale.nix: the route's service, and Funnel at every start
     printf '%s\n' "the Tailscale route: selfprivacy-tailscaled starts with the server (dev-dashboard req 203)" > "$MNT/etc/selfprivacy/tailscale"
+    # the key: for the machines of the server's web addresses (req 234), or for the server itself where this installer could not
+    # join — the server joins with it at its first start, then deletes it
     ( umask 077; printf '%s\n' "$SECRET_TAILSCALE_AUTHKEY" > "$MNT/etc/selfprivacy/tailscale-authkey" )
-    log "   ✓ the server's one-time Tailscale key is on the server's disk (only root reads it): at its first start the server joins"
-    log "     your tailnet with it and switches Funnel on, then the key is deleted"
+    if [ -n "$TS_DIR" ]; then   # req 234: joined here — the server is this machine (its state)
+      install -d -m 700 "$MNT/var/lib/tailscale"
+      must "putting Tailscale's state on the server's disk" install -m 600 "$TS_DIR/tailscaled.state" "$MNT/var/lib/tailscale/tailscaled.state"
+      rm -rf "$TS_DIR"
+      ms=$(chroot "$MNT" /nix/var/nix/profiles/system/sw/bin/cat /nix/var/nix/profiles/system/etc/selfprivacy/tailscale-machines 2>/dev/null | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')
+      log "   ✓ the server is $TS_NAME in your tailnet (Tailscale's state on its disk, only root reads it); the key is on its disk"
+      log "     too, for its web addresses' machines (${ms:-none named}) — the server joins them at its first start, then deletes the key"
+    else
+      log "   ✓ the server's Tailscale key is on the server's disk (only root reads it): at its first start the server joins your"
+      log "     tailnet with it and switches Funnel on, then the key is deleted"
+    fi
     if starts_with_server selfprivacy-tailscale-join.service; then log "   ✓ the server joins your tailnet by itself when it starts"
     else log "   (that the server joins your tailnet when it starts could not be looked at in the installed system)"; fi
   fi
@@ -573,6 +588,50 @@ fs_id(){   # <partition>: nothing when there is no file system to read (blkid th
   { blkid -p -s UUID -o value "$1" 2>/dev/null || true; } | head -1 | tr -d ' \n'
 }
 
+# The Tailscale route (req 234): this installer joins your tailnet with the stick's key as `selfprivacy` — online already
+# (wait_online), before the configuration is written — and reads its name there, selfprivacy.<tailnet>.ts.net: the server's
+# domain becomes your tailnet's, <tailnet>.ts.net (userdata.json; Kanidm keeps its domain for good once it has started, so it
+# must be right from the first start). Each web address <label>.<tailnet>.ts.net is then a machine of its own in your tailnet,
+# which the server joins at its first start with the key on its disk (nixos/sp-tailscale.nix). Tailscale's state — who this
+# machine is in the tailnet — goes onto the server's disk (secrets_apply): the installed server is the same machine. Where the
+# join does not work (no Tailscale in this image, the key refused, no answer in 3 minutes), nothing of it is kept: the server
+# joins at its first start, on the domain the stick names — the app reaches it, the rest does not.
+# TS_NAME: the name, or empty; TS_DOMAIN: the tailnet's domain, or empty.
+TS_NAME=""
+TS_DOMAIN=""
+TS_DIR=""
+tailscale_join_here(){
+  [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ] || return 0
+  local d="$RUN/tailscale" sock out="" st="" name="" pid i
+  if ! command -v tailscaled >/dev/null || ! command -v tailscale >/dev/null || ! command -v jq >/dev/null; then
+    log "   (no Tailscale in this installer: the server joins your tailnet at its first start — only the app reaches it then)"; return 0
+  fi
+  log "   joining your tailnet with the stick's key, to learn the server's name and your tailnet's domain …"
+  rm -rf "$d"; install -d -m 700 "$d"; sock="$d/tailscaled.sock"
+  tailscaled --tun=userspace-networking --state="$d/tailscaled.state" --socket="$sock" >> "$RUN/log" 2>&1 &
+  pid=$!
+  for i in $(seq 1 30); do [ -S "$sock" ] && break; sleep 1; done
+  ( umask 077; printf '%s\n' "$SECRET_TAILSCALE_AUTHKEY" > "$d/authkey" )
+  for i in 1 2 3; do
+    out=$(timeout 75 tailscale --socket="$sock" up --auth-key="file:$d/authkey" --hostname=selfprivacy --accept-dns=false --timeout=60s 2>&1)
+    st=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)
+    [ "$st" = Running ] && break
+    grep -qiE 'invalid key|not valid|expired|already been used|unauthori[sz]ed|revoked' <<< "$out" && break
+  done
+  rm -f "$d/authkey"
+  [ "$st" = Running ] && name=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null   # (stopped, not logged out: the server takes over as this machine)
+  if [ "$st" = Running ] && [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$ ]] && [ -s "$d/tailscaled.state" ]; then
+    TS_NAME=$name; TS_DOMAIN=${name#*.}; TS_DIR=$d
+    log "   ✓ in your tailnet as $TS_NAME — the server is that machine, on your tailnet's domain $TS_DOMAIN: the app at"
+    log "     https://$TS_NAME, the logins at https://auth.$TS_DOMAIN, Nextcloud at https://cloud.$TS_DOMAIN"
+  else
+    rm -rf "$d"
+    log "   (could not join here (${st:-no answer}): the server joins at its first start with the key — only the app reaches it then)"
+    note "   tailscale up said: $(tr '\n' ' ' <<< "$out" | cut -c1-300)"
+  fi
+}
+
 # $MNT/etc/nixos in upstream SelfPrivacy's layout (req 207): its flake template with our pins (the stick's server/), deployment.nix,
 # our modules in altnet/, this install's key, userdata.json. $1: the disk GRUB goes on (BIOS only). (Backend tests/server_layout.sh
 # lays it out with this function too, for a made-up domain, and evaluates it.)
@@ -599,7 +658,7 @@ lay_out_config(){
 # nothing ran until the server's next rebuild — the app said "Could not load resource usage data." Its location is the one that
 # migration writes: the system's partition (the root device's own name, as Nextcloud's).
 userdata_file(){
-  local f="$MNT/etc/nixos/userdata.json" boot loc tor
+  local f="$MNT/etc/nixos/userdata.json" boot loc tor dom
   if [ "$FW" = bios ]; then
     [[ "$1" =~ ^/dev/[A-Za-z0-9/_.:+-]+$ ]] || fail "the boot disk's name ($1) is not one this installer can write into userdata.json"
     boot=$(printf '{ "type": "grub-mbr", "device": "%s" }' "$1")
@@ -607,11 +666,12 @@ userdata_file(){
     boot='{ "type": "systemd-boot-efi" }'
   fi
   loc=$(basename "$ROOT")
-  [[ "$DOMAIN" =~ ^[a-z0-9.-]+$ && "$loc" =~ ^[A-Za-z0-9_.-]+$ ]] || fail "the domain ($DOMAIN) or the partition ($loc) cannot go into userdata.json"
+  dom=${TS_DOMAIN:-$DOMAIN}   # (req 234: on the Tailscale route, your tailnet's domain — tailscale_join_here)
+  [[ "$dom" =~ ^[a-z0-9.-]+$ && "$loc" =~ ^[A-Za-z0-9_.-]+$ ]] || fail "the domain ($dom) or the partition ($loc) cannot go into userdata.json"
   tor=$(tor_setting) || exit 1
   ( umask 077; cat > "$f" <<EOJSON
 {
-  "domain": "$DOMAIN",
+  "domain": "$dom",
   "hostname": "selfprivacy",
   "timezone": "Etc/UTC",
   "stateVersion": "$STATE_VERSION",
@@ -630,7 +690,7 @@ userdata_file(){
 }
 EOJSON
   )
-  log "   userdata.json: $DOMAIN, ${boot//\"/}, Nextcloud on (its data on $loc), monitoring on, Tor $( [ "$tor" = true ] && echo on || echo off )"
+  log "   userdata.json: $dom, ${boot//\"/}, Nextcloud on (its data on $loc), monitoring on, Tor $( [ "$tor" = true ] && echo on || echo off )${TS_DOMAIN:+ (the domain of your tailnet)}"
 }
 
 # The stick's /sp/tor as JSON: true (`on`, or no file — every stick before req 214 made an onion service) or false (`off`).
@@ -744,6 +804,7 @@ do_install(){
       if [ "$(readlink -f "$l")" = "$DISK" ]; then byid=$l; break; fi
     done
   fi
+  tailscale_join_here
   lay_out_config "${byid:-$DISK}"
   hardware_file
 

@@ -64,7 +64,7 @@
       # upstream's service modules, by name, as the installed server's flake gets them (its sp-module-<name> inputs)
       spModule = name: (import "${selfprivacy-nixos-config}/sp-modules/${name}/flake.nix").outputs { };
       # what upstream's nixosConfigurations-fun calls (lib/nixos-system.nix), which also hands back the modules (for a VM test)
-      spServerParts = { userdata, hardware, testVm ? false }:
+      spServerParts = { userdata, hardware, testVm ? false, modules ? [ "monitoring" "nextcloud" ] }:
         import "${selfprivacy-nixos-config}/lib/nixos-system.nix" {
           inputs = selfprivacy-nixos-config.inputs // { self = selfprivacy-nixos-config; };
         } {
@@ -72,7 +72,8 @@
           topLevelFlake = self;
           # the modules the installed server's flake names (server/flake.nix): Nextcloud and monitoring, both on from the start
           # (userdata.json, as the installer writes it: dev-dashboard req 207, 218)
-          spModules = { monitoring = spModule "monitoring"; nextcloud = spModule "nextcloud"; };
+          # (modules: a check may name more — the ones the API adds to the server's flake when the app switches them on)
+          spModules = nixpkgs.lib.genAttrs modules spModule;
           extraModules = [
             hardware
             ./nixos/sp-server.nix
@@ -1013,6 +1014,49 @@ EOFLAKE
         };
         script = ./tests/server-no-tor.py;
       };
+
+      # The Tailscale route on your tailnet's domain (req 234): userdata.json "domain": "<tailnet>.ts.net", as the live installer
+      # writes it after it joined the tailnet — each web address a machine of its own there (nixos/sp-tailscale.nix). A VM has
+      # no tailnet: curl stands in for Funnel (TLS ended before nginx, the visitor's Host handed on to https://localhost:443, as
+      # each machine's Funnel does). The machines named, the API at the app's address and at api., Kanidm, Nextcloud, both
+      # logins and Kanidm taking them, the reset link, the services' links, the LDAP base, Tor beside it.
+      # `nix build .#checks.x86_64-linux.server-tailnet` (KVM, ~10 minutes).
+      checks.x86_64-linux.server-tailnet = serverCheck {
+        name = "selfprivacy-server-tailnet";
+        userdata = spExampleUserdata // { domain = "example-tailnet.ts.net"; };
+        extraModule = { pkgs, ... }: { environment.systemPackages = [ pkgs.openldap ]; };   # ldapsearch: Kanidm's LDAP base
+        script = ./tests/server-tailnet.py;
+      };
+
+      # req 234: Git and Matrix switched on (as the app does it: the API adds their modules) on your tailnet's domain — each of
+      # their web addresses gets a machine of its own in the tailnet: git (Forgejo), synapse, element and mas (Matrix's server,
+      # its web app, its logins), beside api, auth and cloud. Evaluated, not started (seconds):
+      # `nix build .#checks.x86_64-linux.tailnet-machines`.
+      checks.x86_64-linux.tailnet-machines =
+        let
+          inherit (nixpkgs) lib;
+          sys = (spServerParts {
+            userdata = spExampleUserdata // {
+              domain = "example-tailnet.ts.net";
+              server = spExampleUserdata.server // { bootloader = { type = "grub-mbr"; device = "/dev/sda"; }; };
+              postgresql = { location = "sda"; };   # (Git and Matrix keep their data there: the API writes it with them)
+              modules = spExampleUserdata.modules // {
+                gitea = { enable = true; location = "sda"; };
+                matrix = { enable = true; location = "sda"; };
+              };
+            };
+            hardware = { fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; }; };
+            testVm = true;
+            modules = [ "monitoring" "nextcloud" "gitea" "matrix" ];
+          }).system;
+          got = lib.filter (l: l != "") (lib.splitString " " (lib.removeSuffix "\n" sys.config.environment.etc."selfprivacy/tailscale-machines".text));
+          want = [ "api" "auth" "cloud" "element" "git" "mas" "synapse" ];
+          missing = lib.subtractLists got want;
+          hosts = sys.config.networking.hosts."127.0.0.1" or [ ];
+        in
+        if missing != [ ] then throw "tailnet-machines: no machine for ${lib.concatStringsSep ", " missing} (named: ${lib.concatStringsSep " " got})"
+        else if !(builtins.elem "git.example-tailnet.ts.net" hosts) then throw "tailnet-machines: git.example-tailnet.ts.net is not on 127.0.0.1"
+        else pkgs.runCommand "tailnet-machines" { } "echo '${lib.concatStringsSep " " got}' > $out";
 
       # Build ISO installer
       packages.${system} = {

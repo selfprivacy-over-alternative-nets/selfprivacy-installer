@@ -404,6 +404,57 @@ print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
 # URL from the laptop (which uses public DNS, unlike the box's MagicDNS) until it responds, with visible
 # progress and a generous ceiling, so a non-technical user just waits and never debugs DNS. (req 149)
 # Returns 0 when reachable, 1 on timeout. SP_REACH_TIMEOUT overrides the ceiling (seconds; default 600).
+# req 234: the server on your tailnet's domain (a stick install: the installer gave it <tailnet>.ts.net) has a machine of its own in
+# your tailnet for each web address — api., auth. (the logins), cloud. (Nextcloud), git., synapse. … — which the server joins
+# itself (selfprivacy-tailscale-join, backend nixos/sp-tailscale.nix) and says how it went in /var/lib/selfprivacy/tailscale-join.
+# A machine that needs a key (a service switched on after the install; the key refused) gets this step's: put on the server's
+# disk for root only, the server's service started again (it joins them, then deletes the key). Then each address is looked at
+# from the internet: a line each, no heading of its own (any answer of the web server counts: not every address answers at /).
+funnel_machines_live(){ local jr want on l st n code k
+  jr=$(box "cat /var/lib/selfprivacy/tailscale-join 2>/dev/null" 2>/dev/null)
+  want=$(sed -n 's/^want=//p' <<< "$jr" | head -1); BOX_TS_DOMAIN=$(sed -n 's/^domain=//p' <<< "$jr" | head -1)
+  if [ -z "$want" ] || [ -z "$BOX_TS_DOMAIN" ]; then
+    msg "${GR}   (this server is not on your tailnet's domain: only the app reaches it — the logins, Nextcloud and the other services do not)${X}"
+    return 0
+  fi
+  k=$(grep -E '^machine\.[a-z0-9-]+=(needs-key|rejected|failed)' <<< "$jr" | sed 's/^machine\.\([^=]*\)=.*/\1/' | tr '\n' ' ')
+  if [ -n "$k" ] && [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
+    msg "the server's machines ${B}${k% }${X} are not in your tailnet yet — the server joins them with this step's key …"
+    printf '%s\n' "$TAILSCALE_AUTHKEY" | box "umask 077; cat > /etc/selfprivacy/tailscale-authkey && systemctl restart selfprivacy-tailscale-join" >/dev/null 2>&1
+    for n in $(seq 1 72); do   # (5 s each: 6 minutes)
+      jr=$(box "cat /var/lib/selfprivacy/tailscale-join 2>/dev/null; echo sub=\$(systemctl show -p SubState --value selfprivacy-tailscale-join 2>/dev/null)" 2>/dev/null)
+      case "$jr" in ""|*state=joining*|*sub=running*|*sub=start*) sleep 5 ;; *) break ;; esac
+    done
+  elif [ -n "$k" ]; then
+    msg "${Y}   the server's machines ${B}${k% }${X}${Y} are not in your tailnet yet: they need a key — run this step again through selfprivacy, which makes one:${X}"
+    msg "   ${GR}./selfprivacy run reach.tailscale --on ${SETUP:-<SETUP>} --ip $IP --key $KEY${X}"
+  fi
+  on=$(sed -n 's/^machines=//p' <<< "$jr" | head -1)
+  for l in $want; do
+    st=$(sed -n "s/^machine\.$l=//p" <<< "$jr" | head -1)
+    case " $on " in *" $l "*) ;; *)
+      fail_later "https://$l.$BOX_TS_DOMAIN: its machine is not on (${st:-no word from the server})"
+      case "$st" in
+        name-taken*) msg "${R}   https://$l.$BOX_TS_DOMAIN: another machine of your tailnet is named $l${X} (the server's got ${st#name-taken })"
+                     msg "   ${GR}delete or rename that one at https://console.tailscale.com/admin/machines , delete ${st#name-taken } there too, then run this step again${X}" ;;
+        *) msg "${R}   https://$l.$BOX_TS_DOMAIN is not on${X} ${GR}(${st:-no word from the server}: ssh -i $KEY root@$IP journalctl -u selfprivacy-tailscale-join)${X}" ;;
+      esac
+      continue ;;
+    esac
+    code=000
+    for n in $(seq 1 18); do   # (10 s apart: 3 minutes — a brand-new name's certificate takes a moment)
+      code=$(curl -sS -m 12 -o /dev/null -w '%{http_code}' "https://$l.$BOX_TS_DOMAIN/" 2>/dev/null) || code=000
+      [ "$code" != 000 ] && break; sleep 10
+    done
+    if [ "$code" != 000 ]; then msg "${G}   ✓ https://$l.$BOX_TS_DOMAIN is live${X} ${GR}($(what_at "$l"))${X}"
+    else fail_later "https://$l.$BOX_TS_DOMAIN not reachable from the internet"
+         msg "${R}   https://$l.$BOX_TS_DOMAIN is not reachable from the internet yet${X} ${GR}(leave it a few minutes, then open it in a browser)${X}"; fi
+  done
+}
+what_at(){ case "$1" in api) echo "the API, and its web login at /login" ;; auth) echo "the logins, and the password-reset links" ;;
+  cloud) echo "Nextcloud" ;; git) echo "Git (Forgejo)" ;; synapse) echo "Matrix's server" ;; element) echo "Element, Matrix's web app" ;;
+  mas) echo "Matrix's logins" ;; meet) echo "Jitsi Meet: its page; a call's sound and picture do not go through Funnel" ;;
+  password) echo "Bitwarden" ;; *) echo "a service of the server" ;; esac; }
 wait_reachable(){ local host="$1" path="${2:-/}" t0=$SECONDS ceil=$(( SECONDS + ${SP_REACH_TIMEOUT:-600} )) n=0 code reason wait=10 most
   # req 217: under a heading of its own (numbered on from the install's steps when selfprivacy gives SP_STEP), one line a look
   most=$(( ${SP_REACH_TIMEOUT:-600} >= 120 ? ${SP_REACH_TIMEOUT:-600} / 60 : 0 )); [ "$most" -gt 0 ] && most="$most minutes" || most="${SP_REACH_TIMEOUT:-600} s"
@@ -541,17 +592,22 @@ case "$METHOD" in
     # req 193: on a USB-stick install the stick carried the server's one-time key (SP_TS_ON_STICK=1, selfprivacy): the server joined your
     # tailnet by itself at its first start and switched Funnel on (the backend's selfprivacy-tailscale-join) — this step only looks.
     # It waits for that service to be done, and shows what it did (/var/lib/selfprivacy/tailscale-join: never a secret).
+    # req 234: the live installer joined already (the server is that machine) — the service then joins the machines of the
+    # server's web addresses with the key, and switches Funnel on for each. (The service stays "active" once done
+    # (RemainAfterExit): its SubState tells running from done.)
     if [ "${SP_TS_ON_STICK:-}" = 1 ]; then
       msg "the server joins your tailnet by itself, with the one-time key the stick carried — looking at it …"
       _jr=""
       for _ in $(seq 1 "${SP_TS_JOIN_WAIT:-180}"); do   # (5 s each: 15 minutes)
-        _jr=$(box "cat /var/lib/selfprivacy/tailscale-join 2>/dev/null; echo unit=\$(systemctl is-active selfprivacy-tailscale-join 2>/dev/null); test -e /etc/selfprivacy/tailscale-authkey && echo key=on-disk || echo key=gone" 2>/dev/null)
-        case "$_jr" in ""|*state=joining*|*unit=active*|*unit=activating*) sleep 5 ;; *) break ;; esac   # (nothing: SSH did not answer)
+        _jr=$(box "cat /var/lib/selfprivacy/tailscale-join 2>/dev/null; echo sub=\$(systemctl show -p SubState --value selfprivacy-tailscale-join 2>/dev/null); test -e /etc/selfprivacy/tailscale-authkey && echo key=on-disk || echo key=gone" 2>/dev/null)
+        case "$_jr" in ""|*state=joining*|*sub=running*|*sub=start*) sleep 5 ;; *) break ;; esac   # (nothing: SSH did not answer)
       done
       _jst=$(sed -n 's/^state=//p' <<< "$_jr" | head -1); _jwhy=$(sed -n 's/^why=//p' <<< "$_jr" | head -1)
       grep -qx 'key=gone' <<< "$_jr" || { msg "${R}the stick's Tailscale key is still on the server's disk (/etc/selfprivacy/tailscale-authkey)${X}"; fail_later "the server did not use the stick's key"; }
       case "$_jst" in
-        joined) msg "${G}✓ the server joined your tailnet by itself with the stick's key (the key is deleted on the server)${X}" ;;
+        joined) msg "${G}✓ the server joined your tailnet by itself with the stick's key (the key is deleted on the server)${X}"
+                _jname=$(sed -n 's/^name=//p' <<< "$_jr" | head -1); [ -n "$_jname" ] && detail "${GR}   its name there: ${X}${B}$_jname${X}"
+                _jm=$(sed -n 's/^machines=//p' <<< "$_jr" | head -1); [ -n "$_jm" ] && detail "${GR}   its web addresses' machines: ${X}${B}$_jm${X}" ;;
         needs-approval) msg "${Y}the server joined your tailnet, and waits for your approval${X}" ;;
         *) msg "${R}the server did not join your tailnet with the stick's key${X}${_jst:+ ($_jst)}${_jwhy:+: $_jwhy}"
            msg "  ${GR}(ssh -i $KEY root@$IP journalctl -u selfprivacy-tailscale-join)${X}"
@@ -733,6 +789,7 @@ case "$METHOD" in
         msg "  ${GR}live, this box has leftover duplicate identities from earlier re-installs — a one-per-install${X}"
         msg "  ${GR}artifact a real single setup won't hit. (Fix: persist the tailscale identity across installs.)${X}"
       fi
+      funnel_machines_live
       print_app_cmd "$URL"
     else
       fail_later "Funnel not serving"
@@ -741,7 +798,7 @@ case "$METHOD" in
       msg "   ${GR}ssh root@$IP $FUNNEL && ssh root@$IP $TS --socket=$SOCK funnel status${X}"
       [ -n "$TSHOST" ] && msg "${GR}When it's on, the box is reachable at ${X}${B}https://$TSHOST${X}${GR} — point the app there with ${X}${B}HTTPS_APEX=1${X}${GR}.${X}"
     fi
-    msg "${GR}NOTE: Funnel is ONE hostname → the app connects at the apex (HTTPS_APEX, below). The full api./cloud./… suite needs a real domain + Cloudflare named tunnel or port-forward.${X}" ;;
+    msg "${GR}NOTE: Funnel gives a machine ONE name: the app connects at selfprivacy.<tailnet>.ts.net (HTTPS_APEX, below); on a stick install each web address is a machine of its own in your tailnet (req 234). Mail, and a Jitsi call's sound and picture, do not go through Funnel.${X}" ;;
   ipv6)
     # DECENTRALISED: reach B directly over its public IPv6 — no relay, no NAT, no port-forward. The box's own
     # firewall already allows :443 (NixOS opens it for v4+v6), but a home router's IPv6 firewall blocks
