@@ -824,7 +824,7 @@ for env0 in (["KEY=/k", "DOMAIN=selfprivacy.box"], ["KEY=/k"]):
         d.ask_secrets(TSE, list(env0), ask_secret=lambda p: (seen.append(o.getvalue()), TOK)[1], isatty=True, fresh=True)
     before = seen[0] if seen else ""
     check(f"req 233 ({'DOMAIN' if len(env0) > 1 else 'no DOMAIN'}): the question has its own section, after a blank line; the Keys page "
-          "on a line of its own, where on it under it", "\n\n" in before.split("Configuring Tailscale for the server")[0][-12:]
+          "on a line of its own, where on it under it", re.search(r"^\n\S*== (\d+/\d+ )?Configuring Tailscale for the server ==", before)
           and "\nhttps://console.tailscale.com/admin/settings/keys\n▸ API access tokens ▸ Generate access token" in before
           and not re.search(r"(?<!https://)console\.tailscale\.com", before), before)
 with contextlib.redirect_stdout(io.StringIO()):
@@ -1158,10 +1158,10 @@ _line = lambda **k: _ty.SimpleNamespace(**{**dict(to_usb="/x", wifi=None, on=Non
 check("N of a line over Cloudflare with a wifi and Tor: 22 (the run log, the checkouts, the registrar, the drive, Cloudflare's and "
       "the wifi's questions, the chain's 12, the route's 2, the commands and Tor at the end)",
       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy"), _cat) == 22)
-check("…without the wifi 21; Tailscale 19; the install alone 16, with --no-tor 14; --allow-dirty (no checkouts' check) 21",
+check("…without the wifi 21; Tailscale 20 (req 233: its question's section); the install alone 16, with --no-tor 14; --allow-dirty (no checkouts' check) 21",
       [d.heading_plan(_line(reach="cloudflare", name="buy"), _cat), d.heading_plan(_line(reach="tailscale"), _cat),
        d.heading_plan(_line(), _cat), d.heading_plan(_line(no_tor=True), _cat),
-       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy", allow_dirty=True), _cat)] == [21, 19, 16, 14, 21])
+       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy", allow_dirty=True), _cat)] == [21, 20, 16, 14, 21])
 check("…with --keepass two more: the database opened before the stick, and where it is at the end (24); --no-tor and no route: 15",
       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy", keepass="k.kdbx"), _cat) == 24
       and d.heading_plan(_line(no_tor=True, keepass="k.kdbx"), _cat) == 15)
