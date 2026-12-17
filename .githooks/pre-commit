@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# (core.hooksPath = .githooks, set by selfprivacy-context/bootstrap.sh): no live .onion address in a commit
+exec "$(git rev-parse --show-toplevel)/scripts/pre-commit-onion-check" "$@"

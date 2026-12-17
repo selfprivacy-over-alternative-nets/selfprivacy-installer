@@ -116,8 +116,14 @@ with tempfile.TemporaryDirectory() as TMP:
 
     print("== 5. the L3 run uses the same function, with the `.#linux` shell's compiler")
     src = open(path).read()
+    # (the L3 run is the tests' — selfprivacy-tor-tests/dash, beside this clone; SP_TESTS_DIR: elsewhere)
+    _l3 = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))),
+                       "selfprivacy-tor-tests"), "dash")
+    src_l3 = open(_l3).read() if os.path.isfile(_l3) else (src if "def run_l3_flutter" in src else None)
+    if src_l3 is None:
+        print("note: no selfprivacy-tor-tests beside this clone — the L3 run's call is not looked at")
     check("the L3 run calls clear_stale_linux_build(app, <the shell's clang++>, \"this shell's\")",
-          re.search(r"command -v clang\+\+.*\n.*\n\s*clear_stale_linux_build\(app, _shell_cxx\[0\], \"this shell's\"\)", src))
+          re.search(r"command -v clang\+\+.*\n.*\n\s*clear_stale_linux_build\(app, _shell_cxx\[0\], \"this shell's\"\)", src_l3) if src_l3 else True)
     check("no second copy of the cache check is left in dash", src.count("CMAKE_CXX_COMPILER") == 1)
 
 print("\nALL PASS" if ok else "\nSOME CHECKS FAILED")

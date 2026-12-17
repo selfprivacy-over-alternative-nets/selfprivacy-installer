@@ -357,7 +357,7 @@ install_service(){ local unit="$1" exec="$2"
   if box "systemctl is-active --quiet $unit.service"; then msg "${G}✓ service $unit started on the box.${X}"
   else msg "${R}service $unit failed to start — ssh root@$IP journalctl -u $unit${X}"; fail_later "service $unit not active"; fi; }
 # Locate the SelfPrivacy Flutter app dir (has pubspec.yaml) so the printed command is copy-paste-runnable
-# — `flutter run` MUST run from the app's own dir, not from dev-dashboard. Empty if not found locally.
+# — `flutter run` MUST run from the app's own dir, not from the installer's folder. Empty if not found locally.
 _appdir(){ local root d; root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd) || return
   for d in "$root"/*/flutter-app/selfprivacy.org.app "$root"/*/selfprivacy.org.app "$root"/selfprivacy.org.app; do
     [ -f "$d/pubspec.yaml" ] && { echo "$d"; return; }; done; }
@@ -379,7 +379,7 @@ print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
     return 0
   else
     # Lead with the `./dash app` command (works from anywhere; all args explicit) — that's the launcher.
-    msg ""; msg "${GR}Open the app from anywhere (run from your dev-dashboard checkout; the token is read from the box over SSH on its LAN — elsewhere paste it from your password manager):${X}"
+    msg ""; msg "${GR}Open the app from anywhere (run from your installer (Manager) checkout; the token is read from the box over SSH on its LAN — elsewhere paste it from your password manager):${X}"
     msg "   ${B}./dash app --domain $host --apex --token $tok${X}"
     if [ -n "$app" ]; then
       msg "${GR}   …or directly, without ./dash (from the Flutter app dir):${X}"

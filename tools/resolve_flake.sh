@@ -12,8 +12,8 @@ IP=${IP:?internal: target IP (set by find-target)}
 KEY=${KEY:-$HOME/.ssh/pcname_ed25519}
 SETUP=${SETUP:-install.cable-0a}
 
-SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)   # dev-dashboard/tools
-DASH_DIR=$(cd "$SELF_DIR/.." && pwd)                      # dev-dashboard
+SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)   # the installer's tools/
+DASH_DIR=$(cd "$SELF_DIR/.." && pwd)                      # the installer's clone
 SEARCH=$(cd "$SELF_DIR/../.." && pwd)                     # the selfprivacy repo folder
 . "$SELF_DIR/prompt_lib.sh"                               # shared input validators (is_domain, is_wpa_psk, …)
 

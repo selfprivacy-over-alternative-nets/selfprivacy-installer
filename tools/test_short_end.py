@@ -14,6 +14,14 @@ loader = importlib.machinery.SourceFileLoader("dash", path)
 spec = importlib.util.spec_from_loader("dash", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
+# (the repo split of 2026-12-17) checks below run the tests' entries (L1 / L3) as the step beside an install: the tests' catalog
+# (selfprivacy-tor-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
+_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tor-tests"), "catalog.json")
+if getattr(d, "TESTS_CATALOG", None) is None:
+    if not os.path.isfile(_tc):
+        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tor-tests beside this one)")
+        sys.exit(0)
+    d.TESTS_CATALOG = _tc
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
 d.RUN_LOGS = tempfile.mkdtemp(prefix="dash-run-logs-"); atexit.register(shutil.rmtree, d.RUN_LOGS, True)   # (never the real run logs)
 bad = 0
@@ -36,10 +44,10 @@ def newest_log():
 
 print("== 1. the install line's route: run_entry with its step number")
 tmp = tempfile.mkdtemp(prefix="sp-short-end."); atexit.register(shutil.rmtree, tmp, True)
-saved = {n: getattr(d, n) for n in ("DATA", "LOGS", "MEDIA", "alignment_gate", "repos_behind_upstream")}
+saved = {n: getattr(d, n) for n in ("DATA", "LOGS", "MEDIA", "repos_behind_upstream")}
 d.DATA, d.LOGS, d.MEDIA = os.path.join(tmp, "results.jsonl"), os.path.join(tmp, "logs"), os.path.join(tmp, "media")
 os.makedirs(d.LOGS)
-d.alignment_gate, d.repos_behind_upstream = (lambda: None), (lambda *a, **k: [])
+d.repos_behind_upstream = (lambda *a, **k: [])
 STEP_CMD = 'echo "SP_STEP=${SP_STEP:-none} SP_RUN_LOG=${SP_RUN_LOG:+given}"; echo "[sp-detail] only for the log"; echo "a line it shows"; exit ${RC:-0}'
 
 
@@ -99,13 +107,12 @@ def fake_run_entry(e, *a, **k):
     return {"status": ROUTE, **({"_app": {"host": "api.example.org", "apex": "1", "ip": "198.51.100.7", "key": "~/.ssh/k"}} if ROUTE == "pass" else {})}
 
 
-keep = {n: getattr(d, n) for n in ("run_entry", "install_run_prep", "install_reach_prep", "route_api_setup", "alignment_gate", "checks_first",
+keep = {n: getattr(d, n) for n in ("run_entry", "install_run_prep", "install_reach_prep", "route_api_setup", "checks_first",
                                    "cloudflare_first", "tailscale_first", "wifi_first", "backblaze_first", "ask_secrets", "run_token_check")}
 d.run_entry = fake_run_entry
 d.install_run_prep = lambda args, cat: {"ids": ["install.usb-0a"], "on": "usb-0a", "env": ["DOMAIN=example.org", "KEY=~/.ssh/k"], "cmd_full": "./dash run …"}
 d.install_reach_prep = lambda args, prep, cat, kp=None: {"entry": REACH, "env": ["KEY=~/.ssh/k", "DOMAIN=example.org"]}
 d.route_api_setup = lambda args, e, env, fresh: env
-d.alignment_gate = lambda: None
 for n in ("checks_first", "cloudflare_first", "tailscale_first", "wifi_first", "backblaze_first"):
     setattr(d, n, lambda *a, **k: True)
 d.ask_secrets = lambda e, env, kp=None: env
@@ -133,7 +140,7 @@ try:
     check("'then — make it reachable' and its command: in the run's log, not on the screen",
           "then — make it reachable" not in o and "then — make it reachable" in lg and "./dash run reach.cloudflare-buy --on usb-0a --ip 198.51.100.7" in lg, o)
     check("everything passed: 'Done. 2/2 pass' and the View line in the run's log only", "Done." not in o and "View:" not in o
-          and "Done. 2/2 pass" in lg and "View:  ./dash serve" in lg, o)
+          and "Done. 2/2 pass" in lg and "View:  cd ../dev-dashboard && ./dash serve" in lg, o)
     check("…then the commands for this server (req 216: an install line's headings numbered n/N — 21 for this line)",
           re.search(r"== \d+/21 Commands for this server \(run from this folder\) ==", o) and "== 1/21 Log output at: ==" in o
           and './dash app --domain api.example.org --apex --token "$TOKEN"' in o, o[-600:])

@@ -28,7 +28,7 @@ sp_netboot_build(){   # → $NB: the network installer, built/fetched from $NETB
   if [ "$_rc" != 0 ]; then
     sp_progress_end
     if grep -q "does not provide attribute.*netboot" "$log"; then
-      echo "   $NETBOOT_FLAKE has no network installer (packages.netboot): its backend is older than this dev-dashboard."
+      echo "   $NETBOOT_FLAKE has no network installer (packages.netboot): its backend is older than this installer."
       echo "   Nothing was started. (A USB stick works with it: --to-usb <path>.)"
     else
       echo "   ${C_BAD:-}the network installer could not be built${C_BAD:+${C_0:-}} — the last lines of its log ($log):"

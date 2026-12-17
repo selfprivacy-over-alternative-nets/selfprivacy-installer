@@ -400,10 +400,15 @@ hw = o.getvalue().splitlines()
 check("link --how: the lines dash prints above its question — the link on a line of its own, the one choice left, cfat_, what to do on a notice",
       rc == 0 and f"  {C.token_link(D)}" in hw and any(f"Specified Domains ▸ {D}" in x for x in hw) and any("cfat_" in x for x in hw)
       and any("could not add a permission" in x for x in hw), o.getvalue())
-HW = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "howto", "howto.json"), encoding="utf-8"))["cf-api-token"][-1]
-check("the how-to's newest version opens the same form (its link = token_link, the token named 'SelfPrivacy server'); its rows say cfat_",
-      HW["rows"][1]["href"] == C.token_link(None) and HW["rows"][1]["act"] == [{"open": C.token_link(None), "say": "the form, filled in"}]
-      and "cfat_" in HW["rows"][-1]["say"], HW["rows"][1])
+# the how-to is the site's (dev-dashboard, beside this clone; SP_SITE_DIR: elsewhere)
+_howto = os.path.join(os.environ.get("SP_SITE_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "dev-dashboard"), "docs", "howto", "howto.json")
+if os.path.isfile(_howto):
+    HW = json.load(open(_howto, encoding="utf-8"))["cf-api-token"][-1]
+    check("the how-to's newest version opens the same form (its link = token_link, the token named 'SelfPrivacy server'); its rows say cfat_",
+          HW["rows"][1]["href"] == C.token_link(None) and HW["rows"][1]["act"] == [{"open": C.token_link(None), "say": "the form, filled in"}]
+          and "cfat_" in HW["rows"][-1]["say"], HW["rows"][1])
+else:
+    print("note: no dev-dashboard beside this clone (or SP_SITE_DIR): the how-to's link is not compared with token_link")
 
 if len(sys.argv) > 1:
     print("== 10. dash's cloudflare_setup with this very tool (subprocesses, no stand-in for it)")

@@ -19,6 +19,14 @@ loader = importlib.machinery.SourceFileLoader("dash", path)
 spec = importlib.util.spec_from_loader("dash", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
+# (the repo split of 2026-12-17) checks below run the tests' entries (L1 / L3) as the step beside an install: the tests' catalog
+# (selfprivacy-tor-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
+_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tor-tests"), "catalog.json")
+if getattr(d, "TESTS_CATALOG", None) is None:
+    if not os.path.isfile(_tc):
+        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tor-tests beside this one)")
+        sys.exit(0)
+    d.TESTS_CATALOG = _tc
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
 import tempfile as _tf, atexit as _ax, shutil as _sh; d.RUN_LOGS = _tf.mkdtemp(prefix="dash-run-logs-"); _ax.register(_sh.rmtree, d.RUN_LOGS, True)   # (req 216: never the real run logs)
 bad = 0
@@ -326,7 +334,7 @@ def fake_run_entry(e, *a, **k):
     return {"status": "pass"}
 class TTY(io.StringIO):
     def isatty(self): return True
-saved = (d.run_entry, d.install_run_prep, d.alignment_gate, getpass.getpass, sys.stdin, d.cloudflare_first, d.cloudflare_setup)
+saved = (d.run_entry, d.install_run_prep, getpass.getpass, sys.stdin, d.cloudflare_first, d.cloudflare_setup)
 CF_SETUPS, CF_SETUP_OK = [], True   # req 206: the clicks through Cloudflare's API — the real ones in tools/test_cf_api.py; here a stand-in
 def fake_cloudflare_setup(args, entry, env, fresh, **k):
     CF_SETUPS.append((list(calls_run), fresh, d._env_get(env, "CF_API_TOKEN")))
@@ -334,7 +342,7 @@ def fake_cloudflare_setup(args, entry, env, fresh, **k):
         return None
     return [kv for kv in env if not kv.startswith("CF_API_TOKEN=")] + [f"CF_TUNNEL_TOKEN={FAKE}"]
 d.cloudflare_setup = fake_cloudflare_setup
-d.run_entry, d.install_run_prep, d.alignment_gate = fake_run_entry, lambda args, cat: dict(prep, env=list(prep["env"])), lambda: None
+d.run_entry, d.install_run_prep = fake_run_entry, lambda args, cat: dict(prep, env=list(prep["env"]))
 CF_LOOKS, CF_READY = [], True      # req 196: the look at Cloudflare and the registrar is its own test (tools/test_cf_check.py); here a stand-in
 def fake_cloudflare_first(args, cat):
     CF_LOOKS.append((args.domain, list(calls_run), getpass_calls[0]))
@@ -407,7 +415,7 @@ try:
     check("…and neither secret is in what dash printed", "wifi-pass-123" not in o and FAKE not in o, o[-300:])
     prep = prep_plain
 finally:
-    d.run_entry, d.install_run_prep, d.alignment_gate, getpass.getpass, sys.stdin, d.cloudflare_first, d.cloudflare_setup = saved
+    d.run_entry, d.install_run_prep, getpass.getpass, sys.stdin, d.cloudflare_first, d.cloudflare_setup = saved
 
 # ==== req 193: the stick carries the credentials; one password (the KeePass database's) instead of a question per secret ====
 import tempfile, types, shutil as _sh, subprocess as _sp
@@ -927,7 +935,7 @@ check("an install line's plan with --reach tailscale: the install, then reach.ta
       [e["id"] for e, _ in d.run_plan(types.SimpleNamespace(to_usb="/dev/sdz", domain="selfprivacy.box", wifi="HomeWifi", on=None, env=[], reach="tailscale", name=None, ids=["install"]), cat)]
       == ["install.usb-0d", "reach.tailscale"])
 # ---- the whole run: the look, the token asked, the tailnet set up and the key made, the install WITHOUT either, the route WITH the key ----
-saved = (d.run_entry, d.install_run_prep, d.alignment_gate, getpass.getpass, sys.stdin, d.cloudflare_first, d.tailscale_first, d.tailscale_setup)
+saved = (d.run_entry, d.install_run_prep, getpass.getpass, sys.stdin, d.cloudflare_first, d.tailscale_first, d.tailscale_setup)
 real_cf = d.cloudflare_first
 TS_LOOKS, TS_READY, CF_RAN, TS_SETUPS, TS_SET_OK = [], True, [], [], True
 getpass_calls = [0]
@@ -942,7 +950,7 @@ def fake_tailscale_setup(args, entry, env, fresh):
     return [kv for kv in env if not kv.startswith("TAILSCALE_API_TOKEN=")] + [f"TAILSCALE_AUTHKEY={TSK}"] if TS_SET_OK else None
 def _env_get(env, k):
     return next((kv.split("=", 1)[1] for kv in env if kv.startswith(k + "=")), None)
-d.run_entry, d.install_run_prep, d.alignment_gate = fake_run_entry, lambda args, cat: dict(prep_ts, env=list(prep_ts["env"])), lambda: None
+d.run_entry, d.install_run_prep = fake_run_entry, lambda args, cat: dict(prep_ts, env=list(prep_ts["env"]))
 d.cloudflare_first = lambda args, cat: real_cf(args, cat, run=lambda argv: CF_RAN.append(argv) or 0)
 d.tailscale_first, d.tailscale_setup = fake_tailscale_first, fake_tailscale_setup
 getpass.getpass, sys.stdin = counted_ts_getpass, TTY()
@@ -1034,11 +1042,11 @@ try:
           "DUCKDNS_TOKEN" in (_log + o) and "the stick carries" in (_log + o) and DDT not in o and DDT not in _log, (_log + o)[-600:])
     prep_ts = prep_ts_plain
 finally:
-    d.run_entry, d.install_run_prep, d.alignment_gate, getpass.getpass, sys.stdin, d.cloudflare_first, d.tailscale_first, d.tailscale_setup = saved
+    d.run_entry, d.install_run_prep, getpass.getpass, sys.stdin, d.cloudflare_first, d.tailscale_first, d.tailscale_setup = saved
     d._TS_MINTED.clear()   # (nothing this test made may be "withdrawn" at Tailscale when it ends)
 # ==== req 193 (verify item 2, 2026-12-16): --backup on a stick install — the stick carries the backups' keys and the encryption key; the
 #      step at the end only looks (tools/check_backup.py), with the bucket and the server's key — never the encryption key ====
-saved2 = (d.run_entry, d.install_run_prep, d.alignment_gate, d.tailscale_first, d.tailscale_setup, d.install_backup_prep, d.backblaze_setup,
+saved2 = (d.run_entry, d.install_run_prep, d.tailscale_first, d.tailscale_setup, d.install_backup_prep, d.backblaze_setup,
           d.backblaze_first, d.backblaze_after, d.KeePass, d.app_end, getpass.getpass, sys.stdin)
 ENC = "enc" + "-made-up-backups-key-" * 4
 BK_CALLS = []
@@ -1064,7 +1072,7 @@ def fake_bsetup(args, entry, env, kp=None, on_stick=False, **k):
     return [kv for kv in env if not kv.startswith(("B2_KEY_ID=", "B2_APP_KEY="))] + [
         "B2_BUCKET_ID=b1", "B2_BUCKET_NAME=sp-selfprivacy-box-1", "B2_SERVER_KEY_ID=k1", "B2_SERVER_KEY=SERVERKEYmadeup", "SP_BACKUP_MODE=new", f"SP_BACKUP_SECRET={ENC}"]
 try:
-    d.run_entry, d.install_run_prep, d.alignment_gate = fake_run_entry2, lambda args, cat: dict(prep_ts, env=list(prep_ts["env"])), lambda: None
+    d.run_entry, d.install_run_prep = fake_run_entry2, lambda args, cat: dict(prep_ts, env=list(prep_ts["env"]))
     d.tailscale_first, d.tailscale_setup = (lambda args, cat: True), fake_tailscale_setup
     d.install_backup_prep, d.backblaze_setup, d.backblaze_first, d.backblaze_after = fake_bprep, fake_bsetup, (lambda args, cat: True), (lambda *a, **k: None)
     d.KeePass, d.app_end = _FKP, (lambda *a, **k: None)
@@ -1124,7 +1132,7 @@ try:
           and "Once the server is installed, switch its backups on" in o, str(d._B2_MINTED))
 finally:
     d._B2_MINTED.clear(); d._B2_RUNS.clear()
-    (d.run_entry, d.install_run_prep, d.alignment_gate, d.tailscale_first, d.tailscale_setup, d.install_backup_prep, d.backblaze_setup,
+    (d.run_entry, d.install_run_prep, d.tailscale_first, d.tailscale_setup, d.install_backup_prep, d.backblaze_setup,
      d.backblaze_first, d.backblaze_after, d.KeePass, d.app_end, getpass.getpass, sys.stdin) = saved2
     d._TS_MINTED.clear()
 # ==== req 216: a USB install line numbers its blue headings "n/N"; the waits after "Restarting now" and in step 10 are counted down
@@ -1163,7 +1171,7 @@ _heads = [h for h in dict.fromkeys(d.CHAIN_HEADS + d.CHAIN_HEADS_NET + d.CHAIN_H
 check("every heading the chain shows (its `say` lines) is one of dash's CHAIN_HEADS (a stick's, CHAIN_HEADS_NET over the network), and each of those is said",
       all(any(x.startswith(h) for h in _heads) for x in _said) and all(any(x.startswith(h) for x in _said) for h in _heads),
       [x for x in _said if not any(x.startswith(h) for h in _heads)] or [h for h in _heads if not any(x.startswith(h) for x in _said)])
-_inst = os.environ.get("SP_INSTALL_SH") or os.path.join(d.ROOT, "..", "Manager-Ubuntu-SelfPrivacy-Over-Tor", "backend", "installer", "sp-install.sh")
+_inst = os.environ.get("SP_INSTALL_SH") or os.path.join(d.ENGINE_ROOT, "backend", "installer", "sp-install.sh")
 if os.path.isfile(_inst):
     _logged = _re.findall(r'log "## ([^"]*)"', open(_inst).read())
     _want = [h[3:] for h in d.CHAIN_HEADS if h.startswith("## ")]

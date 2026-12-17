@@ -211,7 +211,7 @@ if ! img_has /selfprivacy-config/installer/sp-install.sh || ! img_has /selfpriva
    || ! img_has /selfprivacy-config/server/flake.nix; then
   echo "   this installer image cannot install by itself: it has no installer/sp-install.sh, nixos/sp-server.nix and server/flake.nix"
   echo "   (req 193; since req 207 the server is upstream SelfPrivacy's configuration with Nextcloud)."
-  echo "   It was built from a backend older than this dev-dashboard — $ISO_FLAKE must carry them (the public repo's main)."
+  echo "   It was built from a backend older than this installer — $ISO_FLAKE must carry them (the public repo's main)."
   exit 1
 fi
 # … and the second way in, Tor, as a setting (req 209, req 214): the server's configuration is our fork of selfprivacy-nixos-config
@@ -220,7 +220,7 @@ if ! img_cat /selfprivacy-config/server/flake.nix | grep -q 'selfprivacy-over-al
    || ! img_cat /selfprivacy-config/installer/sp-install.sh | grep -q 'tor_setting'; then
   echo "   this installer image has no Tor setting (req 214): its server configuration is not our fork of selfprivacy-nixos-config,"
   echo "   or its installer does not read /sp/tor — the server would get Tor neither on nor off as asked."
-  echo "   It was built from a backend older than this dev-dashboard — $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
+  echo "   It was built from a backend older than this installer — $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
   exit 1
 fi
 # … and what the route after the install needs from the installed system (req 203: dash hands the catalog entry's `image_needs`
@@ -229,7 +229,7 @@ if [ -n "${SP_IMAGE_NEEDS:-}" ]; then
   LACKS=$(img_lacks ${SP_IMAGE_NEEDS//,/ })
   if [ -n "$LACKS" ]; then
     echo "   this installer image lacks what ${SP_IMAGE_NEEDS_FOR:-the route after the install} needs on the installed server: $(echo $LACKS)"
-    echo "   It was built from a backend older than this dev-dashboard — $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
+    echo "   It was built from a backend older than this installer — $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
     exit 1
   fi
   sp_detail "   the image carries what ${SP_IMAGE_NEEDS_FOR:-the route after the install} needs: ${SP_IMAGE_NEEDS//,/, }"
@@ -245,19 +245,19 @@ SECRET_NAMES="API_TOKEN"
 [ -z "$TAILSCALE_AUTHKEY" ] || SECRET_NAMES="$SECRET_NAMES TAILSCALE_AUTHKEY"
 [ -z "$B2_SERVER_KEY" ] || SECRET_NAMES="$SECRET_NAMES B2_BUCKET_ID B2_BUCKET_NAME B2_SERVER_KEY_ID B2_SERVER_KEY SP_BACKUP_MODE SP_BACKUP_SECRET"
 [ -z "$DUCKDNS_TOKEN" ] || SECRET_NAMES="$SECRET_NAMES DUCKDNS_TOKEN"
-# before anything is erased: the image's installer takes every one of them off the stick (an image older than this dev-dashboard
+# before anything is erased: the image's installer takes every one of them off the stick (an image older than this installer
 # would stop at the server: "the stick does not hold …")
 _spi=$(img_cat /selfprivacy-config/installer/sp-install.sh)
 _lacks=""; for _n in $SECRET_NAMES; do grep -q "$_n" <<< "$_spi" || _lacks="$_lacks $_n"; done
 if [ -n "$_lacks" ]; then
   echo "   this installer image does not take$_lacks off the stick (req 193: every credential on the stick) — it was built from a"
-  echo "   backend older than this dev-dashboard; $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
+  echo "   backend older than this installer; $ISO_FLAKE must carry it (the public repo's main). Nothing was written."
   exit 1
 fi
 # … and over the network: it takes them from a file dash sends (/iso/sp/block), not from a stick
 if net && ! grep -q 'on_net' <<< "$_spi"; then
   echo "   this network installer cannot take what the install needs over the network (/iso/sp/block) — it was built from a backend"
-  echo "   older than this dev-dashboard; $NETBOOT_FLAKE must carry it (the public repo's main). Nothing was started."
+  echo "   older than this installer; $NETBOOT_FLAKE must carry it (the public repo's main). Nothing was started."
   exit 1
 fi
 printf '%s\n' "$SECRET_NAMES" > "$SPD/secrets"

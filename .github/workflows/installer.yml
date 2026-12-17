@@ -1,0 +1,61 @@
+# The installer's checks (the repo split of 2026-12-17, req 230) — on every push to main, every pull request and once a week:
+#   1. installer-spec.json is what the code and the catalog say (./dash spec --check): what the other two repos may rely on
+#   2. the installer's own tests (tools/test_*.py: dash with stand-ins for the terminal, the stick, the network, the APIs)
+#   3. the two repos that use the installer, against THIS commit — a change that breaks either fails here, before it is on main:
+#      - the tests (selfprivacy-tor-tests): their dash runs this dash as its engine — their tests, run here
+#      - the site (dev-dashboard): its catalog written from this commit's spec, its story steps and its matrix checked against it
+# Nothing here needs a secret, a server or a self-hosted runner.
+name: installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"   # weekly: the other two repos move on too
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Manager-Ubuntu-SelfPrivacy-Over-Tor
+      - name: The tests' repo beside it
+        uses: actions/checkout@v4
+        with:
+          repository: selfprivacy-over-alternative-nets/selfprivacy-tor-tests
+          path: selfprivacy-tor-tests
+      - name: The site's repo beside it
+        uses: actions/checkout@v4
+        with:
+          repository: selfprivacy-over-alternative-nets/dev-dashboard
+          path: dev-dashboard
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: keepassxc-cli, ffmpeg, Pillow, Playwright and its Chromium
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q keepassxc ffmpeg
+          python3 -m pip install -q playwright pillow
+          python3 -m playwright install --with-deps chromium
+      - name: installer-spec.json is what the code and the catalog say
+        working-directory: Manager-Ubuntu-SelfPrivacy-Over-Tor
+        run: ./dash spec --check
+      - name: The installer's tests
+        working-directory: Manager-Ubuntu-SelfPrivacy-Over-Tor
+        run: bash .github/run-tests.sh ./dash
+      - name: The tests' tests, on this installer
+        if: always()
+        working-directory: selfprivacy-tor-tests
+        run: bash .github/run-tests.sh ./dash
+      - name: The site with this installer's spec (story steps = the install lines, the matrix)
+        if: always()
+        working-directory: dev-dashboard
+        run: bash .github/site-check.sh

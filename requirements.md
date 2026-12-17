@@ -1,29 +1,11 @@
-# Test requirements
+# Requirements — the installer
 
-## Commands & reproducibility
-1. Every command (in docs and chat) must be written in full, with all arguments explicit.
-2. All CLI arguments are required — no implicit defaults that silently change behaviour.
-3. Commands must fail fast, stating exactly which argument to set, when one is missing.
-4. The goal is that a random person on a random network/device can run the tests from the written commands alone.
-5. The test commands are run manually by the human, not by an AI that can resolve intermediate issues.
-6. An argument must be required only if silently defaulting it could make the run test the wrong thing or hit the wrong target unnoticed; values that are purely derived from a required argument (e.g. EXTRA from FLAKE) or are mere timeouts may keep defaults.
+Numbered across the three repos since the repo split of 2026-12-17 (req 230): a number is never used twice, and a new requirement takes the highest number in all three + 1. Here: 19–29, 70–73, 117–158, 160–164, 167, 190, 192–199, 201–203, 205–218, 220, 225, 228, 231. The others:
+- selfprivacy-tor-tests/requirements.md: 1–18, 30–51, 65–66, 77–92, 98–116, 159, 189, 191, 204, 219, 221, 223–224, 226–227
+- dev-dashboard/requirements.md: 52–64, 67–69, 74–76, 93–97, 165–166, 168–188, 200, 222, 229–230
+- dev-dashboard/flow_requirements.md: the setup diagram's (FR#)
 
-## Test matrix & scope
-7. Provide integration tests covering the whole UI / Flutter app.
-8. Every test has an accompanying recording, and the recording must correspond to what the test actually tests.
-9. Determine which tests can run on a single deployment and which interfere (require a fresh deployment).
-10. A test requires a fresh deployment when it changes settings/state that another test relies on relative to the clean/initial deployment.
-11. Group tests by whether they can share one deployment vs. must be isolated.
-12. Each test declares the repos it depends on; this scopes both its state identity and its clean-state gate.
-13. Structure: test group (A) with a command to run the whole group; tests within a group (A.1) each with a command to run just that test.
-14. Keep `N/A` for entries/combinations that are not available.
-
-## Networks
-15. Supported networks (the transport the app speaks, `--net`): Tor, Chutney (harness: private Tor test network), Https; roadmap: Yggdrasil, Hyphanet. Since the setup-diagram alignment (req 168) the matrix rows are **reach rows** — the diagram's Reach × Name views + the harness-only rows — each tied to one of these transports. The former Tor+https / Chutney+https placeholder rows (no test, no diagram view) are kept as **greyed-out**
-    rows (req 184).
-16. Per test, record which network SelfPrivacy uses.
-17. Per network, record in which network setup the test was run.
-18. Per network setup, record whether it was run Locally or on CI.
+A requirement is in the repo whose purpose it serves; the code of the engine every run goes through (the gates, a run's record) is the installer's dash, which the tests load as their engine.
 
 ## Network setups
 *(Setup ids = the setup diagram's Install × Network views, `<method>-<net>` — renamed 2026-10-30, req 168. The old ids in brackets are still accepted as aliases.)*
@@ -39,136 +21,11 @@
 28. `usb-0c`: as usb-0a, plus a wifi config for a different router (the diagram's Y).
 29. Use one diagram per setup family (direct-cable family, usb family) to avoid duplication, without altering any option.
 
-## Stamping & deployment identity
-30. Tests must only ever run against the most recent / desired code state.
-31. The system must be able to determine whether a deployed box corresponds to a given code state.
-32. The target is stamped at deployment with the identity of what was deployed.
-33. The stamp is based (hash-wise) on the list of repos, branches and commits used for the deployment.
-34. Dirty deployments are not permitted; if dirty, that must be indicated with a hashsum of the dirtiness.
-35. A test that uses the target retrieves the stamp from the device and links it to the code states it knows (locally or in committed history).
-36. A test that uses the target verifies the stamp first and refuses to run if it is not the desired state.
-37. This applies to every install method, including USB.
-38. A manual/USB test is one uninterrupted chain: prompt to insert the USB and confirm "did you install it on the target?", then continue into the test.
-39. When the box cannot be verified, distinguish "reachable but not stamped" from "unreachable".
-40. Tests error if the flake.lock does not correspond to the selfprivacy-api checkout (rev differs or checkout dirty).
-41. The dashboard shows an additional warning when the api checkout ≠ the deployed flake.lock pin (similar to the dirty warning).
-
-## Dirty / clean state & integrity
-42. At the start of a test, verify the code state is not dirty; if code changed, ask to commit the current state before running, so all tests run on the same code.
-43. The clean-state gate checks all repos a test uses, not just one.
-44. A submodule's working checkout must match the superproject's recorded pointer (no drift); otherwise refuse.
-45. Test-result data must not be a factor in the clean-state check (so multiple tests can run back-to-back without each run dirtying/altering the code state).
-
-## Results storage
-46. Commit all test-result data except videos.
-47. Videos are local-only artifacts; never committed.
-48. Store results in a separate repo (testresults) so recording results never dirties or changes the code commit.
-   *Changed since (2026-12-17):* req 226 — testresults is public: `./dash publish` pushes only `results.jsonl` and `logs/`, with
-   the stand-ins put in and scanned first; screenshots and the CLI's media stay on this computer; its history was rewritten.
-49. Results are keyed by the code state, so recording a result does not change that state.
-50. Easily see which commands were already run and what their output was, per commit/state.
-51. Be able to correct what is recorded for which test.
-
-## Dashboard / visualization
-52. An additional dashboard, based on the current one.
-53. Scroll through branches and commits (states) and reload the accompanying test history on selection.
-54. Hierarchy per test: test group → test → network → network setup → Local/CI.
-55. The selectable state at the branch/commit level is the whole repo combination (all repos/commits used), not a single repo.
-56. Per test run configuration, fold down the list of past runs for that configuration on the same state.
-57. Collapsing a test shows only the latest result for each configuration.
-58. Show pass / fail / N/A.
-59. Click a status dot to see that run's log/output.
-60. For local runs, view the recordings (both screenshots and videos).
-61. Commands are not always shown; they appear on hover, with a clickable copy item in the top-right corner.
-62. Hover/click the dirty-state warning to see which repos and branches are dirty.
-63. Show all repos and branches a test uses (even when clean) and the commits per branch per repo, so the exact config under test is visible.
-64. Display the deployed flake.lock pins for the selected state.
-
-## CI vs local
-65. Record, per run, whether it was executed Locally or on CI.
-66. In CI, the recorded repo/branch/commit is whatever CI checked out (the committed refs from the git server).
-
-## Dashboard / visualization (status model)
-67. The matrix is catalog-driven: it shows every test as the overview even with no results — each applicable network × setup × {Local,CI} cell defaults to ☐ todo.
-68. Cell statuses are todo / pass / fail / N/A (N/A for an unsupported network or a non-applicable setup).
-69. Hovering a ☐ todo cell shows the exact command to run that test (with a copy button).
-
 ## Setup availability (preflight)
 70. At the start of a test, verify the specified setup is available, as far as it can be checked.
 71. USB setups: a USB device is present (and empty, if emptiness is required).
 72. Wifi setups: a wifi spec (SSID, plus credentials as needed) must be specified.
 73. Verify the specified wifi is in range / yields internet only when that is possible without disturbing the current wifi connection (e.g. a scan confirms the SSID is in range; the PASSWORD can only be verified by associating, so it is tested only when a wifi radio is free — not the one in use — otherwise it is flagged as not-verified (orange warning); internet-through-it is not checked if that would require connecting).
-
-## Dashboard / visualization (explanatory hovers)
-74. Hovering a test group (level) or a test shows a brief explanation of what it tests (sourced from the catalog `levels`/`desc`).
-75. Hovering a ⚪ N/A cell shows a brief reason it is not available: a roadmap transport that is not implemented yet (catalog `future_networks`), or not applicable because that test does not exercise that transport.
-76. The matrix shows a sub-header row under the setup columns indicating the Local/CI split (each cell holds two dots: local, then CI).
-
-## Integrity — a result must reflect the committed code (no silent green)
-77. A pass must mean the committed code of the recorded state actually ran; any divergence between what runs and the intended code must be detected — refuse or fail, never a silent pass.
-78. Pins recorded for a run, and the pin gate, are read from the flake.lock that actually governs that run's build: a self-contained test uses its OWN flake.lock, not the backend's.
-79. The pin gate checks every input the governing lock pins (e.g. selfprivacy-api AND manager), not only the api.
-80. A nix build that reused an existing output (nothing built; no VM ran) is flagged (from_cache), not shown as a fresh run.
-81. An output fetched from a binary cache (substituted — built elsewhere, not run here) is flagged.
-82. A self-contained test's nixpkgs matches the deployed backend's nixpkgs (test ↔ production parity).
-83. L3 drives the app with a pinned toolchain (the app flake's flutter) and resolves deps with the lockfile enforced; a toolchain/dep mismatch fails loud instead of silently regenerating the lockfile.
-84. The box-identity check measures the box's actual running system (/run/current-system vs a baseline recorded at install), not only the install-time stamp.
-85. A run forced past a gate (--allow-dirty) is recorded and shown as forced — never indistinguishable from a clean pass.
-86. Manually-reported (click-through/video) results are marked manual/self-attested, distinct from automated runs.
-87. A transient/flaky retry attempt is retained (marked flaky), not deleted, so intermittent failures are not hidden.
-88. A checkout behind its tracked upstream blocks the run (after refreshing the remote ref); bypass only with --allow-dirty (then recorded as forced).
-89. A live target address (e.g. the backend .onion) is read live from the backend, not from stale local state.
-
-## Integrity — to implement (Track 2)
-90. L3 real-data assertions run against a known-clean backend baseline: mutable state (userdata, enabled services, users, DB) is snapshot/restored (or reset) per flow so a result reflects the code, not leftover state; what the reset cannot cover is logged.
-91. The clean-state check also catches build-affecting inputs invisible to `git status`: gitignored files (e.g. users.nix, .env) and a non-hermetic nix config (sandbox disabled / --impure).
-92. The recorded state identity is the exact build closure (derivation path/hash), not only the three input pins.
-
-## Dashboard / visualization (run history & flakiness)
-93. One circle never represents multiple runs; each run is its own circle.
-94. A config's runs are shown chronologically: collapsed shows only the most recent; expanded shows the full sequence, newest on top → oldest on the bottom.
-95. Flakiness is represented by the green/red sequence of per-run circles, not by an aggregate marker or count.
-96. Each run circle links to that run's log/media.
-97. A run carrying trust qualifiers (forced/manual/cached/substituted/behind) is marked per-run (e.g. a ring), distinct from a clean run.
-
-## Integrity — L3 backend targeting (Track 2, item 1a)
-98. L3 desktop flows run against the backend named by the test args (`--on <setup>`): `vm` → the local VirtualBox VM; `cable-0a/0b/0d/0c` / `wifi-0a/0d` / `usb-0a/0d/0c` → a deployed physical box reached over the LAN. The backend is never hardcoded to the VM.
-99. Running an L3 flow against a box requires `--ip`, `--key`, and `--token`; the box's API token is per-box and secret, so it is never defaulted (reproducibility reqs 1–6). Missing args fail fast, naming what to set.
-    *Changed since (2026-12-17, verify item 55 — the user: "Fix that" on round0 R1's token in the shell's history):* `--token` is no
-    longer written on an L3 line. Left out, dash reads the server's API token from `--keepass <FILE.kdbx>` (the newest entry
-    *SelfPrivacy API token (install of …)*, req 220) or asks it hidden (`box_api_token`); the server's own copy, read over SSH with
-    `--key`, only checks the answer (as req 217 checks the token typed back) — it never stands in for it (req 2: no value the
-    command does not show). `--token` still works, for automation without a terminal. The matrix's lines (`setup_map.box_args`), the
-    step commands, test_matrix.md and the catalog's `run` texts carry no token.
-100. For a box the dialed address is read LIVE from the box (req 89), never from stale local state: the onion from `/var/lib/tor/hidden_service/hostname`, the https host as `api.<domain>` where `domain` comes from the box's `/etc/nixos/userdata.json`.
-101. `chutney` is a laptop-local private Tor network, valid for `vm` only; a box is reached over `tor` (real onion) or `https` (public domain, system-trust LE cert — no tunnel/mkcert CA). An unsupported network×setup combination is rejected fast.
-102. An L3 run records the real setup as its `method` so the result lands in the correct matrix column; for a box, the deployment provenance the box-identity gate computed (stamp, measured running-system, box repos+pins) is recorded on the run.
-103. The clean-state, pin, and behind-upstream gates apply to every gated run — a test (identified by its `level`) as well as an install — not only installs. The L3 inner recorder does not re-gate a run whose outer run_entry already gated it.
-
-## Integrity — clean per-L3 backend-state baseline (Track 2, item 1b, req 90)
-104. Around each L3 flow the backend's mutable SP state (`/etc/nixos/userdata.json`: enabled services = `modules.*.enable`, users, dns/server/provider config) is snapshotted before the flow and restored after, so a real-data assertion reflects the code, not leftover state. Target-aware (the VM or the box the run used).
-105. The pre-flow state is compared to a captured known-clean golden baseline (keyed by the deployed backend's state identity + setup); drift is recorded (`l3_baseline_match`/`l3_baseline_drift`) and surfaced, not silently absorbed into the result.
-106. The golden baseline is blessed right after a fresh install — explicitly via `dash l3-baseline capture --on <setup> …`, or auto-captured from the first flow's pre-state with a loud note that it assumes a fresh install. It stores only a state hash + the module/user summary — never secrets.
-107. Restore is hybrid: service-enable changes are reverted via the `enable/disableService` mutation (which triggers the real rebuild), and any remaining `userdata.json` fields are file-restored; the restore reads the backend's `.onion` live.
-108. What snapshot/restore cannot cover is listed on the run (`l3_state_uncovered`) and logged — service DB/app content, a created user's home dir + password hash until the next rebuild, backups already pushed to a provider, DNS records created at a provider, and a disabled service's torn-down unit when no Tor mutation channel was available. No silent caps.
-109. Per-deploy local state (keepass secret DBs, L3 golden baselines) is git-ignored; the raw `userdata.json` is used only in-memory for restore and is never recorded or persisted.
-
-## Integrity — hidden build inputs (Track 2, item 2, req 91)
-110. The clean-state check also catches build-affecting files that `git status` cannot see: a catalog `guard_paths` file (e.g. users.nix, .env, .envrc, flake.local.nix, local.nix, secrets.nix) that is gitignored AND present in a repo under test is recorded (`guard_files`, with a content sha) and warned. A tracked guard file is already in the committed state, and an untracked one already trips the dirty gate — so only the gitignored+present (truly invisible) case is surfaced.
-111. A self-contained nixosTest VM build must be hermetic: if the host nix `sandbox` is not `true`, or the build command passes `--impure`, the run is refused (recorded `hermetic`/`hermetic_problems`, with `nix_sandbox`/`impure`). Bypass only with `--allow-dirty` (then recorded as forced). This catches host state leaking into a build that is supposed to reflect only the committed code.
-
-## Integrity — full build-closure identity (Track 2, item 3, req 92)
-112. The recorded state identity is the exact build closure, not only the three input pins (api/nixpkgs/manager). A self-contained test (L1/L2) records its derivation path (`drv`/`closure`, via `nix eval <attr>.drvPath` — which captures every transitive input); a box run records the box's running-system store path (`closure`). A short hash of the closure is folded into `state_id` so two builds that differ only in a transitive input cannot collide on one identity.
-113. The matrix surfaces the closure per run (in the run-history drawer) and flags closure divergence: more than one distinct build closure across runs on the same code-state key means a transitive input changed (same commits, different actual build). The sidebar grouping stays by repo-commits so a code state still shows all its tests together.
-
-## Harness UX — fail fast before I/O
-114. Args-only preconditions are rejected before any git fetch / lock read / SSH: a no-op entry (@todo/@manual) or an L3 run whose args can't work (no --on; a box setup missing --ip/--key/--token; chutney on a box; an android client not yet supported) fails in milliseconds, instead of paying per-entry base-building (notably `repos_behind_upstream(fetch=True)`'s `git fetch`). The authoritative box checks (reachability, live onion/domain, stamp identity) still run for valid args.
-
-## Reproducibility — retargeting the rig to new hardware
-115. Pointing the netboot + deploy rig at a different target device is a single scripted, explicit-args operation — not a hand-edit and not an AI task. `dev-dashboard/tools/retarget_device.sh` discovers the new target's NIC MAC and disks from the running netboot installer over SSH, then rewrites the two hardware-specific files (the `dnsmasq.conf` MAC→pinned-IP reservation and the `disko.nix` disk layout, by stable by-id), with backups, a confirm before wiping, and single- or dual-disk support.
-
-## Integrity — install-method must match the claimed column
-116. The deployment stamp records the install method, and a test that runs against a box verifies it: a result only lands in an install-method column (usb vs lan/netboot vs vm) if the box was actually installed that way — matched by family, since the fine `a/b/c/d` variants share one install. Otherwise the run is refused (bypass `--allow-dirty`, recorded as a method mismatch), so e.g. a `usb-*` cell can't go green against a lan-installed box.
 
 ## Install UX — verify the right target device
 117. The harness helps you install to the RIGHT physical device, not just the right code. `dash find-target` discovers candidates — the netboot DHCP leases first (a device that booted into the installer), then a scan of every connected LAN incl. the direct-cable netboot subnet — shows each MAC+IP, and asks you to confirm the one matching the MAC shown on the target's own screen before printing the install command. The install itself stays MAC-locked (it finds/adopts the box only by the MAC you pass), so it can never silently talk to a different machine.
@@ -527,17 +384,6 @@
    prints the public URL. (Reinforces reqs 139/144; stated here explicitly as a gating check with the same
    detect → pause → re-check pattern as req 157.)
 
-## ⛔ CARDINAL TESTING RULE — ONLY FULL, FROM-SCRATCH, NEW-USER RUNS COUNT
-159. **A VALID TEST IS A COMPLETE RUN OF THE WHOLE FLOW FROM SCRATCH, AS A BRAND-NEW USER — NEVER A
-   RESUMED, "FINISHED", OR HAND-PATCHED BOX.** The entire point is to prove a non-technical new user can
-   complete `find-target → install → finish → public-access` end-to-end with ZERO hand-fixing (req 149).
-   Therefore: ONCE A RUN HAS BEEN MUDDLED WITH — a mid-flow patch, a developer/AI intervention, a half-done
-   state, or a bug worked around by hand — THAT RUN IS DEAD AND PROVES NOTHING. Do NOT offer to "just finish
-   the box", resume the apply, or continue from the broken intermediate state; a box reached by any path
-   other than the one-shot new-user flow is NOT evidence the flow works. AFTER ANY FIX TO A SCRIPT, THE ONLY
-   VALID NEXT STEP IS TO RE-RUN THE ENTIRE FLOW FROM THE VERY BEGINNING (A FRESH REINSTALL). (Reinforces
-   reqs 5, 10, 42, 149 — tests run on a clean state, from the written commands alone.)
-
 ## DOMAIN, DNS & Services fixing with TAILSCALE
 160. **On a Tailscale (single-hostname tunnel) setup the app's Domain tile MUST SHOW THE DOMAIN — a real
    value, never a grayed-out / skeleton box — even though DNS management is Not-Applicable
@@ -585,80 +431,6 @@
    decentralised ipv6+DuckDNS path. The `--expert-mode` flag currently lives on `add-cloudflare.sh`; thread
    it through `resolve_flake.sh`/`dash` so an expert can choose during `find-target` too (follow-up).
 
-## Diagram conventions & CLI-flow visualisation
-165. **Every setup/flow diagram uses ONE shared colour convention; and `networks.md` carries a CLI-flow
-   diagram composing the per-method sub-flows.** Colour key (established by the Tailscale Funnel diagram
-   `docs/tailscale.svg`, reused everywhere): **blue** = the host / laptop and its CLI container; **purple**
-   = a CLI action/choice the user makes; **gray** = a website/browser step; **orange** = something that
-   happens on the target box; **green** = an information piece / what gets CREATED (auth key, node, name,
-   public URL, `.onion`). `docs/cli-flow.svg` (embedded in `networks.md`) shows WHICH questions the user is
-   asked for EACH public-reachability method and WHAT each creates — a composition of the per-method
-   sub-flows (tailscale, ipv6+DuckDNS, cloudflare quick/named, ngrok, pinggy, localtunnel, router, none)
-   between the common head (`find-target` → reachability choice) and tail (network-setup → install →
-   finish → `./dash app`); the tailscale sub-flow's full entity view is the standalone `tailscale.svg`.
-   `docs/tunneling.svg` shows the reachability ROUTES (the Tunnel-relay box holds one sub-box per provider:
-   Tailscale/Cloudflare/ngrok/Pinggy/LocalTunnel; DuckDNS-over-IPv6 is NOT a tunnel — direct IPv6, no
-   relay, so it is a separate route). All diagrams render deterministically via `docs/render-diagrams.sh`
-   (pinned plantuml; edit the `.puml`, never the `.svg`); the pre-commit hook + CI enforce they are current. *(Deleted 2026-12-17 with the other PlantUML diagrams (tailscale, cli-flow, tunneling) of README.md / networks.md: the diagram site, flow.html, replaces them — flow_requirements.md FR1.)*
-
-## CLI-flow diagram requirements (`docs/cli-flow.puml`) — tracked, extend as specified *(Deleted 2026-12-17 with the other PlantUML diagrams of README.md / networks.md: the diagram site, flow.html, replaces them — flow_requirements.md FR1.)*
-166. **The CLI-flow diagram is a numbered, sovereign-first reachability decision tree** (reuses the
-   `setup-flow.puml` intelligence). Running list of its requirements:
-   1. **Every step is NUMBERED** so it can be referenced/edited precisely: `[0]` find-target, `[0b]`
-      host-IPv6 detect, `[S1]` onion, `[A.1..A.3]`, `[B.0..B.6]`, `[C1..C4]`. (Say "edit A.2" / "add B.7".)
-   2. **Fully-sovereign options (your own infra, NO third-party relay) are listed FIRST and coloured
-      ORANGE with a ⚠** — `.onion` (S1), router port-forward (A.1), direct IPv6 (A.2, B.6). NB: orange here
-      = "sovereign", which DIFFERS from `tailscale.svg` where orange = the target box (documented per-diagram
-      in each legend). [if you want one unified colour scheme across diagrams, say so.]
-   3. **Port-forward carries explicit warnings:** it is ⚠ difficult; and **the 5 DNS A-records are entered
-      DIFFERENTLY at each registrar**.
-   4. **`[0b]` auto-detects whether THIS host has working IPv6**; if yes, the direct-IPv6 options are
-      surfaced first. The host is only a HINT — the BOX's own IPv6 is re-verified post-install (req 140).
-   5. **Structured as A (I already have my own domain) vs B (I don't).** A: port-forward (A.1) / direct
-      IPv6 via your registrar's AAAA (A.2) / Cloudflare NAMED tunnel (A.3). B: get a free domain (B.0:
-      nic.eu.org delegable but ⚠ ~days approval, or DuckDNS/afraid instant A/AAAA-only) / Tailscale default
-      (B.1) / cf-quick (B.2) / ngrok (B.3) / pinggy (B.4) / localtunnel (B.5) / DuckDNS+direct-IPv6 (B.6).
-   6. **Facts the diagram must state (verified 2026-10-11):** Tailscale Funnel can NOT serve your own domain
-      (cert/SNI is `*.ts.net`); "DuckDNS without port-forward" is really **direct IPv6** (AAAA) — DuckDNS is
-      only a free-NAME provider, so with your own domain you set the AAAA at your own registrar; whether
-      port-forward is even possible is auto-checked via **CGNAT detection** (public IP vs WAN / `100.64/10`;
-      true inbound still needs an external probe).
-   7. Same shared colour key as req 165 otherwise (purple = CLI step, gray = website step, green = created).
-   8. **CORRECTION to item 2 (orange):** orange now means **the TARGET device** (consistent with
-      `tailscale.svg`), NOT sovereign — because this diagram now also draws the target. Sovereign options are
-      instead **listed FIRST and marked ⚠** (no orange fill).
-   9. **Containment:** a big **HOST** box (blue = your laptop) holds ONE box **per terminal** — Terminal 1 =
-      the `sudo ~/netboot/start-netboot-server.sh` server you START FIRST and leave running; Terminal 2 =
-      the `./dash` CLI holding the question + input boxes. The **TARGET device** is a separate orange box;
-      arrows show Terminal 1 netbooting it over the direct cable and it appearing as a find-target candidate
-      (by MAC). ALL CLI steps + the sudo command run on the HOST.
-   10. **Every question has an INPUT box to its RIGHT** showing the allowed input: a range (`[1..n]`,
-      `[1-8]`, `[1-4]`), a yes/no (`[y/N]`), or a format (`tskey-auth-…`, `<label.example.org>`, `<SSID>` +
-      `<password, 8..63 chars>`, `--domain <host> --token <token> --apex`). Values unknown a-priori (the box
-      LAN IP, the candidate MACs/IPs) are shown as **examples / `<placeholder>`**.
-   11. **`[0]` find-target shows the candidate list** to pick from (`[1] MAC… · IP…`) and the printed
-      Terminal-1 sudo command; **`[0b]` is a yes/no decision** (host IPv6? → yes: direct-IPv6 offered first /
-      no: relay · .onion).
-   12. **The flow is chained question → (answer) → next question** down to the green "public URL + .onion
-      ready" outcome.
-   13. **Colours in this diagram:** blue = host · white = terminal · purple = a question · **yellow = the
-      INPUT you give** · orange = the target device · green = what's created.
-   14. **After `[0b]` the flow BRANCHES into a method tree:** `[1.Y]` host-has-IPv6 → direct-IPv6 (1.Y.A ⚠
-      sovereign) · DuckDNS+IPv6 (1.Y.B ⚠) · Tailscale (1.Y.C) · relays CF/ngrok/pinggy/localtunnel (1.Y.D);
-      `[1.N]` no-IPv6 → IPv4 port-forward (1.N.A ⚠) · Tailscale (1.N.B, recommended) · relays (1.N.C). Each
-      method node carries its sub-question inline. Relays are dual-stack (so they appear in BOTH branches);
-      direct-IPv6 & DuckDNS-IPv6 REQUIRE IPv6 (1.Y only). A `[1.Y-check]` node sits AFTER `[Q2]` — see items 15-17 + req 167.
-   15. **The method options are stacked VERTICALLY WITHIN each branch box.** `[1.Y]` and `[1.N]` are
-      ENCLOSING boxes (restored); their options (`1.Y.A..D` / `1.N.A..C`) run top-to-bottom INSIDE each box,
-      never side-by-side — forced via hidden layout edges. The two branch boxes themselves may sit
-      side-by-side. Vertical spacing minimised (`skinparam ranksep`). A yellow INPUT box to the right of
-      its question is also permitted.
-   16. **`[1.Y-check]` is placed AFTER `[Q2]`** (it depends on the chosen network) and BRANCHES: **back to
-      `[1.Y]`** (re-pick a method) or **forward to run-it-now**. OPTIONAL — only for a 1.Y IPv6 method with
-      `[Q2]` = 0c/0d (a different network).
-   17. **`[Q2]` lists its real options:** 0a cable→R (no wifi) · 0b cable→R + wifi→R (SAME router) · 0c
-      cable→R + wifi→B (a DIFFERENT router) · 0d wifi-only (cable removed). (0b/0c corrected 2026-10-11.)
-
 ## IPv6 must be verified on the TARGET, not assumed from the host
 167. **An IPv6-requiring method must be verified against the target's ACTUAL network — up-front AND
    post-boot — never assumed from the host's IPv6.** The `[0b]` host-IPv6 detection is only a HINT: the host
@@ -672,168 +444,7 @@
    fails-fast when the box lacks v6) with the explicit host≠target warning + the named NO-IPV6 post-boot
    error. (Script wiring of the prompt + the named error is a follow-up; the detection already exists.)
 
-## Test matrix ↔ setup diagram (2026-10-30)
-168. **The test matrix's axes ARE the setup diagram's toggles** (`flow.html#setup-map`, data
-   `docs/diagrams/setup-map.json`): a **setup** (`--on`, a matrix column) = one Install × Network view, named
-   `<method>-<net>` (`cable-0a` `cable-0b` `cable-0d` `cable-0c` `wifi-0a` `wifi-0d` `usb-0a` `usb-0d` `usb-0c`,
-   and `vm`), in the diagram's order; a **reach row** (`--reach` [`--name`], a matrix row group) = one Reach ×
-   Name view (`onion`, `tailscale`, `cloudflare` buy|trycf, `ipv6` buy|duckdns, `portfwd` buy|duckdns), tied to
-   the transport the app speaks (`--net`). Rows the diagram doesn't have are explicitly **harness-only**
-   (`onion` over `chutney`, `local` https — VM only) or **future** (Yggdrasil, Hyphanet); the L1/L2 `test-vm` is
-   harness-only too. `catalog.json` (`setup_map`, `setups`, `reach_rows`), `networks.md` and `test_matrix.md`
-   say the same thing.
-   *Changed since:* FR187 — USB stick first, wifi-only first (`usb-0d usb-0a usb-0c cable-0d cable-0a cable-0b cable-0c wifi-0d
-   wifi-0a vm`, defaults usb / 0d); req 188 — the future rows (Yggdrasil, Hyphanet) are gone; req 214 / FR189 / FR167 — the Fallback
-   (Tor) and Backup toggles are look-only, not matrix axes (`diagram_alignment` compares method / net / reach / name / scenario /
-   vpn).
-169. **The alignment is checked, not assumed:** `./dash setups` compares the catalog with the diagram's
-   toggles (option values + labels, the Network values each Install offers, the Names each Reach offers, and
-   every diagram view has a matrix setup / reach row, every matrix row is a diagram view, every setup's net
-   matches its id) and `./dash setups --check` exits 1 on a mismatch; the dashboard runs the same checks for its
-   banner.
-170. **Every matrix setup and reach row links to its diagram view** (▦ on the column/row headers, and per cell
-   `flow.html#setup-map;method=…;net=…;reach=…;name=…`); every run records its `diagram_view`.
-171. **`--reach` is required for every L3 run** (+ `--name` exactly when the diagram offers names for that
-   reach) and is validated args-only before any I/O: it must fit `--net` (onion → tor|chutney, the rest →
-   https), harness-only rows are VM-only, and it must be wired for that backend (one-hostname tunnels —
-   tailscale, cloudflare trycf — and the VM over a public route have no automated L3 yet: ○ in the matrix).
-   L2 derives its row from `--net` (tor → onion, https → local). Runs record `reach`, `reach_name`, `reach_row`.
-172. **Each diagram route's apply step is a matrix row**: `reach.<row>` runs `tools/add-cloudflare.sh` against
-   an installed box over SSH with every input explicit (`--on <box setup> --ip --key` + the route's
-   `--env` values); it is box-only (the VM's reach is fixed by the harness).
-   *Changed since:* req 192 — a route's secrets are asked hidden before the run (the Cloudflare API token, req 206; the Tailscale
-   API token, req 202), never on the line; the other inputs stay explicit. Since 2026-12-17 (verify item 60) the DuckDNS token too: `reach.ipv6-duckdns`
-   asks it (`asks`, checked by `duckdns_token`: 8-4-4-4-12 hex, a pasted update link cut down to it; KeePass title *DuckDNS token*,
-   after another install it goes to the server over SSH, into its updater), `tools/add-cloudflare.sh` takes it from the environment, and a
-   USB install line can make the server reachable in the same run, `… --reach ipv6 --name duckdns` (req 192) — there the STICK carries
-   the token (`"stick": true`) and the server's own updater uses it from its first start; the step only looks (req 193, *Every
-   credential on the stick*, 2026-12-17).
-173. **Old setup ids keep working as aliases** (`lan-setup-0a..0d` → `cable-0a..0d`, `lan-setup-1/2` →
-   `wifi-0a/0d`, `vm-local` → `vm`; `install.<old>` → `install.<new>`) and old records land in the new columns;
-   ids with no diagram view are refused with the reason (`usb-0b`; the coarse `lan-setup-0` / `usb` /
-   `native-ethernet` need their Network variant).
-174. **A run forced past a gate with `--allow-dirty` is recorded as forced for L3 too** (req 85): the outer
-   gate's forced reasons are carried onto the inner flutter record — on every attempt, incl. a retried (flaky)
-   one (before, an `--allow-dirty` L3 run was recorded as a clean pass). Bypassing the box-identity gate (box
-   unreachable / not stamped / no `--ip --key`) is a forced reason too: `box-unverified:<why>`.
-175. **`install.vm` builds the VM image from source** (`SP_BUILD_MODE=build`, the committed backend flake) — a
-   downloaded release image would not be the code under test (req 77) — and `./dash vm-up` starts the
-   installed VM with the harness's stable VirtualBox settings and waits for its .onion, so the VM procedure
-   in `test_matrix.md` is complete with no hidden step.
-176. **A run log never contains the box API token.** `dash` redacts the token values a run knows (`--token` /
-   `API_TOKEN`, `--dart-define=API_TOKEN=…`) and any 64-hex string from the echoed command, the log header and
-   every streamed line; the installer/apply scripts print a command that READS the token over SSH
-   (`tools/net_lib.sh token_cmd`), never its value (logs are committed by `./dash publish`; round0 R1).
-   *Changed since (2026-12-17, verify item 55):* the token is also kept off the command line itself — the L3 lines and `./dash app`
-   / `apk` ask it hidden or read it from KeePass (req 99), so the shell's history never holds it. And `./dash publish` now puts the
-   stand-ins in and scans before it pushes (req 226): a token value a log still held, a `*_TOKEN=` value or a 64-hex string is
-   replaced, anything else found stops the publish.
-177. **`reach.*` applies never wait on a hidden prompt:** under `./dash run reach.<row>` every input is on the
-   command line (req 172), so `dash` sets `SP_NONINTERACTIVE=1` and `add-cloudflare.sh` fails fast on a missing
-   value instead of prompting (a prompt could not show through dash's line-by-line output relay).
-   *Changed since:* req 192 — the secrets are asked hidden or read from KeePass, not given on the command line;
-   `SP_NONINTERACTIVE=1` and failing fast without a terminal still hold.
-178. **The VM install gets enough RAM.** `install.vm` runs `build-and-run.sh` with `SP_VM_MEMORY=4096`: the
-   installer builds the whole system INSIDE the live ISO (RAM-backed root), and on 2026-10-30 a 2048 MiB guest
-   livelocked for 55 min (both vCPUs pegged, sshd unresponsive, no disk writes — recorded as a failed
-   `install.vm`); with 4096 MiB the same install peaked at 2469 MiB of guest RAM in use (more than the old VM
-   had in total) and completed in 15 min (over the 900 s budget → recorded `slow`).
-179. **The L3 lock check matches what L3 actually does.** The committed app is resolved with
-   `flutter pub get --enforce-lockfile` (pinned toolchain; req 83) BEFORE anything is injected. The harness's
-   injected test needs the SDK's `integration_test`, which the app doesn't declare, so the second resolve (after
-   injection) may only ADD packages to the lock (observed: integration_test, flutter_driver,
-   fuchsia_remote_debug_protocol, process, sync_http, webdriver); any change to a package the committed lock pins
-   fails loud. (Before, `--enforce-lockfile` ran after the injection and could never pass — no L3 run succeeded
-   since it was introduced.)
-180. **L3 builds the app with ONE consistent toolchain:** the app flake's `.#linux` shell (Flutter engine, GTK, C/C++
-   toolchain, Mesa EGL and every tool from the same nixpkgs as its Flutter). The default devShell mixes two nixpkgs:
-   its GTK no longer links against the Flutter 3.44 engine, and a build that fell back to the host compiler (a stale
-   gitignored `build/linux` CMake cache pointing at `/usr/bin/clang++`) crashed on the host's newer glibc. A Linux
-   build dir configured with any other compiler than that shell's is discarded before the build (a hidden build
-   input, req 91). Each L3 run's `nix develop` temp files go to its own on-disk TMPDIR, deleted afterwards (they
-   filled the RAM-backed /tmp).
-181. **A box https result is filed under a reach row only if the box really uses that route**, checked live
-   before the app runs (`dash verify_reach_route`): Name — duckdns ⇔ the box's domain is `*.duckdns.org`;
-   Reach — port-forward ⇔ the public DNS A of `api.<domain>` (DNS-over-HTTPS, never `/etc/hosts`) is the box's
-   public IPv4 and none is non-public (private, carrier-grade NAT, loopback, link-local); direct IPv6 ⇔ its public
-   AAAA is one of the box's global IPv6s; Cloudflare ⇔ `cloudflared-sp` is active on the box and the name's public A
-   records are global and NOT the box's own public IPv4 (that is a port-forward with cloudflared merely running). The TLS chain is checked against the
-   system CAs (`curl` without `-k`) and the app gets `HTTPS_CA=/etc/ssl/certs/ca-certificates.crt`, so it validates
-   the real certificate (without `HTTPS_CA` the app's dev mode trusts any certificate). A mismatch refuses the run
-   (`--allow-dirty` → forced `reach-unverified`); the evidence is recorded (`reach_evidence`). The box-identity gate
-   compares the box's stamped setup with `--on` exactly (req 168), not just the install family.
-   Tested without a box by `python3 tools/test_reach_route.py ./dash`: live DNS-over-HTTPS + TLS against public
-   hosts (badssl.com for broken certificates), every route decision with canned box answers, and the refuse /
-   `--allow-dirty` wiring.
-   *As built:* the Cloudflare check asks for the service `cloudflared-sp` (dash `verify_reach_route`); a server installed from the USB
-   stick runs the tunnel as `selfprivacy-cloudflared` (req 193), so an L3 run over `--reach cloudflare --name buy` against one would
-   be refused (found by reading, not run; `add-cloudflare.sh` already knows both names).
-182. **The L3 golden baseline is per install, not just per code state:** its key adds the backend's
-   `/etc/machine-id` (new on every fresh install), so every fresh VM/box gets its own golden from its first flow
-   (or `./dash l3-baseline capture`). Before, a fresh reinstall of the same code was compared with the previous
-   install's golden and always reported "drift outside modules/users" (its userdata.json holds per-install values).
-183. **Every run checks the matrix still matches the setup diagram first** — the same check as
-   `./dash setups --check`, run by `run`, `wrap` and `report` before anything else, and again inside every single
-   test run (so `here`, the VM bring-up and the L3 recorder are covered too). On any mismatch nothing runs and
-   nothing is recorded; there is no override (not even `--allow-dirty`), because a result filed under drifted axes
-   lands in a matrix cell that no longer means what it says.
-184. **Rows without a diagram view or a test stay in the matrix, greyed out**, instead of being dropped: Tor + https
-   (`onion-https`, `--net tor+https`) and Chutney + https (`onion-chutney-https`, VM only) — the old matrix's
-   placeholders. *(Changed by req 188: the ngrok / Pinggy / LocalTunnel rows were removed again.)* Each carries its reason (catalog `reach_rows[].greyed`), shown on
-   hover; `dash` refuses to run or report them, they get no diagram link, and the alignment check (req 183)
-   ignores them. Giving one a diagram option and a test turns it into a normal row.
-
 ## Test matrix layout — one view at a time, like the diagram (2026-11-04)
-185. **The matrix shows ONE Reach × Name × Scenario view at a time, chosen with the diagram's own toggles.** The toolbar's
-   Reach · Name · Scenario are single-select, in the diagram's order and with its labels (Name / Scenario read *— n/a* where
-   the diagram offers none for that Reach); the row group below is that view's tests — install (per setup), make reachable,
-   the L3 flows (desktop / android) — the tests stay in the rows. For `.onion` the view's rows are the diagram's row plus the
-   harness chutney row and the greyed-out Tor + https placeholders. The matrix-only reaches (harness `local`, the greyed-out
-   relays, the future transports) are offered after the diagram's five, styled as before. The URL is the diagram's:
-   `index.html#method=…;net=…;reach=…;name=…;scenario=…` (its keys, its order) — the ◧ link of a diagram view lands on that
-   view and the matrix's ▦ link goes back to it. L1 / L2 keep their own tables (the harness test-vm's own rows), untouched by
-   the selection; the client chips (desktop / android) stay a show/hide filter of the harness.
-   *Changed since:* req 188 — of the matrix-only reaches only local https is left (a greyed chip); req 191 — a fourth toggle, VPN.
-   *The ask (2026-11-04; the user's words are lost, this is the design spec's
-   `docs/superpowers/specs/2026-11-04-matrix-one-view-scenario-design.md` summary):* on
-   `index.html#method=cable;net=0a;reach=ipv6;name=buy;scenario=first` make Reach, Name and Scenario selectable; columns per Install
-   with a sub-column per Network, local and CI per result; the tests stay in the rows; ready for the Tailscale view's options (Name
-   n/a, Scenario First install · Reinstall · Restore); layout only.
-186. **Every Install × Network view is a column, always:** Install → its Network variants → local | CI (the VM's single
-   column), in the diagram's order. `method` / `net` in the URL never hide columns: they mark the column of the diagram view
-   you came from (◧ in its header, the column tinted; click another column header to move the mark, the same one to clear
-   it). The Install / Network show-hide chips are gone.
-187. **Scenario is a matrix axis, aligned like the others.** Catalog `setup_map.scenarios` mirrors the diagram's Scenario
-   toggle and `reaches[].scenarios` says which scenarios each Reach offers (Tailscale, Cloudflare, Direct IPv6: *First
-   install · Reinstall · Restore a backup*; a Reach the toggle's `optionsWhen` doesn't list offers none, as `flow.js` reads
-   it). The alignment check (`./dash setups --check`, the gate of every run, the page banner) compares them, and every
-   toggle's `default` with the catalog's first entry (the matrix's default selection). A run that recorded no `scenario` is a
-   *First install* — every valid run is from scratch (req 159) — so today's runs land under `first`. The other scenarios are
-   NOT recordable yet: `dash` takes no `--scenario`, so those cells read ○ *not wired* with that reason, never a command that
-   would file a reinstall under *first*. Wiring it = `--scenario` on `run` / `wrap` / `report`, required exactly when the
-   diagram offers scenarios for that Reach (the `--name` rule, req 171), recorded on the run and in `diagram_view`, and
-   `setup_map.scenario_arg = "--scenario"` so the matrix prints it in every cell command; it changes every documented L3 /
-   reach command of the Tailscale, Cloudflare and Direct IPv6 rows (test_matrix.md, networks.md, README, the installer's
-   NEXT STEPS block and add-cloudflare.sh's printed lines).
-188. **The matrix's Reach toggle offers what the diagram offers, plus local https, greyed.** The ngrok / Pinggy /
-   LocalTunnel rows (greyed, req 184) and the Yggdrasil / Hyphanet roadmap rows are removed from the matrix, so their
-   options are gone from the toolbar; a route gets a row once the diagram has an option for it. `local https` stays —
-   it is the only https test that needs no box (VM L3, L2 `--net https`, the self-hosted `l3-https` CI job) — but its
-   chip is greyed, because the diagram has no such option; it stays selectable and its tests run (unlike a greyed-out
-   row, which `dash` refuses). The Tor + https / Chutney + https placeholders stay as greyed-out rows under .onion.
-   *(The user, 2026-11-04: local https goes once a VM-reachable real route — the Cloudflare quick tunnel — has an automated L3; not
-   yet: `cloudflare-trycf` has `l3_wired: []`.)*
-189. **An onion L3 flow runs only when its transport is really up; a transport outage is refused, not recorded as an
-   app failure.** Host Tor counts as up only when it CARRIES traffic through SOCKS 9050 (`_tor_socks_works`: a fetch through
-   the proxy, two independent targets), not when the port merely listens. On 2026-11-04 the network blocked Tor: the
-   dash-started tor sat at bootstrap 5% for 12 h with 9050 open, the app's `main()` blocked in
-   `ApiConnectionRepository.init()` before `runApp` (the recording shows only "Test starting…"), and all 7 Tor flows were
-   recorded as false "could not connect" fails. Now `_ensure_tor` waits for traffic (≤150 s) and, before an onion flow,
-   `run_l3_flutter` requires the backend's .onion to answer over SOCKS; otherwise it refuses with the cause — host Tor not
-   running / listening but not bootstrapped (the network blocks Tor) / hidden-service descriptor not published / the
-   chutney backend not up — and, like the mkcert-CA and pub-get refusals, injects and records nothing. The test
-   assertions are unchanged. Test without a VM: `python3 tools/test_l3_transport_gate.py ./dash`.
-
 190. **An install asks a new user only for what is theirs; everything else is derived, offered or discovered — and printed and
    recorded in full.** (User, on the port-forward DuckDNS story's install line: *how can grandma have an ssh key … think again
    about what is really required and what can be a default … fill them in as default for transparency, but don't let the user
@@ -880,55 +491,6 @@
    public-flake rule now holds for the LAN-cable and wifi lines too — `./dash run install --over-cable <NETWORK_PORT> --domain …` and
    `./dash run install --over-wifi <WIFI_PORT> --domain …` start the stick's own installer over the network, with a fresh key pair and
    the public repo's image; nothing on them is an address, a MAC, a key or a local path, and the wifi's password is asked hidden.
-
-191. **The setup diagram's VPN toggle is a matrix axis — four levels — and `dash` checks a run's level against what it can see.**
-   (User: *I want to add an option for "use vpn" … show the options No / Yes (IPv6 & port forwarding) / Yes (IPv6 only) / Yes (port forwarding
-   only)* — the diagram side is `flow_requirements.md` FR153.) A level says what a VPN gives the setup: `off` nothing; `v6` IPv6 where it is
-   missing — the visitor's device through a VPN with an IPv6 exit (in a run: Mullvad on the test computer) and/or the box through a tunnel
-   that lets IPv6 in; `pf` the box has a tunnel to a VPN that gives it a public IPv4 of its own with inbound 443; `v6pf` both from one tunnel.
-   **Catalog:** `setup_map.vpns` (the four, labelled as the diagram's toggle) mirrors the toggle; `reaches[].vpns` and `methods[].vpns` mirror
-   its two `optionsWhen` lists (a view has the choice where both list it: Direct IPv6 all four, Port-forward `off|pf|v6pf`, the cable / wifi /
-   USB installs); `vpn_arg` = `--vpn`. The alignment check (`./dash setups --check`, the gate of every run, the page banner) compares the
-   values, labels, the default (= the catalog's first entry) and both lists.
-   **`--vpn off|v6|pf|v6pf`** on `run` / `wrap` / `report` is taken only for such a view and refused elsewhere with the reason (another reach,
-   `v6` on the port-forward route, the VM, a test without a visitor, a make-reachable step). For a `run` it may be left out: dash then derives
-   what it can see — `v6` when the Mullvad app on this computer is connected, else `off` — prints it and writes the flag into the recorded
-   command (`cmd_full`), so the record stays the whole truth (req 190); a WireGuard tunnel up on the box could be any of three levels, so then
-   the flag is required. Given, it is **checked before the app runs**: `off` while the Mullvad app here is connected, or while the box has a
-   tunnel up, is refused; `v6` needs a VPN in play (Mullvad connected here, or the box's tunnel) and Mullvad's exit to be Mullvad's; `pf` /
-   `v6pf` need a WireGuard interface up on the box (`ip -o link show type wireguard`, over SSH; unreadable = refused). On Direct IPv6, `off`
-   and `v6` also need an IPv6 way out of this computer (a connection attempt to `api.<domain>:443` over IPv6): none — *Network is unreachable*
-   — means this computer is the diagram's friend on the IPv4-only phone and the run is refused with the way out, in full (`mullvad tunnel set
-   ipv6 on && mullvad connect`, then the same command, filed under `--vpn v6`; or a network with IPv6); `pf` / `v6pf` need none — the app
-   dials the VPN's IPv4. The route check (req 181) knows the level: with `pf` / `v6pf` the A record is the VPN's public address, not what the
-   box sees as its own, so it must be public (and on Direct IPv6 present at all). A refusal injects and records nothing, like the Tor outage of
-   req 189: it is the visitor's or the box's network, not an app or route failure; a way out that exists while the box does not answer is the
-   route's own trouble — the app runs and its result is recorded with the evidence. A `wrap` (no app run to check against) records the level
-   as given, refusing only `off` while Mullvad is connected; a manual `report` must say the level (dash did not drive the app).
-   **Recorded:** `vpn`, `vpn_evidence` (the Mullvad app's state here, whether the exit it sees is Mullvad's and has IPv6, the server's public
-   name, the box's tunnel, the IPv6 attempt's outcome, and whether the level was derived) and `diagram_view` ending in `;vpn=…`. NEVER an
-   address: the Mullvad app prints this computer's public IP and place, and they stay out of every record (results are published).
-   **The matrix page:** a *vpn* group in the toolbar with the levels the reach offers (*— n/a* elsewhere), `vpn` in the URL after `scenario`,
-   carried by ◧ and ▦ both ways. An app-flow cell that has the choice ends its command in `--vpn <level>` and shows that level's runs only — a
-   run that recorded none went without a VPN; the VM's cells, the install row and the make-reachable row are the same for every level (no dash
-   step sets a tunnel up yet). A run's detail says its level and the evidence.
-   Tests without a box, a VPN account or IPv6: `python3 tools/test_vpn_gate.py ./dash` (101 checks: the alignment, where `--vpn` is taken,
-   the Mullvad app's answers, every errno of the IPv6 attempt, the box's tunnel, every decision of the level check, the route check per
-   level, no address in the evidence, the refusal before the app runs, the level on the record, a wrapped command, `report`) and `python3
-   checks/ui_vpn.py` (the matrix page). The test's last part prints what the computer it runs on really answers (and asserts nothing about
-   its network): on an IPv4-only network with the Mullvad app disconnected that is *disconnected* and *no-route* — a Direct IPv6 run from
-   there is refused with the instruction to connect.
-   NOT verified: a real L3 run at any level (the cardinal rule; `v6` needs a box on a network with IPv6 — or a box with a ROUTE64 tunnel — and
-   the LAN-cable / wifi / VM backend's web server listens on IPv4 only — a stick-installed server, upstream's layout, listens on IPv6 too:
-   nginx's default `0.0.0.0` + `[::0]`, checked 2026-12-17 by `nix eval` of `sp-server-example` —, `docs/diagrams/network_explanations.md`
-   § ipv6-duckdns; `pf` / `v6pf` need a box with a
-   provider's WireGuard tunnel, which no dash step sets up yet), and the Mullvad app's JSON while CONNECTED (its shape was read only while
-   disconnected; the connected answer is searched for the same fields wherever they sit, and an app without `--json` is read by the first
-   word of `mullvad status`).
-   *Changed since:* in the editor the diagram's VPN toggle is a dropdown of PROVIDERS under the four levels (FR156: `vpn=pf-ovpn`,
-   `vpn=v6-route64`, …); the matrix and dash stay per level — ◧ maps a provider to its level, the alignment check compares the catalog's
-   `vpns` with the toggle's `groups` (`./dash setups --check`, `app.js`), and `--vpn` takes the levels only (a provider is what you bought,
-   the level is what the run checks).
 
 192. **A run's secrets are asked, never typed on a command line; a USB-stick install makes the server reachable in the same run.**
    (User, 2026-12-04, on step 2 of `flow.html#setup-map;method=usb;net=0a;reach=cloudflare;name=buy;scenario=first`: *what do I run to
@@ -1619,37 +1181,6 @@
      system Flutter 3.44.8 → `✓ Built build/linux/x64/debug/bundle/selfprivacy` (29 s), and the app ran against the
      installed server through Cloudflare; with the fix, the real app dir (configured with this computer's `clang++`) is
      kept. **NOT verified:** a whole `./dash app` after a real L3 run, nor an L3 run after `./dash app`.
-200. **No real value of ours in this public repo — not in its files, not in its history; a value a run needs is given on the run.**
-   - **Asked 2026-12-08/09**, after req 197 took the tailnet's name out of the files: *"Remove all that data from public
-     record."* — the tailnet's name in older commits, and what the scan still found in the repos' history: the domain (and
-     its label), the LAN addresses, a MAC address, the wifi's name, the VM test token, API tokens, recovery passwords, onion
-     and public addresses.
-   - **Done 2026-12-09.** The history of the four public repos (this one, the backend + app repo, the app, tor-tests) was
-     rewritten with `git filter-repo` and force-pushed: every real value replaced by a stand-in (`your-domain.example`,
-     documentation addresses `203.0.113.N`, a LAN address in the same /24 with another host number, `02:00:00:00:00:01`,
-     `Example WiFi`, `tail-example`, `REDACTED-…`); only the commits that held a value and the commits after them changed,
-     so every older commit keeps its ID. The VM test token became one made-up value everywhere, so an old commit still
-     runs; the submodule and flake pins and the commit IDs named in messages and files point to the rewritten commits.
-     The VirtualBox host-only addresses (the same on every computer) stayed.
-   - **A value is given on the run, never a default in a file** (the explicit-commands rule): `dash`'s https transport needs
-     `HTTPS_DEV_DOMAIN=theory7.<YOUR_DOMAIN>` (it stops and says so without it; `tools/ci_l3_https.py` too),
-     `setup-theory7-https.sh` needs `DOMAIN=…`, `tools/retarget_device.sh` needs `PIN_IP=<TARGET_IP_ON_CABLE>`. The
-     `L3 https` workflow runs only where the repo variable `L3_HTTPS` is `on`; the name is the repo SECRET
-     `HTTPS_DEV_DOMAIN` (a variable would be printed in the step's env at the top of a public log — only secrets are
-     masked there; the domain under it is masked by the step). The docs and the catalog show placeholders.
-   - **A guard.** `.githooks/pre-push` scans every commit a push sends (its added lines and its message) with
-     `selfprivacy-context/tools/scan_sensitive.py` and the local deny list, and refuses the push on a finding; on a
-     computer without them it says so and lets it go. `SP_PUSH_SCAN=0 git push …` for a finding that is no real value.
-     Enable once per clone: `git config core.hooksPath .githooks` (the same switch as the diagram hook).
-   - **Tried 2026-12-09:** the guard on a throwaway clone and remote — a clean change goes, a change with a real LAN
-     address is refused, a new branch of commits the remote has goes; the scan of every rewritten branch finds no value
-     of the deny list. **NOT verified:** an `L3 https` run with the variable set, a cable install with `PIN_IP` given.
-     *What stays outside git:* GitHub keeps the old commits reachable by ID (and in its pull-request refs) until its
-     support purges them; forks and clones made before.
-   - **Done the same night** (asked: *"Do that for me"*, of deleting the old Actions logs, cancelling the queued L3 run and setting
-     `HTTPS_DEV_DOMAIN`): every Actions run from before the rewrite deleted in the four repos (426, with their 11 artifacts and 280
-     Pages deployment records; the queued run on the old workflow among them); the L3 name set as the repo **secret**
-     `HTTPS_DEV_DOMAIN` (a secret, not a variable: a variable is printed in a public log), with the variable `L3_HTTPS=on`.
 201. **A USB install that makes the server reachable ENDS with the app's two commands: open it on this computer, then build it for an Android phone (.apk) — both for the server just installed.**
    - **Asked 2026-12-09**: "Ensure the command to run the flutter app (on this ubuntu device) such that it connects to the usb
      (cloudflare or tailscale) setup that was just installed is given at the end of the installation. Follow it with the command to
@@ -1805,26 +1336,6 @@
    app again (req 159).
    *Since:* a real Tailscale install with it passed on 2026-12-10 (Manager 467536b); a restart of the real server, then the app: not
    tried.
-
-204. **Upstream's whole API test suite is an L1 entry: `./dash run L1.api-suite` runs what SelfPrivacy's own CI runs on the API.**
-   - **Asked 2026-12-10**, after "Why is that not included in our setup?" about upstream's test suite: "Oke, add the full suite as
-     an L1 entry in dash." Until then L1 was only our own file, `tests/test_onion_routing.py` (`L1.onion-routing`), and the API
-     fork had no CI: nothing ran upstream's 1000+ tests or its other checks on our code. The first run of those checks found
-     two things at once: upstream's black check failed on the fork's own `utils/huey.py` (fixed, API `c22126cb`), and one
-     upstream test failed every time on this machine (`test_uvicorn_ws_works_in_prod`: a fixed 2 s wait for a server that
-     needs 2.24 s to start in the test VM here — fixed in the fork, test-only, API `66293b16`).
-   - **Built.** `catalog.json` `L1.api-suite` (level L1, repo `../selfprivacy-api`), the steps of upstream's
-     `.forgejo/workflows/ci.yml` that check the Python API, in one command: `nix build` of `checks.x86_64-linux.default` (every
-     Python test with coverage, in a throwaway NixOS VM with Redis and two test disks), `fmt-check` (black), `i18n-integrity`
-     (the translation files), `pam-email-selfprivacy-vm-integration` (the PAM e-mail module in a VM), then Bandit
-     (`nix develop .#ci-bandit`). Its first `#` attribute is the suite itself, so the recorded identity (req 112) is the
-     suite's derivation. Left out: upstream's Rust coverage and Clippy report for its PAM module (a report for their Sonar,
-     not a pass/fail check of ours). The L1 level's description says minutes for the suite; README and test_matrix list it.
-   - **Verified 2026-12-10** on the merged API (`66293b16`, nixos-26.05): the command passed in 617 s (1015 Python tests, black,
-     i18n, PAM VM, Bandit) — `budget_s` 1200. Before the two fixes: black failed, and 1014 passed / 1 failed.
-   - Nix keeps a passed check: the same commit run again finishes at once (the same code gives the same result). It needs
-     KVM (VirtualBox must be stopped meanwhile, as for every L1/L2 entry). `./dash here` keeps running only `L1.onion-routing`
-     (seconds); the suite is run by name.
 
 205. **The server's backups go to Backblaze B2, every day — set up by dash from your master application key; a new server joins them again, and you restore in the app.**
    - **Asked 2026-12-10:** "According to answers1.md prepare the backups to Backblaze (I do not yet have an account, prep
@@ -2731,105 +2242,6 @@
      needs one rebuild for its charts.
    Code: Manager `backend/installer/sp-install.sh`, `backend/flake.nix`, `backend/tests/{server_layout.sh,server.py,server_lib.py}`;
    `tools/verify_install_native_ethernet.py`, `tools/e2e_install_usb.sh`, `dash` (comments on exit 5), `tools/test_verify_lan.py`.
-219. **The recordings: the install line and the server's screen, and the app, filmed by one command — and made again whenever the code changes.**
-   - **Asked 2026-12-12:** *"ensure the 2 gifs (of host and server) of the CLI are recorded automatically for the various options in the
-     website, e.g. tailscale, or cloudflare or tor only etc. (For users and for the devs on what I actually built and how it all works
-     together)"*, *"show how the Flutter app is used (for the devs that need to see what changed)"*, *"If the code is changed, I want the videos
-     … to be automatically re-recordable so that the changes are always inspectable by just watching the videos … I will just run a manual
-     command to regen them all for the current commit"*, and: *"I don't want you to hallucinate or fake data, just use the CLI and flutter app
-     output as is, except for which data is used, don't use my private data for it, use dummy data. Set up virtual stuff/networks etc. if
-     you have to."* Where they show: flow_requirements.md FR170.
-   - **One command:** `./dash record all` (`tools/record.py`; `list` — what there is and which are made, `status` — which are older than
-     GitHub's `main`, `index`, `<id> …`, `--keep-vm`). The list is `docs/recordings/scenarios.json`. Each recording is of the code **as it is
-     on GitHub now**: dev-dashboard, the backend repo and the API are cloned side by side into `~/.cache/sp-rec/ws` at `origin/main`
-     (the install line itself insists on that: its step 2) — a change is in the videos once it is pushed. The app is cloned beside
-     them, never into the backend clone's submodule folder, and every clone is put back as a fresh one before each recording, its
-     submodule folders emptied (the second `./dash record all` ended at step 2 — *Manager ✗ 1 file changed* — while the app's
-     checkout, with its packages and build, still sat inside the backend clone).
-   - **An install line's recording** (`kind: install`): the line is typed, letter by letter, into a real bash in a pty
-     (`tools/rec_term.py` — an asciicast v2 file; a command's end and exit status come from a mark in the prompt that never reaches the
-     file), with the answers a person gives (the KeePass database's folder, tag and password — the password made for this recording,
-     typed where nothing echoes, in no file of the recording —, `ERASE`, *n* to the guided finish, which sets a real domain's DNS records)
-     and one thing done by hand, listed as that: the stick taken out of the server when the installer says so. The **server** is a
-     VirtualBox VM (`tools/rec_vm.sh`, the VM of `tools/test_usb_vm.sh`), switched on by the chain's own hook once the stick's image is
-     written (`SP_STICK_FILE`, `SP_STICK_READY`); its screen is filmed by VirtualBox's screenshot about twice a second from the moment it is
-     switched on (VirtualBox's own recording is black once Linux has the screen — seen, and kept out). No product code is changed for a
-     recording, and no line on either screen is the recorder's.
-   - **The app's recording** (`kind: app`, on the server the recording before it installed, which stays on for it): the app the backend
-     repo pins, cloned from GitHub, built as `./dash app` builds it for one server (`HTTPS_DOMAIN`, `API_TOKEN` — the token read from the
-     server over SSH with the install's key, handed to Flutter in a file only this user reads, removed afterwards), on an Xvfb screen of
-     its own that ffmpeg films, used by the project's integration tests (`flutter/<flow>_flow_test.dart`: connect, login, services,
-     nextcloud, menus). The video is each flow from the moment the app's window is on the screen until it closes; the minutes
-     between two flows (the next one being built) are left out, and the page says so. The app keeps its data in a folder of the
-     recording's (`XDG_DATA_HOME`), never this user's own app's. A flow goes on the moment its check holds — too fast to watch: while
-     it is filmed (`SHOT_HOLD_MS=1500`, read by every flow's `shot`; not set in dash's L3 runs) it waits that long on each screen it
-     has a check for. What the first recordings showed (2026-12-12): **connect** waited for *General information*, which a server with
-     its monitoring on (req 218) has below five usage charts, in a list that builds no widget for what is far below the window — the
-     flow now turns the mouse wheel to it (it failed after 90 s before; the app itself was connected); **users** waits for the
-     account `admin` the test VM is seeded with — a server just installed says *Nobody here*, so that flow is not part of this
-     recording (the menus flow shows the page).
-   - **Made up, and only this:** the domain `example.org`; the USB stick (a file; the recorded terminal's `lsblk -J` shows a *Generic
-     Flash Disk* at `/dev/sda` — every other question to lsblk gets the real answer); the home folder the line runs in
-     (`~/.cache/sp-rec/home`, new for every recording: its KeePass database, its SSH key, its installer image); the server (a VM with one
-     fixed MAC and, from VirtualBox's own DHCP server for as long as the VM exists, one fixed address on the host-only network); and, for
-     the app only, a forwarder on 127.0.0.1 (`tools/rec_forward.py`, `https_proxy` in front of the app's command) that takes a
-     connection asked for `example.org` or a name under it to the virtual server, the bytes as they are — nothing on this computer
-     changes, no root, and no user namespace (Ubuntu's AppArmor refuses one outside VS Code: the first app recording ended there,
-     "write failed /proc/self/uid_map"). Never the real install, a real domain or a real account: a route that needs a company's account
-     (Cloudflare, Tailscale) has no recording until it can run against something made up, and says so in the list.
-   - **Nothing re-timed:** the terminal's video has every pause as long as it was (`agg --idle-time-limit` far above any wait; the
-     renderer refuses a video whose length is not the recording's), the server's shows each picture from its moment to the next one's.
-     Only the small previews in the diagram are sped up, and say by how much. The player's speed is the browser's.
-   - **What is kept** (`tools/rec_render.py`): `media/recordings/<id>/` — `host.mp4`, `server.mp4` / `app.mp4` (H.264, a keyframe every
-     2 s), their `.preview.gif` and `.poster.png`, `host.cast` (the terminal as text), `recording.json` (the command, the commits, when,
-     how the line ended, what was typed and when each heading came, what is made up) — and `media/recordings/index.json` for the site.
-     **Never in git** (`media/` is ignored; the user: *I don't care if you can push the videos to github or not. I want them at least
-     locally*): on GitHub Pages and in a fresh clone the list says how to make them. A terminal's recording is text, so `record.py` looks
-     through `host.cast` with `scan_sensitive.py` and the private map and writes what it found into `recording.json`.
-   - **A recording that cannot be honest here is left out, not faked and not failed:** `needs: ["tor"]` (the default install line checks
-     the server's onion address through Tor on this computer) is made only where a page comes back through 127.0.0.1:9050; elsewhere
-     `./dash record all` says *left out*, why, and the command to make it later.
-   - **Memory** (an out-of-memory kill takes VS Code with it): the VM runs in a systemd scope of its own (its 4 GB + 3 GB, no swap),
-     the recorded terminal in one of 4 GB, the app's build in one of 8 GB; one VM at a time — refused while another VirtualBox VM or a
-     KVM guest runs. (2026-12-12: a second VM started inside the terminal's 4 GB scope got that scope killed, VirtualBox's service with
-     it. The VM has had its own scope since.) Run it as a unit: `systemd-run --user --unit sp-rec --working-directory="$PWD" ./dash
-     record all`.
-   - **Checks:** `python3 tools/test_recordings.py` (no VM, no app, no internet): the terminal recorder (typed, hidden — nowhere in the
-     file —, a heading, by hand, exit statuses, a waiting question readable at once, asked too often → stops), `frames` (pictures of two
-     sizes, each at its own time), `parts`, `term`, an app's dark window is not the empty screen, the made-up stick, the index, which
-     server stays on, Tor not there → left out, the scenarios against the setup diagram's toggles and nodes, `rec_vm.sh`'s refusals,
-     the forwarder (the name and names under it → the address given, others as asked, bytes unread, only CONNECT, its log holds no
-     address); `python3 tools/test_range_http.py`;
-     `checks/ui_recordings.py` (FR170).
-   - **Changed since (2026-12-16)** (the user: *I think the CLI gifs are not complete for all options, tailscale, portforward ipv6 onion,
-     tailscale+tor, cloudlfare+tor, and that the ui gifs for the selfprivacy app are not all generated for those options. Can you
-     ensure they are?*): the list has nine recordings — the plain line with and without Tor (`usb-https` / `usb-tor`, the
-     install line of the Direct IPv6 and Port-forward routes, whose names are set by hand; the Tailscale and Cloudflare-with-your-own-domain
-     views play `usb-https` as a stand-in: their lines need an account at that company), Tor the only way in (`usb-onion`, `--reach onion`),
-     Cloudflare's free quick tunnel with and without Tor (`usb-trycf-https` / `usb-trycf-tor`, `--reach cloudflare --name trycf`: no
-     account, no domain — the server gets a random public name from Cloudflare), and the app on each kind of server (`app-https`, `app-tor`,
-     `app-trycf`, `app-onion`). An app recording is built for the address the install line named at its end (`record.py app_address`:
-     the quick tunnel's name at the name itself, `--apex`; the onion address, through Tor — no forwarder for those: only the made-up
-     example.org needs one). A line that names the server with the placeholder (`--domain selfprivacy.box`) names its KeePass database
-     after it. What needs Tor on this computer (`needs: ["tor"]`: the onion, every Tor-on line and the app on such a server) is left out
-     where Tor does not get into the Tor network. Not recordable at all under this requirement: the Tailscale route and Cloudflare with
-     a bought domain — both need your account and show its names (the tailnet, the domain).
-     **Made on this computer by 2026-12-16:** `usb-https` and `usb-trycf-https` (both again after FR196) and `app-https` (2026-12-12, on an
-     earlier server). **Not made:** the five that need Tor (Tor does not get into the Tor network here) and `app-trycf` (twice the quick
-     tunnel's name stopped resolving before the app's flows ran; `record.py` does not wait for the name). `./dash record all --wait-tor
-     <hours>` looks every 10 minutes whether Tor here gets in (`record.py tor_here`) and makes the five Tor recordings the moment it does;
-     without the flag they are left out as before.
-   - **Changed since (2026-12-16, flow_requirements.md FR196):** the recording's VM has a VBoxSVGA screen of 880 × 560 (110 × 35
-     characters: the install line's columns), not VMSVGA's 1280 × 800, so the server's letters are as big as the install line's;
-     `rec_vm.sh` keeps NetworkManager off the host-only network while it records (`guard_net`).
-   - **Not built** (asked 2026-12-12 as optional): *C* — *how one can make an account for a Nextcloud user, and then another account for
-     a phone so you can share an open source movie* (*would be nice but is not required for now*); *D* — *how the flutter app is built
-     and launched and android app is built and installed* (*Optionally*) — the app's video leaves the build minutes out.
-   - **Changed since (2026-12-17, req 227):** the app's recordings show what our fork changed in the app — the `tor` flow, after
-     `connect`: the globe top right and its sheet, Tor chosen and back, Server ▸ Settings ▸ *Onion service (Tor)* —; on a server with a
-     name and Tor the app is built for the name, not the onion address the line ends with; `app-trycf-tor` added (ten recordings);
-     the quick tunnel's name is asked at its own nameservers and given to the app through the forwarder.
-
 220. **An install line with `--keepass` also saves the install's SSH key and what you typed during the run.** (Asked 2026-12-15,
      after "Does it also save the tailscale api key …?": *yes save the ssh key and typed tokens in keepass.*) Until now the one way
      into the server as root — `~/.ssh/selfprivacy-<domain>-<when>_ed25519`, made by the run, no passphrase — lived only in that
@@ -2849,56 +2261,6 @@
    - **Checks:** `tools/test_app_at_end.py` §9 (the real keepassxc-cli on a throwaway database: the entry, the fastened pair byte
      for byte, the typed title, the end's lines, no secret on the screen), `tools/test_install_args.py` (what typing with a
      database records, once per title).
-
-221. **Every run leaves a recording of its own screen — the matrix shows it with the run.** (Asked 2026-12-16, on
-   `index.html#method=usb;net=0d;reach=ipv6;name=buy;scenario=first;vpn=off`: *"ensure all tests that can be ran locally are ran and
-   filled with the appropriate (CLI) gifs"*.)
-   - **What is recorded:** everything dash writes to the screen while a run goes — its own lines, the relayed ones, the progress bars, the
-     result line — with the moment each piece came, as an asciicast v2 file (`TermCast` in dash: stands in for `sys.stdout` for the run's
-     time, writes through; the same file format as a terminal recording of `tools/rec_term.py`). The first line is the dash command as
-     recorded with the run (`cmd_full`, redacted); the relayed lines are the redacted ones the screen got. Nothing is added, left out or
-     re-timed. A run inside a run (an install line's route, req 192) gets a file of its own, as it gets a record of its own.
-   - **Drawn:** at the run's end `tools/rec_render.py term` makes the video at the run's own speed, a small preview GIF sped up to about
-     30 s, and a poster — in a memory-capped scope, ten minutes at most; when that fails the cast is still filed and `cli_note` says why.
-   - **Filed** with the run (`artifacts`): `cli_cast`, `cli_gif`, `cli_mp4`, `cli_poster`, `cli_seconds`, `cli_speedup` — under
-     `testresults/media/<run id>.cli.cast` and `<run id>.cli/`, local only (never on Pages). The record is written once the result line
-     is on the screen, so the recording ends with it.
-   - **Shown:** a run chip with a recording carries ⌨; the pointer over it shows the moving preview (`#clipop`), the cell's details show
-     the preview, ▶ the video and the recording as text. On Pages the mark says *run locally to view*.
-   - **Off:** `SP_CLI_CAST=0`. **Check:** `tools/test_short_end.py` and `tools/test_app_at_end.py` go through `run_entry` as before (a
-     record carries the recording's files); the recorder's own parts are tested by `tools/test_recordings.py` (`rec_render.py term`).
-   - **Run on 2026-12-16** for that view, each with its ⌨: L1.onion-routing (pass), L1.api-suite (fail: *i18n files are stale* — the
-     API's fix, its catalogues re-extracted, is merged since: API `tor-support` 6795d47), L2.server (pass), L2.backend over Tor and
-     over https (pass — run with tor-tests' re-pin, merged since: tor-tests 99ea5f7). Not run here: `reach.ipv6-buy` and the L3 rows over IPv6 / port
-     forwarding (they need a public IPv6 address or a forwarded port). The `./dash record` recordings (req 219) show in the matrix
-     since req 222.
-
-222. **The matrix shows the recordings `./dash record` made, in the cells they are of (2026-12-16; proposed on a branch, accepted by
-     the user).** The matrix reads `media/recordings/index.json` (req 219's recordings; local only — never on Pages, `IS_PAGES`) into
-     `RECS`. An install recording is of the install cell of the setup its line is filed under (its `--on`, else `--wifi` → usb-0d,
-     else usb-0a: dash's own rule) and, with `--reach` / `--name`, of that route's `reach.<row>` cell — the plain line of every Direct
-     IPv6 / Port-forward row it plays for (`recLine`); an app recording is of the `L3.<flow>.desktop` cells of its flows, in the
-     column of its server (the scenario's `with`; `recsFor`). Such a cell carries a violet 🎞 (`.climark.recmark`; a run's own screen
-     recording stays the blue ⌨, req 221) — the pointer over it shows the preview GIF with the recording's title and date
-     (`recMarks`); the cell's details list each one with its poster and ▶ the player (`recordings.html#rec=<id>`, `recDetails`),
-     marked as a recording on a virtual server, not a run of the cell. `app.js` + `style.css`; checked with a Playwright check
-     against `./dash serve`.
-
-223. **Every `./dash run` caps the memory of the test it runs (req 223, 2026-12-16).** The test's command runs in a systemd
-     scope of its own (`capped` in dash: `systemd-run --user --scope -p MemoryMax=$SP_RUN_MEMMAX -p MemorySwapMax=0 sh -c …`, default
-     **4G**), so a build or a VM that runs away is killed by the kernel inside that scope and never takes the desktop — VS Code and every
-     chat in it — down with it (it happened twice on 2026-12-10 at 26 GB). `SP_RUN_MEMMAX=6G` widens it, `0` turns it off; without
-     systemd-run the command runs as before. The run's log says the cap on its header line. Nested scopes are fine: a run started under
-     `systemd-run --scope` of its own keeps both limits. **Check:** `python3 tools/test_short_end.py ./dash` goes through `run_entry` as
-     before; `d.capped("…")` run as a command shows its scope's `memory.max`.
-
-224. **`./dash here` runs every row this computer can run on its own, and never stops a VM that is not its own (2026-12-16).**
-     Its KVM part is now all four local rows — `L1.onion-routing`, `L1.api-suite`, `L2.backend` (tor, https), `L2.server` — one after the
-     other (`--fast` keeps only the first); each is a `run_entry`, so each leaves its record, its log and its screen recording (req 221)
-     in the matrix. Before them it looks at VirtualBox: a running VM that is not the harness's own (`_other_vbox_vms`: a recording's
-     `sp-rec-*`, one you started) stops the command with its name — KVM and VirtualBox cannot share VT-x, and a guest started beside the
-     other dies ("KVM: entry failed, hardware error") — where it used to power the harness's VM off hard; only that VM is still powered
-     off. **Check:** `./dash here --help`; `_other_vbox_vms()` against `VBoxManage list runningvms`.
 
 225. **Our forks follow upstream, with upstream's history — the API, the app, the server configuration (req 214) — and nothing is
      sent upstream.** (Recorded 2026-12-16 from the chats of 2026-12-09/10; built then.)
@@ -2922,73 +2284,6 @@
      `flutter pub get`; Manager ff78664) — ours is newer than upstream's (3.35.7).
    - **Nothing goes upstream:** the app's `upstream` remote has no push address (`NO_PUSH_TO_UPSTREAM_the_users_rule`); the prepared
      `upstream-pr/*` branches live on our GitHub only.
-226. **testresults is public: what it publishes holds no real value, and its history holds none.** (Asked 2026-12-17, verify item
-     55: *"testresults has not been published since 2026-10-10. Fix that."*, with the answer *Rewrite + safe publish*; it continues
-     req 200's *"Remove all that data from public record."*, which had left this repo out.)
-   - **The history** (`selfprivacy-over-alternative-nets/testresults`, one branch, no forks, no pull requests, no Actions runs) was
-     rewritten on 2026-12-17 with req 200's stand-ins, plus any `.onion` address → `redacted-onion-address` and a printed password →
-     `REDACTED-password`; the app's 400 screenshots of 2026-08/09 (`media/*.png`) were taken out of every commit — a picture cannot be
-     looked through. `0f6bef9` → `f1f7ad3`, force-pushed; every file version and message of the new history scanned: nothing but the
-     stand-ins. The rules, the old mirror and a bundle of the local checkout before: `~/selfprivacy-private/history-rewrite-2026-12-17-testresults/`
-     and `…/history-backup-2026-12-17-testresults/`. GitHub keeps the old commits reachable by their IDs until GitHub Support purges
-     them (the repo owner asks).
-   - **`./dash publish`** pushes only `results.jsonl` and `logs/` (`PUBLISH_PATHS`). It first rewrites each waiting file IN PLACE
-     (`publish_redact`: what is in testresults is what is public) — every value of the private deny list → req 200's stand-in for its
-     placeholder (`PUBLISH_STANDINS`, `publish_standin`; VirtualBox's two addresses kept, as req 200 kept them), any `.onion` address
-     (also a bare 56-letter one), a printed password (also a JSON `"password": …`), a `*_TOKEN=` value and a 64-hex secret → a
-     stand-in — then scans them with `scan_sensitive.py`'s own patterns and the deny list (`publish_findings`; a test's verdict
-     `✓ Pass: …` / `PASS: …` and the stand-ins are not findings). Anything found (the file named, the value masked), a `dash run`,
-     `record`, `here`, `rerecord` or `wrap` still going whose dash has this testresults beside it (`other_dash_runs`; a worktree's
-     dash writes into its own `data/`), no scanner or deny list on this computer, or no testresults repo
-     = nothing committed, exit 1. The fallback that committed `data/`, `logs/` and `catalog.json` into dev-dashboard is gone.
-     `dash here` says *results published* only when they were.
-   - **`media/` never leaves this computer** (testresults' `.gitignore`: everything but `.gitkeep`) — the app's screenshots, the
-     CLI's casts, GIFs and videos (req 221 said "local only"; the old `.gitignore` held only the videos).
-   - Test: `python3 tools/test_publish.py ./dash` (a stand-in remote, a made-up deny list).
-
-227. **The app's recordings show what this fork changed — the second way in, as the app has it — and the app is on the server's name;
-   the quick tunnel's recording no longer depends on a resolver here.** (Asked 2026-12-17, verify items 29 and 30.)
-   - **Asked:** of *"Now: only `app-https` exists. `app-trycf` failed because the quick tunnel's name stopped resolving"*: *"Can you fix
-     this?"*; of *"Now: the project's generic flows (connect, login, services, nextcloud, menus), not our Tor switch or onion
-     checkbox"*: *"Yes that is essential that click to the top right etc. Also it looked like the default tailscale/https gif on the
-     flutter app in the phone displayed an onion adress instead of a normal domain name by default, that should be https normal domain
-     even if tor is alternative, and only onion if user clicked world icon in top right and selected onion, or if the setup uses only
-     tor."*
-   - **Why the phone showed an onion address:** `app-tor` (the phone's video in every view with Tor on — Tailscale's too, until its own
-     exists) was built for the onion address, because the install line without a route ends with *Build & run the app … over Tor*: the
-     only way in that works before the name is set up. The app itself starts on the internet (`ForkRoutes`: Tor only once chosen).
-     **Now** (`record.py` `tor_ways`, `app_target`): the server's ways in are read from its install line — `only` (`--reach onion`),
-     `off` (`--no-tor`), else `both` —, and on a server with both the app is built for the server's NAME (the made-up example.org through
-     the forwarder, or the name the route gave: the quick tunnel's); the onion address only where Tor is the one way in.
-   - **The `tor` flow** (`flutter/tor_flow_test.dart`), second in every app recording, right after `connect`; `TOR_WAYS` is set by
-     the recorder. *both*: the globe top right once the app has learnt the onion address from the server (hovered: *This server is
-     reached over the internet*), its sheet (*Reach this server over*: Internet `api.<name>` · Tor `<onion>`, *Tor is running on this
-     device*), Tor chosen → the lock; over Tor: Services ▸ Nextcloud shows its own onion link, the server's details load, Server ▸
-     Settings ▸ *Onion service (Tor)* is on with its address; switching it off asks first (*Switch Tor off?*) and is answered **Cancel**
-     — nothing is changed on the server —; back to Internet (the choice is kept, so the flows after it go over the internet). *only*: no
-     globe (there is no second way), the switch on and *Tor is this server's only way in: it stays on.* *off*: no globe, the switch there
-     and off. An app recording whose `tor` flow goes over Tor needs Tor here as its server's line does (`app_over_tor`).
-   - **A new recording, `app-trycf-tor`** (the app on `usb-trycf-tor`'s server): the quick tunnel with Tor on is a view of its own, and its
-     phone showed the https-only one. `app-trycf` is now for Tor off only.
-   - **The quick tunnel's name** (`wait_name`): asked at its own zone's nameservers (trycloudflare.com's, Cloudflare's — from the root
-     down, `tools/dns_wire.py`), three answers in a row, and the app is given the address they name for that one name through the
-     forwarder (`tools/rec_forward.py`; `no_proxy` keeps every `.onion` out of it — the app dials those through Tor itself, and a proxy
-     in between would get a CONNECT inside the TLS it already opened). Before, it waited for this computer's resolver: three good looks
-     and then an NXDOMAIN in the middle of the flows (2026-12-16) — a public resolver that asked before the tunnel was made keeps its
-     *no such name* for minutes. The bytes still go to Cloudflare's edge with Cloudflare's certificate, as anyone's do.
-     Where the zone's own nameservers cannot be asked from this network (`name_look`) — behind a VPN that lets DNS go to its own
-     resolver only (Mullvad, 2026-12-17: every nameserver of '.' refused) — the same three looks go to this computer's resolver
-     (`at_resolver_here`), and the recording says so; the app is still given the address found, so the name coming and going there
-     later does not reach it.
-   - **Tor here** (item 28): this network drops every packet from most of Tor's relays at times (2026-12-17 00:55: 7 of 8 directory
-     authorities unanswered — TCP and ping — while other sites answer; open 22:01–23:03 the evening before). `./dash record … --wait-tor
-     HOURS` waits for it; nothing in the code can make the virtual server's own Tor (which publishes its onion address) get past it.
-     A VPN on this computer does (2026-12-17 10:11, the user's Mullvad: Tor in at once; the virtual server's traffic goes out through
-     this computer too) — with *Local network sharing* allowed (`mullvad lan set allow`), or this computer cannot reach the virtual
-     server on VirtualBox's host-only network.
-   - Tests: `python3 tools/test_recordings.py` (the ways from each line, the app's address, the wait for the name, every app recording
-     with the `tor` flow, every flow with the pointer route). The flows themselves only for real: `./dash record <server> <app>`.
-
 228. **A first install makes a NEW KeePass database; `--reinstall` reads the old one and asks nothing.** (Asked 2026-12-17,
      `~/selfprivacy-private/feedback/issues/tough0.md` "Next" 0.)
    - **Asked:** *"For the reinstall: The keepass dataset should be available. Perhaps a simple command for: `--reinstall` could be used
@@ -3023,20 +2318,6 @@
      anything is asked; no question on a reinstall; the written-out line; the real line stopping at once and leaving the file as it was;
      the real keepassxc-cli on a throwaway database), `tools/test_install_args.py` (a pasted database that is there is asked again),
      `./dash setups --check`, `checks/parity_cmds.py`. Not tried: a real reinstall from a stick.
-
-229. **Every push to main runs the checks that hold the installer, the setup diagram and the test matrix together — in GitHub CI.**
-     (Asked 2026-12-17, tough0.md "Next" 1–3: *"Probably each should have a strict api-spec and or CI enforcement so that if either
-     is updated and breaking the functionality of the other it throws an error."* — step 1 of the split's plan,
-     `~/selfprivacy-private/feedback/repo_split.md`: the net under the move, before anything moves.)
-   - `.github/workflows/checks.yml`, on every push to main, every pull request and by hand: `./dash setups --check` (the matrix's axes
-     = the diagram's toggles; every story step's commands = what `catalog.json` gives), every `tools/test_*.py` (each loads `./dash`
-     with stand-ins; the real keepassxc-cli on throwaway databases), and `checks/parity_cmds.py` in Chromium (a step's commands = the
-     matrix's for that cell, per scenario). Manager is checked out next to it (the install line's headings are compared with the
-     stick's installer). Until now no CI ran any of them. Nothing in it needs a secret, a server or the self-hosted runner.
-   - Found by it: `tools/test_ts_api.py` §9 ran the real tool on the real clock against a stand-in token that ran out on a fixed
-     date (2026-12-10) — failing since; its token now runs out a day after the test starts.
-   - The pages ask for `testresults/results.jsonl` and `media/recordings/index.json`, which are not in git: CI gives empty stand-ins
-     (without them Chromium never sees the page settle).
 
 231. **The LAN-cable and wifi install lines are the stick's line without a stick: the same installer, started over the network.**
      (Verify item 58, 2026-12-17: req 190 held for the USB-stick line only — the cable and wifi lines took `--ip`, `--key`, the MAC,

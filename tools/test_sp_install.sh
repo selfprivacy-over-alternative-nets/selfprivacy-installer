@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the two halves of the self-installing stick (req 193) without a stick, a server or root:
 #   the writer   tools/install_lib.sh            sp_remaster_iso (… name=file), sp_write_block, sp_never_erase
-#   the stick    ../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend/installer/sp-install.sh   (what the server runs from the stick)
+#   the stick    backend/installer/sp-install.sh   (what the server runs from the stick)
 # on files: what is written after the image is found and read by the stick's installer (the credentials, for THIS key only), a used
 # stick holds no credential and is told apart, a stick without its block is refused; which disks the installer offers (fake lsblk:
 # never the stick, never a disk of the computer that wrote it, never a USB drive, never a memory card, never a small one), which one
@@ -10,7 +10,7 @@
 #   bash tools/test_sp_install.sh [path-to-the-installer-iso]     (with the ISO: the same on the real image — it needs 1.5 GB in ~/.cache)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/install_lib.sh"
-SPI=${SP_INSTALL_SH:-$HERE/../../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend/installer/sp-install.sh}
+SPI=${SP_INSTALL_SH:-$HERE/../backend/installer/sp-install.sh}
 [ -f "$SPI" ] || { echo "no $SPI (SP_INSTALL_SH=<path to sp-install.sh>)"; exit 2; }
 bad=0; ok(){ echo "ok   $1"; }; fail(){ echo "FAIL $1"; bad=$((bad+1)); }
 T=$(mktemp -d "${TMPDIR:-/tmp}/sp-install-test.XXXX"); BIG=""; trap 'rm -rf "$T" $BIG' EXIT

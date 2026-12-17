@@ -886,7 +886,9 @@ EOFLAKE
             # Include the selfprivacy flake config in the ISO
             isoImage.contents = [
               {
-                source = self;
+                # only backend/ (this flake's folder), as its own store path: the installer's dash and tools next to it
+                # (the repo split of 2026-12-17) are no part of the image — a change to them makes no new image
+                source = builtins.path { path = ./.; name = "source"; };
                 target = "/selfprivacy-config";
               }
             ];
@@ -903,7 +905,7 @@ EOFLAKE
           ./nixos/sp-netboot.nix
           {
             spNetboot.enable = true;
-            spNetboot.configSource = self;   # /iso/selfprivacy-config, as on the stick
+            spNetboot.configSource = builtins.path { path = ./.; name = "source"; };   # /iso/selfprivacy-config, as on the stick
             netboot.storeContents = installerStore;
           }
         ];
@@ -1031,7 +1033,7 @@ EOFLAKE
         { name = "undionly.kpxe"; path = "${ipxe}/undionly.kpxe"; }
         { name = "cmdline"; path = pkgs.writeText "cmdline" cmdline; }
         # what dash looks at before it starts anything (as it looks into the stick's image): the configuration this installer installs
-        { name = "selfprivacy-config"; path = self; }
+        { name = "selfprivacy-config"; path = builtins.path { path = ./.; name = "source"; }; }
         # the DHCP + TFTP server dash runs for the boot, this one (Ubuntu's own is held to its folders by AppArmor)
         { name = "dnsmasq"; path = "${pkgs.dnsmasq}/bin/dnsmasq"; }
       ];

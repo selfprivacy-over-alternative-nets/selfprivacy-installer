@@ -1,11 +1,10 @@
 {
   "project_repos": {
-    "app": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/flutter-app/selfprivacy.org.app",
-    "manager": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-    "api": "../selfprivacy-api",
-    "tests": "../selfprivacy-tor-tests"
+    "app": "flutter-app/selfprivacy.org.app",
+    "manager": ".",
+    "api": "../selfprivacy-api"
   },
-  "pins_lock": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend/flake.lock",
+  "pins_lock": "backend/flake.lock",
   "guard_paths": [
     "users.nix",
     ".env",
@@ -14,24 +13,6 @@
     "local.nix",
     "secrets.nix"
   ],
-  "networks": [
-    "tor",
-    "chutney",
-    "https",
-    "yggdrasil",
-    "hyphanet"
-  ],
-  "future_networks": [
-    "yggdrasil",
-    "hyphanet"
-  ],
-  "levels": {
-    "L1": "Unit — the API alone: its Python logic (e.g. onion/URL routing) and upstream's whole test suite, in a throwaway VM of its own. No network, no box, no app. Seconds (one file) to minutes (the whole suite).",
-    "L2": "Integration — a real NixOS backend boots in a VM and its routing is checked over a transport. No app involved.",
-    "L3": "App usage — the SelfPrivacy app is driven like a user (open, navigate tabs, add a service, ...) against a running backend, and screen-recorded.",
-    "install": "Install — provision a backend onto a device/VM via one setup (diagram Install + Network), then verify it landed. Network-independent.",
-    "reach": "Reach — make an installed box reachable for friends via one route of the setup diagram (Reach + Name): the route's apply step, run on the box over SSH."
-  },
   "setup_map": {
     "diagram": "setup-map",
     "url": "flow.html#setup-map",
@@ -380,14 +361,6 @@
       "topology": "this computer\n  +---------------------------------+\n  |  computer -- VirtualBox VM       |   (build-and-run.sh)\n  +---------------------------------+"
     }
   ],
-  "harness_setups": [
-    {
-      "id": "test-vm",
-      "label": "auto test-VM",
-      "backend": "vm",
-      "desc": "The throwaway NixOS VM the L1/L2 nixosTests spin up by themselves. Harness-only: not a setup-diagram view, not a --on value you pass."
-    }
-  ],
   "removed_setups": {
     "usb-0b": "usb-0b was removed to match the setup diagram: the USB-stick install has no 'cable+wifi→R' (0b) view. Use usb-0a, usb-0d or usb-0c.",
     "lan-setup-0": "the coarse lan-setup-0 needs its network now: use cable-0a, cable-0b, cable-0d or cable-0c (the diagram's Network toggle).",
@@ -545,360 +518,6 @@
       "desc": "Harness-only, no diagram view: https on THIS computer only (VM: theory7 name in /etc/hosts + Caddy + mkcert CA + SSH tunnel; L2: self-signed cert inside the test VM). A friend cannot use it."
     }
   ],
-  "flows": [
-    "connect",
-    "login",
-    "services",
-    "providers",
-    "nextcloud",
-    "users",
-    "menus",
-    "addremove"
-  ],
-  "tests": [
-    {
-      "id": "L1.onion-routing",
-      "name": "onion URL routing",
-      "level": "L1",
-      "client": "-",
-      "networks": [],
-      "repo": "../selfprivacy-api",
-      "budget_s": 180,
-      "desc": "Unit-tests the API logic that rewrites service URLs for .onion path-routing (T1.1–T1.17).",
-      "cmd": "nix run .#pytest-vm -- tests/test_onion_routing.py -q",
-      "run": "# Pure unit test — no setup, no reach, no network, no box.\n./dash run L1.onion-routing\n# raw: cd selfprivacy-api && nix run .#pytest-vm -- tests/test_onion_routing.py -q"
-    },
-    {
-      "id": "L1.api-suite",
-      "name": "the API's whole test suite (upstream's CI)",
-      "level": "L1",
-      "client": "-",
-      "networks": [],
-      "repo": "../selfprivacy-api",
-      "budget_s": 1200,
-      "desc": "Every check upstream SelfPrivacy's CI runs on the API (req 204): all its Python tests with coverage, in a throwaway NixOS VM (checks.default), black (fmt-check), the translation files (i18n-integrity), the PAM e-mail module in a VM, and Bandit. Our fork's own tests (tests/test_onion_routing.py) are part of it. Nix keeps a passed check: the same commit again is not run again.",
-      "cmd": "nix build --no-link -L .#checks.x86_64-linux.default .#checks.x86_64-linux.fmt-check .#checks.x86_64-linux.i18n-integrity .#checks.x86_64-linux.pam-email-selfprivacy-vm-integration && nix develop -L .#ci-bandit --command bandit -ll -r selfprivacy_api",
-      "run": "# The API alone, its own throwaway VM (KVM) — no setup, no reach, no network, no box. Minutes; VirtualBox must be stopped meanwhile.\n./dash run L1.api-suite\n# raw: cd selfprivacy-api && nix build --no-link -L .#checks.x86_64-linux.default .#checks.x86_64-linux.fmt-check .#checks.x86_64-linux.i18n-integrity .#checks.x86_64-linux.pam-email-selfprivacy-vm-integration && nix develop -L .#ci-bandit --command bandit -ll -r selfprivacy_api"
-    },
-    {
-      "id": "L2.backend",
-      "name": "backend up + routing",
-      "level": "L2",
-      "client": "-",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "method": "test-vm",
-      "repo": "../selfprivacy-tor-tests",
-      "budget_s": 1800,
-      "desc": "Boots a NixOS backend in a VM and checks the API + nginx path routing are reachable over the transport (T2/T3).",
-      "cmd_by_net": {
-        "tor": "nix build .#checks.x86_64-linux.tor-integration --no-link -L",
-        "https": "nix build .#checks.x86_64-linux.https-integration --no-link -L"
-      },
-      "server_log_cmd": "",
-      "run": "# L2 integration: boots a throwaway NixOS backend test-VM (harness setup test-vm) and checks API + nginx\n# routing over the transport. No app, no box. tor = the onion route; https = local https (self-signed, in the VM).\n./dash run L2.backend --net tor\n./dash run L2.backend --net https\n# raw: cd selfprivacy-tor-tests && nix build .#checks.x86_64-linux.tor-integration --no-link -L\n#      cd selfprivacy-tor-tests && nix build .#checks.x86_64-linux.https-integration --no-link -L",
-      "reach_rows": [
-        "onion",
-        "local"
-      ]
-    },
-    {
-      "id": "L2.server",
-      "name": "the real server: upstream's configuration + Nextcloud",
-      "level": "L2",
-      "client": "-",
-      "networks": [],
-      "method": "test-vm",
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "cwd": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
-      "budget_s": 1800,
-      "desc": "What the USB stick installs (req 207): upstream SelfPrivacy's server configuration with the backend's nixos/sp-server.nix, for a made-up example.org, started in a throwaway VM (KVM). It checks: the API answers through nginx; the Tailscale route's one name reaches the API; Nextcloud 34 is installed and the API lists it as enabled and running; a user made through the API lands in Kanidm and in Nextcloud's group; Nextcloud's login button leads to Kanidm; the plug pulled with emptied certificate files — they are made again and the API and Nextcloud answer; no unit failed. Then server-pins (the installed server's flake.lock pins what the stick's image carries) and tests/server_layout.sh (the installer lays /etc/nixos out for a UEFI and a BIOS computer, and that evaluates: domain, boot loader, Nextcloud, SSH key only, no certificate order).",
-      "cmd": "nix build --no-link -L .#checks.x86_64-linux.server .#checks.x86_64-linux.server-pins && bash tests/server_layout.sh",
-      "run": "# The server the stick installs, in its own throwaway VM (KVM) — no setup, no reach, no box. About 5 minutes; VirtualBox must be stopped meanwhile.\n./dash run L2.server\n# raw: cd Manager-Ubuntu-SelfPrivacy-Over-Tor/backend && nix build --no-link -L .#checks.x86_64-linux.server .#checks.x86_64-linux.server-pins && bash tests/server_layout.sh"
-    },
-    {
-      "id": "L3.connect.desktop",
-      "name": "connect to server",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] Open the Server details page and load real server information from the backend over the transport.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.connect.desktop --on vm --reach onion --net tor\n./dash run L3.connect.desktop --on vm --reach onion --net chutney\n./dash run L3.connect.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.connect.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.connect.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.connect.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.connect.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.login.desktop",
-      "name": "login / auth",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] Open More→Devices and load the auth-gated API-token/device list — proving the token was accepted.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.login.desktop --on vm --reach onion --net tor\n./dash run L3.login.desktop --on vm --reach onion --net chutney\n./dash run L3.login.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.login.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.login.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.login.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.login.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.services.desktop",
-      "name": "services list loads",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] The Services tab loads the list of services from the backend.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.services.desktop --on vm --reach onion --net tor\n./dash run L3.services.desktop --on vm --reach onion --net chutney\n./dash run L3.services.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.services.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.services.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.services.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.services.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.providers.desktop",
-      "name": "providers tab",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] Open the app, switch Providers→Services and back, then close — the recorded smoke flow.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.providers.desktop --on vm --reach onion --net tor\n./dash run L3.providers.desktop --on vm --reach onion --net chutney\n./dash run L3.providers.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.providers.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.providers.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.providers.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.providers.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.nextcloud.desktop",
-      "name": "open Nextcloud",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] Open the Nextcloud service detail from the app.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.nextcloud.desktop --on vm --reach onion --net tor\n./dash run L3.nextcloud.desktop --on vm --reach onion --net chutney\n./dash run L3.nextcloud.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.nextcloud.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.nextcloud.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.nextcloud.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.nextcloud.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.users.desktop",
-      "name": "users list loads",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] The Users tab loads the real user account list from the backend.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.users.desktop --on vm --reach onion --net tor\n./dash run L3.users.desktop --on vm --reach onion --net chutney\n./dash run L3.users.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.users.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.users.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.users.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.users.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.menus.desktop",
-      "name": "navigate menus",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] Walk the main tabs (Providers → Services → Users → More) and back.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.menus.desktop --on vm --reach onion --net tor\n./dash run L3.menus.desktop --on vm --reach onion --net chutney\n./dash run L3.menus.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.menus.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.menus.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.menus.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.menus.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.addremove.desktop",
-      "name": "add / remove service",
-      "level": "L3",
-      "client": "desktop",
-      "networks": [
-        "tor",
-        "chutney",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[desktop] Disable a service via the Jobs panel and confirm the backend applies the mutation.",
-      "implemented": true,
-      "cmd": "@flutter",
-      "records_video": true,
-      "run": "# Drive the app against a RUNNING backend. Every arg is required: --on (setup = diagram Install+Network),\n# --reach [--name] (diagram Reach+Name) and --net (what the app speaks: tor | chutney | https).\n# VM on this computer (fresh VM first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up):\n./dash run L3.addremove.desktop --on vm --reach onion --net tor\n./dash run L3.addremove.desktop --on vm --reach onion --net chutney\n./dash run L3.addremove.desktop --on vm --reach local --net https\n# a box (cable-0a cable-0b cable-0d cable-0c wifi-0a wifi-0d usb-0a usb-0d usb-0c), installed + reach applied first (the API token is asked hidden, or read with --keepass <FILE.kdbx> — never on the line):\n./dash run L3.addremove.desktop --on <SETUP> --reach onion --net tor --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.addremove.desktop --on <SETUP> --reach cloudflare --name buy --net https --ip <BOX_LAN_IP> --key <SSH_KEY>\n./dash run L3.addremove.desktop --on <SETUP> --reach ipv6 --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|v6|pf|v6pf>\n./dash run L3.addremove.desktop --on <SETUP> --reach portfwd --name <buy|duckdns> --net https --ip <BOX_LAN_IP> --key <SSH_KEY> --vpn <off|pf|v6pf>\n# (tailscale / cloudflare trycf: one-hostname tunnels, L3 not wired yet — ./dash app --domain <host> --apex)"
-    },
-    {
-      "id": "L3.connect.android",
-      "name": "connect to server",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] Open the Server details page and load real server information from the backend over the transport.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    },
-    {
-      "id": "L3.login.android",
-      "name": "login / auth",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] Open More→Devices and load the auth-gated API-token/device list — proving the token was accepted.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    },
-    {
-      "id": "L3.services.android",
-      "name": "services list loads",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] The Services tab loads the list of services from the backend.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    },
-    {
-      "id": "L3.providers.android",
-      "name": "providers tab",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] Open the app, switch Providers→Services and back, then close — the recorded smoke flow.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    },
-    {
-      "id": "L3.nextcloud.android",
-      "name": "open Nextcloud",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] Open the Nextcloud service detail from the app.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    },
-    {
-      "id": "L3.users.android",
-      "name": "users list loads",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] The Users tab loads the real user account list from the backend.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    },
-    {
-      "id": "L3.menus.android",
-      "name": "navigate menus",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] Walk the main tabs (Providers → Services → Users → More) and back.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    },
-    {
-      "id": "L3.addremove.android",
-      "name": "add / remove service",
-      "level": "L3",
-      "client": "android",
-      "networks": [
-        "tor",
-        "https"
-      ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor",
-      "budget_s": 90,
-      "desc": "[android] Disable a service via the Jobs panel and confirm the backend applies the mutation.",
-      "implemented": false,
-      "cmd": "@todo",
-      "records_video": true,
-      "run": "# @todo — no automated test written for this flow yet."
-    }
-  ],
   "installs": [
     {
       "id": "install.cable",
@@ -915,7 +534,7 @@
         "cable-0c"
       ],
       "backend": "native",
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 3600,
       "desc": "ONE chain per network variant, no stick (verify item 58: the stick's line, started over a cable): a network cable from this computer's port (--over-cable <NETWORK_PORT>; not its way to the internet) straight to the server — this computer starts the stick's installer on the server over it (one sudo password: it is the server's DHCP server and leads it to the internet through your wifi during the install, and puts the port back afterwards); the installer image is the stick's own, from the public repo (the backend's packages.netboot), with a FRESH key for this install on its start line; once it runs on the server dash hands it your domain and every credential the server needs (req 193) over SSH, into its memory only -> it installs SelfPrivacy for your domain BY ITSELF, nothing is typed on the server -> the server is found by that key, stamped + verified, as after a stick. Every derived value is printed and recorded with the run (req 190); --reach, --backup, --no-tor, --disk and --keepass work as on the stick's line. Afterwards the server's cable goes into your router (cable-0a; cable-0b / cable-0c with a wifi as well), or out (cable-0d: wifi only).",
       "cwd": ".",
@@ -956,7 +575,7 @@
         "wifi-0d"
       ],
       "backend": "native",
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 3600,
       "desc": "ONE chain per network variant, no stick (verify item 58: the stick's line, started through your router): this computer on your router's wifi (--over-wifi <WIFI_PORT>), the server's cable in your router — this computer answers the server's network start there (one sudo password; your router keeps giving out the addresses: nothing to set on it) and has you confirm the computer that started; the installer image is the stick's own, from the public repo (the backend's packages.netboot), with a FRESH key for this install on its start line; once it runs on the server dash hands it your domain and every credential the server needs (req 193) over SSH, into its memory only -> it installs SelfPrivacy for your domain BY ITSELF, nothing is typed on the server -> the server is found by that key, stamped + verified, as after a stick. Every derived value is printed and recorded with the run (req 190); --reach, --backup, --no-tor, --disk and --keepass work as on the stick's line. Afterwards the server stays on its cable (wifi-0a) or runs on wifi only (wifi-0d: its cable out).",
       "cwd": ".",
@@ -994,7 +613,7 @@
         "usb-0c"
       ],
       "backend": "native",
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 3600,
       "desc": "ONE chain per network variant (usb-0a: the cable into your router; usb-0d: wifi; usb-0c: cable + another wifi): the installer image from the public repo, with a FRESH key for this install, your domain and — in a block the installer wipes afterwards — every credential the server needs (req 193: the app's API token — made by dash —, the wifi's password, the Cloudflare tunnel token, the server's one-time Tailscale key, the backups' Backblaze key and encryption key), written to the stick you point at (shown with the other removable drives, confirmed by name) -> you start the server from the stick: it installs SelfPrivacy for your domain BY ITSELF, nothing is typed on the server (req 193) -> the server is found by that key, stamped + verified. Every derived value is printed and recorded with the run (req 190). Every installed server is also reachable over Tor — the second way in (req 209): its last step looks at the server's onion address (made on the server) there and through Tor from this computer, and dash names that address only with the app's commands at the end of the run.",
       "cwd": ".",
@@ -1033,7 +652,7 @@
         "vm"
       ],
       "backend": "vm",
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 900,
       "desc": "NixOS backend in VirtualBox on THIS computer: destroys any old VM and builds the image FROM SOURCE (the committed backend flake), so the VM runs the code under test. 4096 MiB RAM: the in-VM nixos-install livelocked a 2048 MiB guest. Then ./dash vm-up restarts it with the stable VirtualBox settings.",
       "cmd": "SP_BUILD_MODE=build SP_VM_ACTION=reinstall SP_VM_MEMORY=4096 ./build-and-run.sh",
@@ -1070,7 +689,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=onion",
@@ -1107,7 +726,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=tailscale",
@@ -1169,7 +788,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=cloudflare;name=buy",
@@ -1231,7 +850,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=cloudflare;name=trycf",
@@ -1268,7 +887,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=ipv6;name=buy",
@@ -1305,7 +924,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=ipv6;name=duckdns",
@@ -1357,7 +976,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=portfwd;name=buy",
@@ -1394,7 +1013,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 1200,
       "cwd": ".",
       "diagram": "flow.html#setup-map;reach=portfwd;name=duckdns",
@@ -1429,7 +1048,7 @@
         "manager",
         "api"
       ],
-      "repo": "../Manager-Ubuntu-SelfPrivacy-Over-Tor/backend",
+      "repo": "backend",
       "budget_s": 900,
       "cwd": ".",
       "desc": "The server's backups to Backblaze B2 (req 205), the way SelfPrivacy's app sets them up — but from this computer: with your Backblaze MASTER application key (asked hidden, or read from your KeePass database; it never leaves this computer) dash finds the server's bucket by its domain or makes it (private; a deleted file is kept 30 days) and makes the server a key for that bucket only (list, read, write — not delete). Over SSH the server's API then makes the repository — encrypted on the server, its key made there and put into your KeePass database as \"SelfPrivacy backups <bucket>\" — backs up every day and makes a first backup of its own settings; on a USB-stick install (req 193: every credential on the stick) dash makes that encryption key itself and keeps it in your KeePass database BEFORE the stick is written, the stick carries it with the server's key, and the server switches its backups on by itself at its first start (the backend's nixos/sp-backup.nix) — the step at the end only looks (stick_cmd: tools/check_backup.py, no secret over SSH); the pass test is read at Backblaze from this computer: the bucket holds the snapshot. A bucket that holds an earlier server's backups (a reinstall, a lost server) is joined with their encryption key instead, so the app can restore them. Backblaze's API is looked at before anything is asked (tools/b2_api.py look). Runs tools/add_backup.py against an installed box over SSH.",

@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
-"""dash — orchestrate, time, and record the SelfPrivacy dev/test commands.
+"""dash — the SelfPrivacy installer: install a server from a USB stick, make it reachable, back it up, open the app.
 
-One script runs every tracked command, measures how long it took, captures pass/fail + the
-error, and appends a normalized JSON record to data/results.jsonl. The static dashboard
-(index.html) reads that file. Multiple runs of the same thing stack up — nothing is overwritten.
+The install line (typed in this clone, the Manager repo):
+  ./dash run install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> [--reach <reach> [--name <name>]] [--backup backblaze]
+  ./dash run install --to-usb <USB_STICK_PATH> --domain <YOUR_DOMAIN> --reinstall --keepass <FILE.kdbx>   (the same server again)
+On an installed server:
+  ./dash run reach.<reach> --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> …     make it reachable
+  ./dash run backup.backblaze --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY> …  switch its backups on
+  ./dash app …  /  ./dash apk …                                                  the app, on this computer / for an Android phone
+  ./dash verify-box …  /  ./dash find-target …                                   look at a server / find one on this network
+  ./dash list                                                                     what this catalog holds
+  ./dash spec [--check]                                                           installer-spec.json: what other repos may rely on
 
-Usage:
-  ./dash list                       # show the catalog
-  ./dash run <id> [<id> ...]        # run specific commands
-  ./dash run --all                  # run everything runnable
-  ./dash run --level L1|L2|L3|install
-  ./dash run --category test|install
-  ./dash run --tag transport=https  # filter by any tag (client/transport/backend/method)
-  ./dash run <id> --config "my WIP" # label the current dirty working tree (a 'code config')
-  ./dash wrap <id> -- <cmd...>      # time+record an arbitrary command under <id>
-  ./dash report <id> --status pass --duration 720 [--error ..] [--config ..] [--env ci]
-                                    # log a result that ran elsewhere (USB install, remote box)
-  ./dash serve [port]               # serve the dashboard locally (default 8099)
-  ./dash publish [-m msg]           # push results.jsonl + logs to the public testresults repo, real values replaced (req 226)
+Every run is recorded (a JSON line + its screen), into the tests' results when their clone (selfprivacy-tor-tests) is beside
+this one, else into data/ here (not in git).
 
-Env: results are tagged env=ci when CI or GITHUB_ACTIONS is set, else env=local.
+This file is also the ENGINE of the tests (selfprivacy-tor-tests/dash loads it into its own namespace and adds the L1–L3 runner,
+the recordings, publish); the setup diagram and the matrix (dev-dashboard) read installer-spec.json. Until 2026-12-17 all three
+were one program in dev-dashboard (its history: this file's `git log`).
 """
 import argparse
 import contextlib
@@ -48,15 +46,25 @@ _HEX64_RE = re.compile(r"\b[0-9a-f]{64}\b")
 def scrub(text):
     return _ONION_RE.sub("<onion>", text or "")
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# The installer's own folder (its tools/, its catalog.json): this file's. The tests' dash (selfprivacy-tor-tests) loads this
+# file as its engine into its own namespace — naming it in _SP_ENGINE_FILE first —, and ROOT is then the tests' folder.
+ENGINE_ROOT = os.path.dirname(os.path.abspath(globals().get("_SP_ENGINE_FILE") or __file__))
+ROOT = os.path.dirname(os.path.abspath(__file__))   # the program that runs: this installer, or the tests that load it
 # Results live in the separate `testresults` repo when it's cloned here (so result commits
 # stay out of the code/dashboard repos and never dirty the code state); else fall back to local.
-_TR = os.path.join(ROOT, "testresults")
+# … the tests' results (a clone of the testresults repo) when they are here or beside this clone: an install line run in the
+# Manager clone is filed with the tests' runs, as it was before the split. SP_RESULTS_DIR: another folder.
+_TR = os.environ.get("SP_RESULTS_DIR") or next((d for d in (os.path.join(ROOT, "testresults"), os.path.join(
+    os.path.dirname(ENGINE_ROOT), "selfprivacy-tor-tests", "testresults")) if os.path.isdir(d)), os.path.join(ROOT, "testresults"))
 RESULTS_ROOT = _TR if os.path.isdir(_TR) else ROOT
 DATA = os.path.join(_TR, "results.jsonl") if RESULTS_ROOT == _TR else os.path.join(ROOT, "data", "results.jsonl")
 LOGS = os.path.join(RESULTS_ROOT, "logs")
 MEDIA = os.path.join(RESULTS_ROOT, "media")
-CATALOG = os.path.join(ROOT, "catalog.json")
+CATALOG = os.path.join(ENGINE_ROOT, "catalog.json")   # the installer's: installs, reaches, backups, setups, the setup map's choices
+# … and the tests' (levels, tests, flows, networks, their own setups) on top, when they run this engine
+TESTS_CATALOG = os.path.join(ROOT, "catalog.json") if ROOT != ENGINE_ROOT else None
+# what a recorded run's files are named from: the folder that holds testresults/ (the site serves them as testresults/…)
+REL_ROOT = os.path.dirname(RESULTS_ROOT) if RESULTS_ROOT == _TR else ROOT
 
 GREEN, AMBER, RED, GREY, BOLD, OFF = "\033[32m", "\033[33m", "\033[31m", "\033[90m", "\033[1m", "\033[0m"
 CYAN = "\033[36m"
@@ -243,23 +251,45 @@ def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def _catalog_file(path, root):
+    """One catalog file, its paths made whole: project_repos and pins_lock are relative to the folder the file is in."""
+    with open(path) as f:
+        cat = json.load(f)
+    if isinstance(cat.get("project_repos"), dict):
+        cat["project_repos"] = {k: os.path.normpath(os.path.join(root, v)) for k, v in cat["project_repos"].items()}
+    if cat.get("pins_lock"):
+        cat["pins_lock"] = os.path.normpath(os.path.join(root, cat["pins_lock"]))
+    return cat
+
+
+def merge_catalogs(cat, more):
+    """The tests' catalog on top of the installer's: a dict key merged, a list key appended, any other key set."""
+    for k, v in more.items():
+        if isinstance(v, dict) and isinstance(cat.get(k), dict):
+            cat[k] = {**cat[k], **v}
+        elif isinstance(v, list) and isinstance(cat.get(k), list):
+            cat[k] = cat[k] + v
+        else:
+            cat[k] = v
+    return cat
+
+
 def load_catalog():
-    with open(CATALOG) as f:
-        return json.load(f)
+    """The installer's catalog — with the tests' on top when they run this engine: one catalog, as dev-dashboard's was."""
+    cat = _catalog_file(CATALOG, ENGINE_ROOT)
+    if TESTS_CATALOG and os.path.isfile(TESTS_CATALOG):
+        merge_catalogs(cat, _catalog_file(TESTS_CATALOG, ROOT))
+    return cat
+
+
+def entry_root(entry):
+    """What an entry's repo and cwd are relative to: the installer's folder for its own entries (installs, reaches,
+    backups), the program's for the rest (the tests')."""
+    return ENGINE_ROOT if entry.get("category") in ("install", "reach", "backup") else ROOT
 
 
 def all_entries(cat):
     return list(cat.get("tests", [])) + list(cat.get("installs", [])) + list(cat.get("reaches", [])) + list(cat.get("backups", []))
-
-
-# ── Install setups (--on) + preflight ────────────────────────────────────────
-# The --on value names a setup = one view of the setup diagram (flow.html#setup-map, data
-# docs/diagrams/setup-map.json): its Install toggle + Network toggle → cable-0a/0b/0d/0c, wifi-0a/0d,
-# usb-0a/0d/0c, vm (catalog `setups`; old ids like lan-setup-0d / vm-local are accepted as aliases).
-# Before an install runs, preflight() checks the setup is feasible NOW and, if not, returns an
-# actionable fix instead of half-running. Topology sketches live in the catalog (setups[].topology)
-# so they render in `./dash setups`.
-DIAGRAM_JSON = os.path.join(ROOT, "docs", "diagrams", "setup-map.json")
 
 
 def _all_setups(cat=None):
@@ -1433,7 +1463,7 @@ def ask_link(a, env):
     if not a.get("link") or not domain:
         return []
     try:
-        r = subprocess.run([sys.executable, os.path.join(ROOT, a["link"]), "link", "--how", "--domain", domain],
+        r = subprocess.run([sys.executable, os.path.join(ENGINE_ROOT, a["link"]), "link", "--how", "--domain", domain],
                            capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -2148,180 +2178,6 @@ def install_run_prep(args, cat, tree=None, ask=None, keygen=None, resolve=None, 
     return {"ids": ids, "on": on, "env": env, "cmd_full": full_install_cmd(ids, on, args, env)}
 
 
-def diagram_alignment(cat=None):
-    """Compare the catalog's matrix axes with the setup diagram's toggles (docs/diagrams/setup-map.json):
-    Install/Network/Reach/Name/Scenario/VPN option values + labels, every toggle's default (= the catalog's first entry,
-    the matrix's default selection), which networks each install method offers, which names and which scenarios each
-    reach offers, where the VPN toggle is offered (per reach and per install method, req 191), and that every diagram
-    (method, net) / (reach, name) view is a matrix setup / reach row. Returns a list of mismatches ([] = aligned). The
-    dashboard (app.js alignment) runs the same checks for its banner."""
-    cat = cat or load_catalog()
-    try:
-        tg = {t["id"]: t for t in json.load(open(DIAGRAM_JSON))["meta"]["toggles"]}
-    except Exception as ex:
-        return [f"cannot read the diagram toggles from {os.path.relpath(DIAGRAM_JSON, ROOT)}: {ex}"]
-    sm = cat.get("setup_map") or {}
-    out = []
-
-    def opts(tid):   # FR156: a dropdown toggle (groups) offers LEVELS to the matrix: its options without a group, then its groups
-        t = tg.get(tid) or {}
-        if t.get("groups"):
-            return [(o["value"], o.get("label", "")) for o in t.get("options", []) if not o.get("group")] + [(g["value"], g.get("label", "")) for g in t["groups"]]
-        return [(o["value"], o.get("label", "")) for o in t.get("options", [])]
-
-    def levels(tid, vals):   # the levels a list of a dropdown's values offers (a value without a group is its own level)
-        grp = {o["value"]: o.get("group") or o["value"] for o in (tg.get(tid) or {}).get("options", [])}
-        return {grp.get(v, v) for v in vals}
-
-    for tid, key in (("method", "methods"), ("net", "nets"), ("reach", "reaches"), ("name", "names"), ("scenario", "scenarios"), ("vpn", "vpns")):
-        want, have = opts(tid), [(x["id"], x.get("label", "")) for x in sm.get(key, [])]
-        if want != have:
-            out.append(f"toggle '{tid}': diagram {want} ≠ catalog setup_map.{key} {have}")
-        # the matrix's default selection is the catalog's first entry — it must be the diagram's default (req 187)
-        dflt, first = (tg.get(tid) or {}).get("default"), (sm.get(key) or [{}])[0].get("id")
-        if tid in tg and dflt != first:
-            out.append(f"toggle '{tid}': diagram default {dflt!r} ≠ the catalog's first entry {first!r}")
-    diag_methods = {v for v, _ in opts("method")}
-    for s in cat.get("setups", []):
-        if s.get("method") not in diag_methods:
-            out.append(f"setup {s['id']}: Install {s.get('method')!r} is not a diagram option")
-    net_order = [v for v, _ in opts("net")]
-    nw = ((tg.get("net") or {}).get("optionsWhen") or {}).get("method") or {}
-    for m, _ in opts("method"):
-        want = [n for n in net_order if n in (nw.get(m) or [])] if m in nw else net_order
-        want_ids = [f"{m}-{n}" for n in want] if want else [m]
-        have_ids = [s["id"] for s in cat.get("setups", []) if s.get("method") == m]
-        if want_ids != have_ids:
-            out.append(f"Install={m}: diagram views {want_ids} ≠ catalog setups {have_ids}")
-        for s in cat.get("setups", []):
-            if s.get("method") == m and s["id"] in want_ids and s.get("net") != (s["id"].split("-", 1)[1] if want else None):
-                out.append(f"setup {s['id']}: net field {s.get('net')!r} doesn't match its id")
-    rw = ((tg.get("name") or {}).get("optionsWhen") or {}).get("reach") or {}
-    rows = [(r["reach"], r.get("name")) for r in cat.get("reach_rows", [])
-            if not r.get("harness") and not r.get("future") and not r.get("greyed")]
-    for r in sm.get("reaches", []):
-        want = [n for n, _ in opts("name") if n in (rw.get(r["id"]) or [])] if r["id"] in rw else [n for n, _ in opts("name")]
-        if r.get("names", []) != want:
-            out.append(f"Reach={r['id']}: diagram names {want} ≠ catalog names {r.get('names', [])}")
-        for nm in (want or [None]):
-            if (r["id"], nm) not in rows:
-                out.append(f"diagram view reach={r['id']}" + (f";name={nm}" if nm else "") + " has no matrix reach row")
-    known = {(r["id"], n) for r in sm.get("reaches", []) for n in (r.get("names") or [None])}
-    for rr in rows:
-        if rr not in known:
-            out.append(f"matrix reach row {rr} is not a diagram view")
-    # Scenario (req 187): a reach the toggle's optionsWhen doesn't list offers none (the diagram reads "— n/a"), as flow.js does
-    sw = ((tg.get("scenario") or {}).get("optionsWhen") or {}).get("reach") or {}
-    for r in sm.get("reaches", []):
-        want = [v for v, _ in opts("scenario") if v in (sw.get(r["id"]) or [])]
-        if (r.get("scenarios") or []) != want:
-            out.append(f"Reach={r['id']}: diagram scenarios {want} ≠ catalog scenarios {r.get('scenarios') or []}")
-    # VPN (req 191): the toggle is offered where EVERY list of its optionsWhen allows it — per Reach (catalog
-    # setup_map.reaches[].vpns) and per Install method (setup_map.methods[].vpns). A value a list doesn't name offers
-    # none; a toggle that doesn't depend on that axis offers all (as flow.js activeOptions reads it).
-    vw = (tg.get("vpn") or {}).get("optionsWhen") or {}
-    for dep, key, word in (("reach", "reaches", "Reach"), ("method", "methods", "Install")):
-        for x in sm.get(key, []):
-            want = [v for v, _ in opts("vpn") if dep not in vw or v in levels("vpn", (vw.get(dep) or {}).get(x["id"]) or [])]
-            if (x.get("vpns") or []) != want:
-                out.append(f"{word}={x['id']}: diagram VPN choices {want} ≠ catalog vpns {x.get('vpns') or []}")
-    for dep in sorted(set(vw) - {"reach", "method"}):
-        out.append(f"toggle 'vpn': the diagram makes it depend on '{dep}' too — the catalog knows only reach and method")
-    return out
-
-
-def alignment_gate(cat=None):
-    """"" when the matrix matches the setup diagram, else why nothing may run (req 183). Checked before EVERY
-    run / wrap / report: a result recorded against drifted axes lands in a cell that no longer means what it
-    says. No override (not even --allow-dirty) — align catalog.json with the diagram first."""
-    mism = diagram_alignment(cat)
-    if not mism:
-        return ""
-    return (f"{RED}matrix ≠ setup diagram{OFF} — nothing run. Align catalog.json (setup_map / setups / reach_rows) "
-            f"with {os.path.relpath(DIAGRAM_JSON, ROOT)} first (see ./dash setups --check):\n"
-            + "\n".join(f"  - {m}" for m in mism))
-
-
-def cmd_setups(args):
-    cat = load_catalog()
-    sm = cat.get("setup_map") or {}
-    mlab = {m["id"]: m["label"] for m in sm.get("methods", [])}
-    print(f"{BOLD}Setups (--on values){OFF} = the setup diagram's Install × Network views  "
-          f"{GREY}({sm.get('url', 'flow.html#setup-map')}){OFF}\n")
-    for s in cat.get("setups", []):
-        al = f"   {GREY}(old id: {', '.join(s['aliases'])}){OFF}" if s.get("aliases") else ""
-        print(f"{BOLD}{s['id']}{OFF}  {s.get('label', '')}  {GREY}{mlab.get(s.get('method'), '')}{OFF}{al}")
-        print(f"  {s.get('desc', '')}")
-        print(f"  {GREY}diagram view: {s.get('diagram', '')}{OFF}")
-        for line in (s.get("topology") or "").splitlines():
-            print(f"    {CYAN}{line}{OFF}")
-        print()
-    for s in cat.get("harness_setups", []):
-        print(f"{BOLD}{s['id']}{OFF}  {GREY}(harness — not a --on value){OFF}  {s.get('desc', '')}\n")
-    print(f"{BOLD}Reach rows (--reach [--name] + the --net the app speaks){OFF} = the diagram's Reach × Name views\n")
-    for r in cat.get("reach_rows", []):
-        tag = f" — {r['greyed']}" if r.get("greyed") else ""   # the labels already say "(harness)" / "(future)"
-        flags = (f"--reach {r['reach']}" + (f" --name {r['name']}" if r.get("name") else "") + f" --net {r['net']}"
-                 if not r.get("future") and not r.get("greyed") else "—")
-        print(f"  {BOLD}{r['id']:<19}{OFF} {flags:<44} {GREY}{r.get('label', '')}{tag}{OFF}")
-    scn = [x["id"] for x in sm.get("scenarios", [])]
-    if scn:   # req 187: the matrix shows one Reach × Name × Scenario view at a time; a run records no scenario yet
-        told = ", ".join(r["id"] for r in sm.get("reaches", []) if r.get("scenarios"))
-        print(f"\n{BOLD}Scenarios{OFF} = the diagram's Scenario toggle: {' · '.join(scn)} — told for {told}  "
-              f"{GREY}(every recorded run is a first install; the others are not recordable until dash takes "
-              f"{sm.get('scenario_arg') or '--scenario'}){OFF}")
-    vp = [x["id"] for x in sm.get("vpns", [])]
-    if vp:   # req 191: the visitor's side — how the app on THIS computer reaches the box
-        told = ", ".join(r["id"] for r in sm.get("reaches", []) if r.get("vpns"))
-        inst = ", ".join(m["id"] for m in sm.get("methods", []) if m.get("vpns"))
-        print(f"\n{BOLD}VPN{OFF} = the diagram's VPN toggle: {' · '.join(vp)} — offered for --reach {told} on {inst} installs  "
-              f"{GREY}({sm.get('vpn_arg') or '--vpn'} says how THIS computer reaches the box; left out, dash asks the Mullvad app "
-              f"here and prints what it found; a run that recorded none went without a VPN){OFF}")
-    for k, v in (cat.get("removed_setups") or {}).items():
-        print(f"\n{GREY}removed: {k} — {v}{OFF}", end="")
-    mism = diagram_alignment(cat)
-    print("\n")
-    if mism:
-        print(f"{RED}matrix ≠ setup diagram{OFF} ({os.path.relpath(DIAGRAM_JSON, ROOT)}):")
-        for m in mism:
-            print(f"  - {m}")
-        print(f"  update catalog.json (setup_map / setups / reach_rows) + networks.md + test_matrix.md to match the diagram.")
-        if getattr(args, "check", False):
-            sys.exit(1)
-    else:
-        print(f"{GREEN}aligned{OFF} — every setup / reach row matches a view of {os.path.relpath(DIAGRAM_JSON, ROOT)}.")
-    if getattr(args, "check", False):   # FR152: the commands the setup diagram's steps show are this catalog's (the matrix twin's) commands
-        sys.stdout.flush()
-        rc = subprocess.call([sys.executable, os.path.join(ROOT, "checks", "fr152_portfwd_steps_apply.py"), "--check", DIAGRAM_JSON])
-        if rc:
-            sys.exit(1)
-        # FR163: so do the Cloudflare stories' (the install line that makes the server reachable, the friend's L3 lines)
-        rc = subprocess.call([sys.executable, os.path.join(ROOT, "checks", "fr145_cloudflare_steps_apply.py"), "--check", DIAGRAM_JSON])
-        if rc:
-            sys.exit(1)
-        # FR164: … and the Tailscale story's (the install line that makes the server reachable, the friend's lines)
-        rc = subprocess.call([sys.executable, os.path.join(ROOT, "checks", "ts_step_cmds.py"), "--check", DIAGRAM_JSON])
-        if rc:
-            sys.exit(1)
-        # FR186: … and the Tor-only story's (the USB install line with --reach onion, the friend's L3 lines over Tor)
-        rc = subprocess.call([sys.executable, os.path.join(ROOT, "checks", "onion_step_cmds.py"), "--check", DIAGRAM_JSON])
-        if rc:
-            sys.exit(1)
-        # verify item 50: … and the Direct IPv6 stories' (the USB install line with --reach ipv6 --name …, the friends' L3 lines)
-        rc = subprocess.call([sys.executable, os.path.join(ROOT, "checks", "v6_step_cmds.py"), "--check", DIAGRAM_JSON])
-        if rc:
-            sys.exit(1)
-        # FR153: the VPN toggle and its story are what their script writes — an earlier step script re-run without it
-        # would leave both friends' last steps in the VPN view
-        rc = subprocess.call([sys.executable, os.path.join(ROOT, "checks", "fr153_vpn_steps_apply.py"), "--check", DIAGRAM_JSON])
-        if rc:
-            sys.exit(1)
-        # FR167: the Backup toggle (Backblaze · your own device) is what its script writes, and every restore step reads right with Backblaze
-        rc = subprocess.call([sys.executable, os.path.join(ROOT, "checks", "fr167_backup_apply.py"), "--check", DIAGRAM_JSON])
-        if rc:
-            sys.exit(1)
-
-
 def entry_by_id(cat, cid):
     for e in all_entries(cat):
         if e["id"] == cid:
@@ -2504,7 +2360,7 @@ def resolve_lock(extra_env=None, entry=None):
         if kv.startswith("FLAKE="):
             return os.path.join(kv.split("=", 1)[1], "flake.lock")
     if entry is not None and _self_contained(entry):
-        rd = os.path.normpath(os.path.join(ROOT, entry.get("cwd") or entry.get("repo") or "."))
+        rd = os.path.normpath(os.path.join(entry_root(entry), entry.get("cwd") or entry.get("repo") or "."))
         cand = os.path.join(rd, "flake.lock")
         if os.path.exists(cand):
             return cand
@@ -2777,7 +2633,7 @@ def cloudflare_first(args, cat, run=None, out=None, argv=None):
         domain = getattr(args, "domain", None) or _env_get(env, "DOMAIN")
         if not tool or not domain or e.get("reach") != "cloudflare":   # (no domain yet: the run's own preparation asks for it or refuses; a Tailscale route: tailscale_first)
             continue
-        path = os.path.join(ROOT, tool)
+        path = os.path.join(ENGINE_ROOT, tool)
         if run is None and not os.path.isfile(path):
             rc = 3
             out(f"{AMBER}  {tool} is not in this checkout{OFF}")
@@ -2831,7 +2687,7 @@ def tailscale_first(args, cat, run=None, out=None, argv=None):
         if not tool or e.get("reach") != "tailscale":
             continue
         usb = install_via(args)
-        path = os.path.join(ROOT, tool)
+        path = os.path.join(ENGINE_ROOT, tool)
         if run is None and not os.path.isfile(path):
             rc = 3
             out(f"{AMBER}  {tool} is not in this checkout{OFF}")
@@ -2867,7 +2723,7 @@ def ts_drop_minted(run=None, out=None):
     while _TS_MINTED:
         token, kid = _TS_MINTED.pop()
         rc = (run or (lambda argv, env: subprocess.run(argv, env=env, capture_output=True, text=True).returncode))(
-            [sys.executable, os.path.join(ROOT, "tools/ts_api.py"), "drop", kid], dict(os.environ, TAILSCALE_API_TOKEN=token))
+            [sys.executable, os.path.join(ENGINE_ROOT, "tools/ts_api.py"), "drop", kid], dict(os.environ, TAILSCALE_API_TOKEN=token))
         out(f"{GREY}  the server's one-time Tailscale auth key: withdrawn ✓{OFF}" if rc == 0 else
             f"{AMBER}  the server's one-time Tailscale auth key could not be withdrawn — it runs out by itself within 6 hours "
             f"(or withdraw it: console.tailscale.com/admin/settings/keys){OFF}")
@@ -2889,7 +2745,7 @@ def tailscale_setup(args, entry, env, fresh, run=None, mint=None, out=None, argv
     if not token:
         out(f"{RED}tailscale{OFF}  {entry['id']} needs your Tailscale API access token, and none was given")
         return None
-    path, child = os.path.join(ROOT, tool), dict(os.environ, TAILSCALE_API_TOKEN=token)
+    path, child = os.path.join(ENGINE_ROOT, tool), dict(os.environ, TAILSCALE_API_TOKEN=token)
     rc = (run or (lambda a, e: subprocess.call(a, env=e)))([sys.executable, path, "setup"] + (["--fresh"] if fresh else []), child)
     if rc != 0:
         line = sys.argv[1:] if argv is None else argv
@@ -2937,7 +2793,7 @@ def b2_drop_minted(run=None, out=None):
     while _B2_MINTED:
         kid, key, sid = _B2_MINTED.pop()
         rc = (run or (lambda argv, env: subprocess.run(argv, env=env, capture_output=True, text=True).returncode))(
-            [sys.executable, os.path.join(ROOT, "tools/b2_api.py"), "drop", "--key-id", sid], dict(os.environ, B2_KEY_ID=kid, B2_APP_KEY=key))
+            [sys.executable, os.path.join(ENGINE_ROOT, "tools/b2_api.py"), "drop", "--key-id", sid], dict(os.environ, B2_KEY_ID=kid, B2_APP_KEY=key))
         out(f"{GREY}  the server's Backblaze key that no server took: deleted ✓{OFF}" if rc == 0 else
             f"{AMBER}  a Backblaze key no server took could not be deleted — delete it at secure.backblaze.com/app_keys.htm "
             f"(its name starts with selfprivacy-server-){OFF}")
@@ -3027,7 +2883,7 @@ def backblaze_setup(args, entry, env, kp=None, run=None, ask_secret=None, isatty
         out(f"  Once the ✗ above is done, run this same line again:\n    ./dash {shlex.join(line)}")
         return None
 
-    tool, child = os.path.join(ROOT, entry["api_setup"]), dict(os.environ, B2_KEY_ID=kid, B2_APP_KEY=key)
+    tool, child = os.path.join(ENGINE_ROOT, entry["api_setup"]), dict(os.environ, B2_KEY_ID=kid, B2_APP_KEY=key)
     runner = run or (lambda a, e: subprocess.run(a, env=e, stdout=subprocess.PIPE, text=True))   # (its own lines: stderr, to the terminal)
     r = runner([sys.executable, tool, "setup", "--domain", domain], child)
     try:
@@ -3168,7 +3024,7 @@ def backblaze_after(eid, result, kp=None, run=None, out=None):
     global _B2_MINTED
     _B2_MINTED = [x for x in _B2_MINTED if x[2] != st["sid"]]   # the server's own key now
     rc = (run or (lambda a, e: subprocess.call(a, env=e)))(
-        [sys.executable, os.path.join(ROOT, "tools/b2_api.py"), "prune", "--bucket-id", st["bid"], "--keep", st["sid"]],
+        [sys.executable, os.path.join(ENGINE_ROOT, "tools/b2_api.py"), "prune", "--bucket-id", st["bid"], "--keep", st["sid"]],
         dict(os.environ, B2_KEY_ID=st["kid"], B2_APP_KEY=st["key"]))
     if rc != 0:
         out(f"{AMBER}     the keys an earlier server had for {st['bucket']} could not be deleted — delete them at "
@@ -3211,7 +3067,7 @@ def backblaze_first(args, cat, run=None, out=None):
     for e, _env in run_plan(args, cat):
         if e.get("category") != "backup" or not e.get("look_first"):
             continue
-        rc = (run or subprocess.call)([sys.executable, os.path.join(ROOT, e["look_first"]), "look"])
+        rc = (run or subprocess.call)([sys.executable, os.path.join(ENGINE_ROOT, e["look_first"]), "look"])
         if rc != 0:
             out(f"{GREY}  (looked at first: nothing asked, {nothing_done(args)}){OFF}")
             return False
@@ -3249,7 +3105,7 @@ def cloudflare_setup(args, entry, env, fresh, run=None, fetch=None, look=None, o
         return None
     line = sys.argv[1:] if argv is None else argv
     not_done = f"{GREY}  (set up first: {nothing_done(args)}){OFF}"
-    path, child = os.path.join(ROOT, tool), child_env(dict(os.environ, CF_API_TOKEN=token))
+    path, child = os.path.join(ENGINE_ROOT, tool), child_env(dict(os.environ, CF_API_TOKEN=token))
     rc = (run or (lambda a, e: subprocess.call(a, env=e)))([sys.executable, path, "setup", "--domain", domain] + (["--fresh"] if fresh else []), child)
     if rc != 0:
         out(not_done)
@@ -3264,7 +3120,7 @@ def cloudflare_setup(args, entry, env, fresh, run=None, fetch=None, look=None, o
     env = [kv for kv in env if kv.split("=", 1)[0] not in ("CF_API_TOKEN", "CF_TUNNEL_TOKEN")] + [f"CF_TUNNEL_TOKEN={tun}"]
     lf = entry.get("look_first")
     if lf and os.environ.get("SP_CF_CHECK") != "0":   # (the look of req 196 again: what was made, seen from the internet)
-        lpath = os.path.join(ROOT, lf)
+        lpath = os.path.join(ENGINE_ROOT, lf)
         for i, w in enumerate(waits):
             if w:
                 out(f"{GREY}  (Cloudflare's nameservers do not show every change yet — looked at again in {w} s){OFF}")
@@ -3381,7 +3237,6 @@ def resolve_reach(entry, net, setup, reach, name, cat=None, check_wired=True):
 # computer, a WireGuard interface up on the box — and recorded, never an address (the Mullvad app prints this
 # computer's public IP and place; they stay out of every record).
 VPN_OFF = "off"
-SERVER_LEVELS = ("pf", "v6pf")   # the levels where the box itself has the tunnel
 
 
 def vpns_of(reach, setup, cat=None):
@@ -3470,125 +3325,6 @@ def mullvad_state(run=None):
     if rc != 0 or not word:
         return "unknown", {}
     return word, {"exit": None, "ipv6": False, "relay": None}
-
-
-def client_ipv6_way(host, port=443, timeout=8, connect=None):
-    """Can THIS computer open an IPv6 connection to host:port? → (state, errno name or ""). "ok"; "no-aaaa" (the name
-    has no IPv6 address); "no-route" (this computer has no IPv6 way out: an IPv4-only network and no VPN that brings
-    IPv6 — "Network is unreachable"); "blocked" (this computer's own firewall or VPN stops it); "refused" / "timeout" /
-    "unreachable" / "error" (a way out exists, the other end does not answer — the route's own trouble, which the app
-    run will show). `connect(sockaddr, timeout)` stands in for the socket in tests (raise OSError to fail)."""
-    import errno
-    try:
-        infos = socket.getaddrinfo(host, port, socket.AF_INET6, socket.SOCK_STREAM)
-    except socket.gaierror:
-        return "no-aaaa", ""
-
-    def real(sockaddr, tmo):
-        s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-        s.settimeout(tmo)
-        try:
-            s.connect(sockaddr)
-        finally:
-            s.close()
-    last = ("no-aaaa", "")
-    for info in infos[:3]:
-        try:
-            (connect or real)(info[4], timeout)
-            return "ok", ""
-        except socket.timeout:
-            last = ("timeout", "ETIMEDOUT")
-        except OSError as ex:
-            name = errno.errorcode.get(ex.errno or 0, "")
-            last = ({"ENETUNREACH": "no-route", "EADDRNOTAVAIL": "no-route", "EPERM": "blocked", "EACCES": "blocked",
-                     "ECONNREFUSED": "refused", "ETIMEDOUT": "timeout", "EHOSTUNREACH": "unreachable"}.get(name, "error"), name)
-            if last[0] in ("no-route", "blocked"):
-                break   # this computer's side: the next address fares the same
-    return last
-
-
-def box_tunnel_up(target, box=None):
-    """Does the box have a WireGuard interface up — the server's side of a VPN level (its tunnel to the VPN)? True / False,
-    or None when the box did not answer. `box(cmd) -> stdout` stands in for the SSH call in tests."""
-    if box is None:
-        base = _ssh_base(target["key"]) + [f"root@{target['ip']}"]
-
-        def box(cmd):
-            try:
-                r = subprocess.run(base + [cmd], capture_output=True, text=True, timeout=30)
-                return (r.stdout or "").strip() if r.returncode == 0 else None
-            except Exception:
-                return None
-    out = box("ip -o link show type wireguard 2>/dev/null | awk -F': ' '{print $2}' | tr '\\n' ' '; echo _ok")
-    if out is None or "_ok" not in out:
-        return None
-    return out.replace("_ok", "").strip() != ""
-
-
-def verify_client_vpn(choices, vpn, host, state=None, way=None, tunnel=None, reach=None):
-    """(ok, value, evidence, why): the VPN level of an L3 run, checked against what dash can see (req 191) — the Mullvad
-    app on THIS computer (the visitor's side of `v6`), an IPv6 way out of this computer (a Direct IPv6 run needs one, from
-    the network or from a VPN), and a WireGuard tunnel up on the box (the server's side: `pf`, `v6pf`, or `v6` through
-    a tunnel that lets IPv6 in). `vpn` = what --vpn said (None = left out: then `off` or `v6` is DERIVED from the Mullvad
-    app here, and the caller prints it and writes it into the recorded command; a tunnel on the box cannot be told apart
-    by level, so that must be said). A claim the facts contradict is refused; so is a computer with no IPv6 way out on a
-    Direct IPv6 run — that is the diagram's friend on the IPv4-only phone, not a failure of the app or the route. `state`,
-    `way` and `tunnel` stand in for mullvad_state, client_ipv6_way and box_tunnel_up in tests."""
-    st, facts = (state or mullvad_state)()
-    on = st == "connected"
-    ev = {"mullvad": st}   # what the Mullvad app here said — its state, whether the exit it sees is Mullvad's, whether it sees an IPv6 exit, the server's name
-    if facts.get("exit") is not None:
-        ev["mullvad_exit"] = facts["exit"]
-    if on:
-        ev["exit_ipv6"] = bool(facts.get("ipv6"))
-    if facts.get("relay"):
-        ev["relay"] = facts["relay"]
-    tun = (tunnel or (lambda: None))()
-    ev["box_tunnel"] = tun
-    lv = " | ".join(choices)
-    if vpn is None:   # derived: what this computer shows; a tunnel on the box could be any of three levels — say which
-        if on and "v6" in choices:
-            vpn = "v6"
-        elif tun:
-            return False, None, ev, ("the box has a VPN tunnel up (a WireGuard interface) — say which level: --vpn pf or v6pf (a public "
-                                     "IPv4 of its own through it) or --vpn v6 (an IPv6 that lets visitors in through it)")
-        else:
-            vpn = VPN_OFF
-        ev["derived"] = True
-    else:
-        ev["derived"] = False
-    ev["vpn"] = vpn
-    if vpn == VPN_OFF:
-        if on:
-            return False, None, ev, "--vpn off, but this computer IS connected to Mullvad — say --vpn v6, or disconnect first: mullvad disconnect"
-        if tun:
-            return False, None, ev, f"--vpn off, but the box has a VPN tunnel up (a WireGuard interface) — say its level (--vpn {lv}), or take the tunnel down"
-    elif vpn == "v6":
-        if not on and not tun:
-            how = ("no `mullvad` command on this computer" if st == "absent" else f"the Mullvad app here says {st}")
-            return False, None, ev, (f"--vpn v6, but no VPN is in play: {how}, and the box has no tunnel up — say --vpn off, or connect here: "
-                                     "mullvad tunnel set ipv6 on && mullvad connect")
-        if on and facts.get("exit") is False:
-            return False, vpn, ev, "the Mullvad app says connected, but the exit it sees is not one of Mullvad's — check: mullvad status"
-    elif vpn in SERVER_LEVELS:
-        if tun is False:
-            return False, None, ev, f"--vpn {vpn}, but the box has no VPN tunnel up (no WireGuard interface) — put the provider's WireGuard config on the box first"
-        if tun is None:
-            return False, None, ev, f"--vpn {vpn}: could not read the box's network interfaces over SSH, so the tunnel cannot be confirmed"
-    if reach == "ipv6" and vpn not in SERVER_LEVELS:   # a Direct IPv6 link needs an IPv6 way out of this computer — the network's, or a VPN's
-        w, err = (way or client_ipv6_way)(host)
-        ev["client_ipv6"] = w + (f" ({err})" if err else "")
-        if w in ("no-route", "blocked"):
-            if on:
-                return False, vpn, ev, ("this computer is on Mullvad, but it has no IPv6 way out: IPv6 inside the tunnel is off (or blocked) — "
-                                        "switch it on and reconnect: mullvad tunnel set ipv6 on && mullvad reconnect")
-            if vpn == "v6":
-                return False, vpn, ev, ("the box's tunnel brings IPv6 to the box, not to this computer, which has no IPv6 way out — connect a VPN with "
-                                        "IPv6 here too: mullvad tunnel set ipv6 on && mullvad connect; or run from a network that has IPv6")
-            return False, vpn, ev, ("this computer has no IPv6 way out — its network is IPv4-only, so it can't open a Direct IPv6 link at all (the "
-                                    "diagram's friend on the IPv4-only phone). Use a VPN whose servers speak IPv6 and run again: mullvad tunnel set "
-                                    "ipv6 on && mullvad connect  (dash then files the run under --vpn v6); or run from a network that has IPv6")
-    return True, vpn, ev, ""
 
 
 def resolve_method(entry, method, cat=None):
@@ -3905,23 +3641,6 @@ def append_record(rec):
         f.write(json.dumps(rec) + "\n")
 
 
-def mark_record(run_id, **fields):
-    """Update an already-appended record in place (by run_id) with extra fields — used to RETAIN a
-    transient retry attempt marked flaky, instead of deleting it (so real-but-intermittent failures
-    aren't silently hidden; the cell headline is still the later pass, flaky fails live in history)."""
-    if not run_id or not os.path.exists(DATA):
-        return
-    out = []
-    for l in open(DATA):
-        if not l.strip():
-            continue
-        r = json.loads(l)
-        if r.get("run_id") == run_id:
-            r.update(fields)
-        out.append(json.dumps(r))
-    open(DATA, "w").write("\n".join(out) + "\n")
-
-
 _FETCHED = {}   # repo → when this process last fetched it
 
 
@@ -4054,9 +3773,9 @@ class TermCast:
             pass
         if sys.stdout is self:
             sys.stdout = self.real
-        arts = {"cli_cast": os.path.relpath(self.path, ROOT)}
+        arts = {"cli_cast": os.path.relpath(self.path, REL_ROOT)}
         out = self.path[:-len(".cast")]
-        cmd = [sys.executable, os.path.join(ROOT, "tools", "rec_render.py"), "term", "--cast", self.path, "--out", out, "--name", "cli", "--preview-seconds", "30"]
+        cmd = [sys.executable, os.path.join(ENGINE_ROOT, "tools", "rec_render.py"), "term", "--cast", self.path, "--out", out, "--name", "cli", "--preview-seconds", "30"]
         if shutil.which("systemd-run"):
             cmd = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=3G", "-p", "MemorySwapMax=0"] + cmd
         try:
@@ -4076,7 +3795,7 @@ class TermCast:
             arts["cli_note"] = "the screen recording was not drawn: rec_render.py said nothing"
             return arts
         for k, name in (("cli_mp4", "mp4"), ("cli_gif", "gif"), ("cli_poster", "poster")):
-            arts[k] = os.path.relpath(os.path.join(out, h[name]), ROOT)
+            arts[k] = os.path.relpath(os.path.join(out, h[name]), REL_ROOT)
         arts["cli_seconds"], arts["cli_speedup"] = h["seconds"], h["speedup"]
         print(f"{GREY}(the run's screen, recorded: {arts['cli_gif']}){OFF}")
         return arts
@@ -4174,7 +3893,7 @@ def stop_recording(rec):
     out = rec["out"]
     if os.path.exists(out) and os.path.getsize(out) > 1000:
         trim_black(out)
-        return os.path.relpath(out, ROOT)
+        return os.path.relpath(out, REL_ROOT)
     return ""
 
 
@@ -4185,7 +3904,7 @@ def pull_server_log(cmd, run_id):
         with open(out, "w") as f:
             subprocess.run(cmd, shell=True, stdout=f, stderr=subprocess.STDOUT, timeout=90)
         open(out, "w").write(scrub(open(out, errors="replace").read()))
-        return os.path.relpath(out, ROOT)
+        return os.path.relpath(out, REL_ROOT)
     except Exception:
         return ""
 
@@ -4196,7 +3915,7 @@ def collect_screenshots(shot_dir):
         return []
     pngs = sorted(f for f in os.listdir(shot_dir) if f.endswith(".png")
                   and os.path.getsize(os.path.join(shot_dir, f)) > 1000)
-    return [os.path.relpath(os.path.join(shot_dir, f), ROOT) for f in pngs]
+    return [os.path.relpath(os.path.join(shot_dir, f), REL_ROOT) for f in pngs]
 
 
 def scrub_onion(dom):
@@ -4268,12 +3987,8 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
     # req 217: `step` — the install line's own number for this entry (its route after the install: INSTALL_LAST_STEP + 1). The entry
     # then shows the short version, as the install does (_quiet below), its look at the server is that step ("11. Checking what
     # actually was installed") and its own checks go on from the next number (SP_STEP).
-    # Every run — `run`, `wrap`, `here`, the VM bring-up, the inner L3 recorder — first checks the matrix still
-    # matches the setup diagram (req 183), so no result is ever filed under drifted axes.
-    _gate = alignment_gate()
-    if _gate:
-        print(f"{entry['id']}: {_gate}")
-        return None
+    # (req 183: that the matrix still matches the setup diagram is checked in CI since the split of 2026-12-17 — not before
+    # every run: the installer runs without the diagram)
     cmd = entry.get("cmd", "")
     nets = entry.get("networks") or []
     # --net is REQUIRED for any net-bearing test (no implicit "first net" default).
@@ -4355,7 +4070,7 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
             print(f"{RED}missing args{OFF}  {entry['id']} on {method_tag} configures the box over SSH; required: {', '.join(_miss)}.")
             return None
 
-    gs = git_state(entry.get("repo"))
+    gs = git_state(os.path.join(entry_root(entry), entry["repo"]) if entry.get("repo") else None)
     run_id = gen_run_id()
     _lock = resolve_lock(extra_env, entry)
     _repos = project_repo_states(entry_repos(entry))   # only the repos this test depends on
@@ -4592,16 +4307,19 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
         base["forced"] = bool(base["forced_reasons"])
         if base["forced"]:
             print(f"{AMBER}  FORCED past: {', '.join(base['forced_reasons'])} (--allow-dirty) — the run is recorded as forced{OFF}")
+        if "_dispatch_l3" not in globals():   # the app's flows are the tests' (selfprivacy-tor-tests' dash runs this engine)
+            print(f"{RED}error{OFF}  {entry['id']} — an L3 flow runs from the tests: cd ../selfprivacy-tor-tests && ./dash run {entry['id']} …")
+            return None
         return _dispatch_l3(entry, net, method_tag, ip, extra_env, allow_dirty, base,
                             reach=base.get("reach"), reach_name=base.get("reach_name"), vpn=vpn, vpn_choices=_vpns)
 
-    repo_dir = os.path.normpath(os.path.join(ROOT, entry["repo"])) if entry.get("repo") else ROOT
+    repo_dir = os.path.normpath(os.path.join(entry_root(entry), entry["repo"])) if entry.get("repo") else entry_root(entry)
     # Where the command actually runs. Defaults to the repo dir so repo-relative cmds
     # (e.g. ./build-and-run.sh) keep working. An entry may set "cwd" (relative to the
     # dashboard root) when its script lives somewhere other than `repo` — e.g. the install
     # entries whose `repo` is the backend (for git provenance) but whose script is in
-    # dev-dashboard/tools/. git provenance uses `git -C repo` and is independent of cwd.
-    run_dir = os.path.normpath(os.path.join(ROOT, entry["cwd"])) if entry.get("cwd") else repo_dir
+    # the installer's tools/. git provenance uses `git -C repo` and is independent of cwd.
+    run_dir = os.path.normpath(os.path.join(entry_root(entry), entry["cwd"])) if entry.get("cwd") else repo_dir
 
     # Fail fast with an unambiguous message if the command's own script/binary isn't where
     # we'll run it — instead of a cryptic "/bin/sh: … not found" (exit 127) that looks like
@@ -4613,7 +4331,7 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
         print(f"  command not found: {BOLD}{miss}{OFF} does not exist at cwd '{rel}'.")
         print(f"  This is a harness/catalog PATH error — NOT a target/device failure:")
         print(f"  the script never ran, so nothing ever tried to reach the target.")
-        print(f"  Fix this entry's cmd/cwd in dev-dashboard/catalog.json.")
+        print(f"  Fix this entry's cmd/cwd in its catalog.json.")
         rec = {**base, "status": "fail", "duration_s": 0.0, "exit_code": 127,
                "error": f"harness: '{miss}' not found at cwd '{rel}' — catalog/path error, not a target failure",
                "log_path": "", "artifacts": {"client_log": "", "server_log": "", "video": "", "screenshots": []}}
@@ -4774,8 +4492,8 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
     rec = {**base, "status": status, "duration_s": round(duration, 1), "exit_code": code,
            "error": err, "from_cache": from_cache, "substituted": substituted,
            "forced": bool(_forced), "forced_reasons": _forced,
-           "log_path": os.path.relpath(log_path, ROOT),
-           "artifacts": {"client_log": os.path.relpath(log_path, ROOT),
+           "log_path": os.path.relpath(log_path, REL_ROOT),
+           "artifacts": {"client_log": os.path.relpath(log_path, REL_ROOT),
                          "server_log": server_log_path, "video": video,
                          "screenshots": screenshots},
            **({"found": found} if found else {})}
@@ -5085,9 +4803,6 @@ def _cmd_run(args):
     _old = old_install_form(args, load_catalog())   # verify item 58: the cable / wifi install's old form → its line
     if _old:
         sys.exit(f"{RED}install{OFF}  {_old}")
-    _gate = alignment_gate()   # once up front (req 183); run_entry checks again for its other callers
-    if _gate:
-        sys.exit(_gate)
     run_token_check(args)   # req 217
     _kp_why = keepass_line_refusal(args)   # req 228: a NEW KeePass database — or, with --reinstall, the earlier install's
     if _kp_why:
@@ -5308,7 +5023,7 @@ def _cmd_run(args):
     _sum = detail if RUNLOG and _prep and not refused and ok == len(results) else print
     _sum(f"\n{BOLD}Done.{OFF} {ok}/{len(results)} pass" + (f", {refused} not run" if refused else "") +
          f". Data → {os.path.relpath(DATA, ROOT)}")
-    _sum("View:  ./dash serve   Publish:  ./dash publish")
+    _sum("View:  cd ../dev-dashboard && ./dash serve   Publish:  " + ("./dash publish" if ROOT != ENGINE_ROOT else "cd ../selfprivacy-tor-tests && ./dash publish"))
     # req 201: a run that made a server reachable ends with the app's commands — this computer first, then the phone's .apk
     # (req 209: the install names the onion — its last step —, the route after it the public address: one set of commands for both)
     _app = {}
@@ -5319,84 +5034,6 @@ def _cmd_run(args):
     # non-zero when anything was refused or did not complete, so `./dash run a && ./dash run b` stops there
     if refused or any(r["status"] not in ("pass", "slow") for r in results):
         sys.exit(1)
-
-
-def cmd_wrap(args):
-    _gate = alignment_gate()
-    if _gate:
-        sys.exit(_gate)
-    cat = load_catalog()
-    e = entry_by_id(cat, args.id) or {"id": args.id, "name": args.id, "category": "test",
-                                       "level": "adhoc", "repo": None, "budget_s": None}
-    e = dict(e)
-    e["cmd"] = " ".join(args.cmd)
-    rec = run_entry(e, args.config, net=args.net, method=args.on, record=args.record, server_log=args.server_log,
-                    reach=args.reach, reach_name=args.name, vpn=getattr(args, "vpn", None))
-    sys.exit(0 if rec and rec.get("status") in ("pass", "slow") else 1)
-
-
-def cmd_report(args):
-    cat = load_catalog()
-    _gate = alignment_gate(cat)   # a manual result lands in a matrix cell too (req 183)
-    if _gate:
-        sys.exit(_gate)
-    e = entry_by_id(cat, args.id)
-    if not e:
-        sys.exit(f"unknown id: {args.id}")
-    gs = git_state(e.get("repo"))
-    nets = e.get("networks") or []
-    # The same explicit setup + reach a `run` takes, so a manual result lands in the same matrix cell.
-    _on, _err = resolve_method(e, args.on, cat)
-    if _err:
-        sys.exit(f"setup: {_err}")
-    _net = args.net or (nets[0] if len(nets) == 1 else None)
-    _row, _err = resolve_reach(e, _net, _on, args.reach, args.name, cat, check_wired=False)
-    if _err:
-        sys.exit(f"reach: {_err}")
-    # req 191: a manual result says how the visitor reached the box where the diagram offers the VPN toggle — dash did
-    # not drive the app, so it can't find that out itself (a `run` derives it when --vpn is left out)
-    _vpns, _err = resolve_vpn(e, _row, _on, getattr(args, "vpn", None), cat)
-    if _err:
-        sys.exit(f"vpn: {_err}")
-    if _vpns and not args.vpn:
-        sys.exit(f"vpn: --vpn {'|'.join(_vpns)} is required for a manual result over --reach {_row['reach']} (the diagram's VPN "
-                 f"toggle): dash did not drive the app, so it can't see how the app reached the box")
-    _repos = project_repo_states(entry_repos(e))
-    _pins = flake_pins()
-    _box = None
-    _sh = None
-    if args.ip:
-        # Authoritative: record the box's actual deployed identity (the device, not report-time git).
-        _box = read_box_stamp(args.ip, args.key)
-        if _box is None:
-            print(f"{AMBER}warning{OFF}: root@{args.ip} unreachable or not stamped — recording local git state instead.")
-        else:
-            _server = _box.get("repos") or []
-            _snames = {s.get("name") for s in _server}
-            _client = [r for r in _repos if r.get("name") not in _snames]
-            _repos = _server + _client
-            _pins = _box.get("pins") or _pins
-            _sh = _box.get("state_hash")
-    rec = {
-        "run_id": gen_run_id(), "ts": now_iso(), "env": args.env or ("ci" if is_ci() else "local"),
-        "host": args.host or socket.gethostname(), "category": e.get("category", "test"),
-        "id": e["id"], "name": e.get("name", e["id"]), "level": e.get("level", ""),
-        "client": e.get("client", "-"), "transport": _net or "-",
-        "backend": e.get("backend", "-"), "method": _on or "-",
-        "reach": (_row or {}).get("reach"), "reach_name": (_row or {}).get("name"), "reach_row": (_row or {}).get("id"),
-        "vpn": args.vpn if _vpns else None,
-        "diagram_view": diagram_view(_on, (_row or {}).get("id"), cat, vpn=args.vpn if _vpns else None),
-        "records_video": bool(e.get("records_video")),
-        "config_label": args.config or "", "status": args.status,
-        "source": "manual",   # self-attested (click-through/video), NOT an automated+verified run
-        "duration_s": round(float(args.duration), 1), "exit_code": 0 if args.status == "pass" else 1,
-        "error": scrub(args.error or ""), "log_path": "",
-        "artifacts": {"client_log": "", "server_log": "", "video": ""},
-        "repos": _repos, "pins": _pins, "pin_mismatch": api_pin_mismatch(), "state_hash": _sh, "box_stamp": _box,
-        **{k: gs[k] for k in ("repo", "branch", "commit", "subject", "dirty", "diff_hash")},
-    }
-    append_record(rec)
-    print(f"recorded {args.status} for {args.id} ({fmt_dur(args.duration)})")
 
 
 def cmd_verify_box(args):
@@ -5413,43 +5050,6 @@ def cmd_verify_box(args):
     print_box_checks("verify-box", bc)
     if bc["changed"]:
         sys.exit(1)
-
-
-def cmd_l3_baseline(args):
-    """Capture (bless) or show the known-clean golden backend baseline for an L3 setup. Run `capture`
-    right after a fresh (re)install so later flows' drift is measured against a clean reference. The
-    golden stores only the state sha + modules/users summary — no secrets. All args explicit (reqs 1-6);
-    box setups need --ip/--key/--token (enforced by resolve_backend_target)."""
-    setup, _err = canon_setup(args.on)
-    if not _err and setup not in setup_ids():
-        _err = f"{setup} is harness-only (the L1/L2 test VM), not a setup you pass — use one of: {' | '.join(setup_ids())}"
-    if _err:
-        sys.exit(f"--on {args.on}: {_err}")
-    action = args.action or "capture"
-    target = resolve_backend_target(setup, "tor", args.ip, args.key, args.token)
-    if not target:
-        sys.exit(1)
-    if target["kind"] == "box":
-        stamp = read_box_stamp(target["ip"], target["key"])
-        state_key = (stamp or {}).get("state_hash") or "unknown"
-    else:
-        state_key = _state_hash_of(project_repo_states(DEFAULT_REPOS["L3"]))
-    _iid = _backend_install_id(target)
-    if _iid:
-        state_key = f"{state_key}-{_iid}"     # same key the L3 runs use (per code state AND per install)
-    p = _l3_baseline_path(state_key, setup)
-    if action == "show":
-        print(open(p).read() if os.path.exists(p)
-              else f"no baseline for {state_key}/{setup} (expected {os.path.relpath(p, ROOT)})")
-        return
-    pre = _snapshot_backend(target)
-    if not pre.get("present"):
-        sys.exit(f"{RED}backend userdata.json not readable on {setup}{OFF} — is the backend up?")
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    json.dump({"sha": pre.get("sha"), "modules": pre.get("modules"), "users_n": pre.get("users_n"),
-               "setup": setup, "state_key": state_key, "captured": now_iso()}, open(p, "w"), indent=1)
-    print(f"{GREEN}captured golden baseline{OFF}  {state_key}/{setup} → {os.path.relpath(p, ROOT)}")
-    print(f"  modules: {pre.get('modules')}   users_n: {pre.get('users_n')}")
 
 
 def cmd_find_target(args):
@@ -5561,7 +5161,7 @@ def cmd_find_target(args):
     print(f"\n{GREEN}target confirmed{OFF}  MAC={m}  (found at {i})")
     # Hand off to resolve_flake.sh: it fills in the last blanks (which deploy flake + domain) and
     # prints/offers to run the ready install command. Fallback to a placeholder command if absent.
-    _rf = os.path.join(ROOT, "tools", "resolve_flake.sh")
+    _rf = os.path.join(ENGINE_ROOT, "tools", "resolve_flake.sh")
     if os.path.exists(_rf):
         subprocess.run(["bash", _rf], env={**os.environ, "MAC": m, "IP": ip_for_cmd})
     else:
@@ -5575,7 +5175,10 @@ def cmd_find_target(args):
 
 def _flutter_app_dir():
     """Find the SelfPrivacy Flutter app dir (has pubspec.yaml). None if not checked out locally."""
-    base = os.path.dirname(ROOT)   # the selfprivacy repo folder (dev-dashboard/..)
+    own = os.path.join(ENGINE_ROOT, "flutter-app", "selfprivacy.org.app")   # this clone's submodule
+    if os.path.isfile(os.path.join(own, "pubspec.yaml")):
+        return own
+    base = os.path.dirname(ENGINE_ROOT)   # the folder the repos are cloned in, side by side
     for pat in ("*/flutter-app/selfprivacy.org.app", "*/selfprivacy.org.app", "selfprivacy.org.app"):
         for d in glob.glob(os.path.join(base, pat)):
             if os.path.isfile(os.path.join(d, "pubspec.yaml")):
@@ -5799,301 +5402,6 @@ def cmd_apk(args):
               f" the app reaches the onion through Orbot's port 9050 on the phone.{OFF}")
 
 
-def cmd_record(args):
-    """req 219: the recordings the site shows (recordings.html, and the screens in the setup diagram) made again — tools/record.py."""
-    from tools import record
-    sys.exit(record.main(list(args.what) + (["--keep-vm"] if args.keep_vm else []) + (["--wait-tor", str(args.wait_tor)] if args.wait_tor else [])))
-
-
-def cmd_serve(args):
-    import http.server
-    import urllib.parse
-    os.chdir(ROOT)
-    port = args.port
-    host = os.environ.get("DASH_HOST", "127.0.0.1")  # loopback by default; serves logs/media so don't expose on untrusted wifi. Set DASH_HOST=0.0.0.0 to share intentionally.
-
-    # The flow-diagram editor (flow.html) saves back to docs/diagrams/*.json via a POST endpoint so
-    # Claude and the user share ONE source of truth (flow_requirements.md FR8-FR10). Writing is a
-    # LOCALHOST-ONLY capability: enabled when we bind loopback; if DASH_HOST=0.0.0.0 (intentional
-    # share) it stays OFF unless DASH_ALLOW_REMOTE_EDIT=1, so a writable editor is never exposed on
-    # untrusted wifi (FR22-FR23). The public GitHub-Pages build ships no endpoint at all (static).
-    loopback = host.startswith("127.") or host in ("localhost", "::1")
-    writable = loopback or os.environ.get("DASH_ALLOW_REMOTE_EDIT") == "1"
-    DIAG = os.path.join(ROOT, "docs", "diagrams")
-    NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-    # FR190: which start of `dash serve` this is — the diagram page remembers a view you moved yourself only until dash is started again
-    # (then every diagram opens fitted to the screen)
-    START = "%d-%d" % (time.time(), os.getpid())
-
-    def _dump(obj):
-        # Deterministic serialisation — MUST mirror flow.js serialize() (sorted keys, 2-space indent,
-        # integer coords) so GUI saves and Claude's hand-edits produce clean diffs.
-        for n in obj.get("nodes", []):
-            for k in ("x", "y", "w", "h", "cdx", "cdy"):
-                if isinstance(n.get(k), (int, float)):
-                    n[k] = int(round(n[k]))
-        return json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-
-    def _reindex():
-        os.makedirs(DIAG, exist_ok=True)
-        items = []
-        for fn in sorted(glob.glob(os.path.join(DIAG, "*.json"))):
-            b = os.path.basename(fn)[:-5]
-            if b == "index":
-                continue
-            try:
-                with open(fn) as f:
-                    d = json.load(f)
-                meta = d.get("meta") or {}
-                items.append({"id": b, "title": meta.get("title", b), "parent": meta.get("parent")})
-            except Exception:
-                pass
-        ids = {it["id"] for it in items}
-        root = "setup-map" if "setup-map" in ids else (items[0]["id"] if items else "setup-map")
-        idx = {"diagrams": items, "root": root}
-        with open(os.path.join(DIAG, "index.json"), "w") as f:
-            f.write(json.dumps(idx, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-        return idx
-
-    from tools.range_http import RangeRequestMixin   # req 219: a part of a file when asked (a recording's bar is dragged)
-
-    class NoCacheHandler(RangeRequestMixin, http.server.SimpleHTTPRequestHandler):
-        # Dev board changes constantly; a cached index.html/app.js mismatch (old HTML + new JS)
-        # blanks the page. Tell the browser never to reuse a cached asset without revalidating.
-        def end_headers(self):
-            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-            self.send_header("Pragma", "no-cache")
-            self.send_header("Expires", "0")
-            super().end_headers()
-
-        def _json(self, code, obj):
-            body = json.dumps(obj).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_GET(self):
-            if self.path == "/api/ping":
-                return self._json(200, {"ok": True, "edit": writable, "start": START})
-            if self.path == "/api/diagrams":
-                return self._json(200, _reindex())
-            return super().do_GET()
-
-        def do_POST(self):
-            if not self.path.startswith("/api/diagram/"):
-                return self._json(404, {"error": "not found"})
-            if not writable:
-                return self._json(403, {"error": "editing disabled on a non-loopback host; set DASH_ALLOW_REMOTE_EDIT=1 to override"})
-            name = urllib.parse.unquote(self.path[len("/api/diagram/"):]).strip("/")
-            if not NAME_RE.match(name or ""):   # also blocks path traversal (FR22)
-                return self._json(400, {"error": "bad diagram name (use a-z 0-9 - _)"})
-            try:
-                n = int(self.headers.get("Content-Length", "0"))
-                obj = json.loads(self.rfile.read(n) or b"{}")
-            except Exception as e:
-                return self._json(400, {"error": f"invalid JSON: {e}"})
-            if not isinstance(obj, dict) or not isinstance(obj.get("nodes"), list) or not isinstance(obj.get("edges"), list):
-                return self._json(400, {"error": "diagram must be an object with nodes[] and edges[]"})
-            os.makedirs(DIAG, exist_ok=True)
-            p = os.path.join(DIAG, name + ".json")
-            with open(p, "w") as f:
-                f.write(_dump(obj))
-            _reindex()
-            return self._json(200, {"ok": True, "path": os.path.relpath(p, ROOT)})
-
-    print(f"Dashboard:    http://localhost:{port}/   (bind {host}; Ctrl+C to stop)")
-    print(f"Test matrix:  http://localhost:{port}/matrix.html")
-    print(f"Flow editor:  http://localhost:{port}/flow.html   (save-to-disk: {'ON' if writable else 'OFF'})")
-    print(f"Recordings:   http://localhost:{port}/recordings.html   (made by: ./dash record all)")
-    # one thread per request (req 219): a browser keeps a video's connection open while it plays — the page's other files must not wait
-    srv = http.server.ThreadingHTTPServer((host, port), NoCacheHandler)
-    srv.daemon_threads = True
-    srv.serve_forever()
-
-
-# ── publish (req 226): testresults is PUBLIC — what it pushes holds no real value ───────────────────────────────────────────
-# The stand-ins of the 2026-12-09 history rewrite (req 200), by the deny list's placeholder names: the real values are only in the
-# private map (~/selfprivacy-private/redaction-map.txt), never in this file.
-PUBLISH_STANDINS = {
-    "<your-domain>": "your-domain.example", "<your-domain-label>": "your-domain", "<wifi-ssid-1>": "Example WiFi",
-    "<tailnet-1>": "tail-example", "<mac-1>": "02:00:00:00:00:01", "<test-token-1>": "throwaway-vm-test-token-public",
-    "<lan-ip-1>": "192.168.1.201", "<lan-ip-2>": "192.168.1.202", "<lan-ip-3>": "192.168.100.250",
-    "<lan-ip-6>": "192.168.49.206", "<lan-ip-7>": "192.168.49.207",
-}
-PUBLISH_KEPT = ("<lan-ip-4>", "<lan-ip-5>")   # VirtualBox's host-only and NAT addresses: the same on every computer (req 200 kept them)
-PUBLISH_PATHS = ("results.jsonl", "logs")     # media/ (screenshots, the CLI's casts and GIFs, videos) stays on this computer
-_PUB_PASSWORD_RE = re.compile(r"(?i)\b(password|passwd|psk|secret)([`'\"]?\s*[:=]\s*[`'\"]?(?:\x1b\[[0-9;]*m|\\u001b\[[0-9;]*m)?)"
-                              r"[^\s`'\"<>\x1b\\]{6,}")
-_PUB_TOKEN_RE = re.compile(r"\b([A-Z_]*TOKEN=)(?!<)(?!\$)[A-Za-z0-9._-]{16,}")
-
-
-def publish_standin(ph):
-    """The stand-in a placeholder's value is published as: req 200's table, its patterns for the numbered ones, else redacted-<name>."""
-    if ph in PUBLISH_STANDINS:
-        return PUBLISH_STANDINS[ph]
-    name = ph.strip("<>")
-    m = re.fullmatch(r"(onion|public-ip)-(\d+)", name)
-    if m:
-        return f"redacted-onion-address-{m[2]}" if m[1] == "onion" else f"203.0.113.{m[2]}"
-    if name.startswith("api-token"):
-        return "REDACTED-api-token" + ("" if name.endswith("-full") else "-short")
-    if name.startswith("recovery-password"):
-        return "REDACTED-recovery-password"
-    return f"redacted-{name}"
-
-
-def read_deny_map(path):
-    """[(placeholder, real value)] from the private map, as scan_sensitive.py reads it (`placeholder<TAB>value`)."""
-    out = []
-    for line in open(path, encoding="utf-8"):
-        if line.startswith("#") or "\t" not in line:
-            continue
-        ph, real = line.rstrip("\n").split("\t", 1)
-        real = real.split(":", 1)[1] if real.startswith("TOKEN-PARTIAL:") else real
-        if real and not re.fullmatch(r"<.*>", real):
-            out.append((ph, real))
-    return out
-
-
-def publish_redact(text, deny):
-    """Text as it may be published: every value of the deny list → its stand-in (longest first: a domain holds its label), every
-    .onion address (also a bare 56-letter one) → redacted-onion-address, a printed password (also a JSON "password": …), a *_TOKEN= value and a 64-hex secret → REDACTED."""
-    for ph, real in sorted(deny, key=lambda pr: -len(pr[1])):
-        if ph not in PUBLISH_KEPT:
-            text = text.replace(real, publish_standin(ph))
-    text = re.sub(r"\b[a-z2-7]{16,56}(?=\.onion\b)|\b[a-z2-7]{56}\b", "redacted-onion-address", text)
-    text = _PUB_PASSWORD_RE.sub(lambda m: m[1] + m[2] + "REDACTED-password", text)
-    text = _PUB_TOKEN_RE.sub(lambda m: m[1] + "REDACTED-token", text)
-    return _HEX64_RE.sub("REDACTED-hex64", text)
-
-
-def publish_findings(text, deny, patterns):
-    """What scan_sensitive.py would find in a redacted text, but for the stand-ins themselves and a test's verdict (`✓ Pass: …`,
-    `PASS: …`, which its password pattern takes for a password): [(what, masked)]. Anything here stops the publish."""
-    def mask(v):
-        return v[:4] + "…" + (v[-3:] if len(v) > 10 else "")
-    found = [(f"real value of {ph}", mask(real)) for ph, real in deny if ph not in PUBLISH_KEPT and real in text]
-    for name, rx in patterns.items():
-        for m in re.finditer(rx, text):
-            v = m.group(0)
-            if name == "password = value" and (m.group(1) in ("Pass", "PASS") or "REDACTED-password" in v):
-                continue
-            found.append((name, mask(v)))
-    return found
-
-
-PUBLISH_WRITERS = ("run", "record", "here", "rerecord", "wrap")   # the dash commands that write results (record: between its runs too)
-
-
-def other_dash_runs(tr=None):
-    """The dash processes going now that write into testresults (`dash run`, `dash record` …), other than this one: [(pid, command)].
-    With `tr`, only those whose dash has THAT testresults beside it — a worktree's dash has none and writes into its own data/; one
-    whose folder cannot be read is counted."""
-    out = []
-    for p in os.listdir("/proc"):
-        if not p.isdigit() or int(p) == os.getpid():
-            continue
-        try:
-            argv = [a.decode(errors="replace") for a in open(f"/proc/{p}/cmdline", "rb").read().split(b"\0") if a]
-        except OSError:
-            continue
-        for i, a in enumerate(argv[:3]):
-            if os.path.basename(a) == "dash" and argv[i + 1:i + 2] and argv[i + 1] in PUBLISH_WRITERS:
-                try:
-                    beside = os.path.join(os.path.dirname(os.path.join(os.readlink(f"/proc/{p}/cwd"), a)), "testresults")
-                except OSError:
-                    beside = None
-                if not tr or beside is None or os.path.realpath(beside) == os.path.realpath(tr):
-                    out.append((int(p), " ".join(argv)))
-                break
-    return out
-
-
-def _publish_tools():
-    """(scanner path, deny map path): next to the MAIN checkout (a worktree shares its .git), as the pre-push hook finds them."""
-    common = subprocess.run(["git", "-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                            capture_output=True, text=True).stdout.strip()
-    beside = os.path.dirname(os.path.dirname(common)) if common else os.path.dirname(ROOT)
-    return (os.environ.get("SP_SCANNER") or os.path.join(beside, "selfprivacy-context", "tools", "scan_sensitive.py"),
-            os.environ.get("SP_DENY_MAP") or os.path.expanduser("~/selfprivacy-private/redaction-map.txt"))
-
-
-def cmd_publish(args):
-    """Push the waiting results to the PUBLIC testresults repo (req 226): only results.jsonl and logs/, each file first rewritten
-    in place with the stand-ins (publish_redact: what is in testresults is what is public), then scanned — any finding, a run that
-    is still writing, or no scanner / deny list here = nothing is committed. Returns 0 when there was nothing to do or it pushed."""
-    tr = getattr(args, "testresults", None) or _TR
-    msg = args.message or f"results @ {now_iso()}"
-    if not os.path.isdir(os.path.join(tr, ".git")):
-        print(f"{RED}not published{OFF}: no testresults repo at {tr} (clone selfprivacy-over-alternative-nets/testresults there). "
-              f"Results are never committed into this repo.")
-        return 1
-    runs = other_dash_runs(tr)
-    if runs:
-        print(f"{AMBER}not published{OFF}: a run or a recording is still writing its results — publish after it ends:")
-        for pid, cmd in runs:
-            print(f"  {pid}  {cmd[:160]}")
-        return 1
-    scanner, deny_path = _publish_tools()
-    if not (os.path.isfile(scanner) and os.path.isfile(deny_path)):
-        print(f"{RED}not published{OFF}: testresults is public, and the look for real values needs {scanner} and {deny_path} "
-              f"— neither is on this computer, or one is missing.")
-        return 1
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("scan_sensitive", scanner)
-    scan = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(scan)
-    deny = read_deny_map(deny_path)
-    st = subprocess.run(["git", "-C", tr, "status", "--porcelain", "-z", "--untracked-files=all", "--", *PUBLISH_PATHS],
-                        capture_output=True, text=True).stdout
-    paths = [e[3:] for e in st.split("\0") if e[3:] and e[:2] != " D"]
-    findings, changed = [], 0
-    for rel in paths:
-        f = os.path.join(tr, rel)
-        if not os.path.isfile(f):
-            continue
-        raw = open(f, encoding="utf-8", errors="surrogateescape").read()
-        text = publish_redact(raw, deny)
-        if text != raw:
-            tmp = f + ".publish-tmp"
-            with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as out:
-                out.write(text)
-            shutil.copymode(f, tmp)
-            os.replace(tmp, f)
-            changed += 1
-        findings += [(rel, w, v) for w, v in publish_findings(text, deny, scan.PATTERNS)]
-    findings += [("(the commit message)", w, v) for w, v in publish_findings(msg, deny, scan.PATTERNS)]
-    if findings:
-        print(f"{RED}not published{OFF}: after the stand-ins, testresults still holds what must not be public (values masked):")
-        for rel, w, v in findings[:40]:
-            print(f"  {rel}: {w} ({v})")
-        print(f"  {len(findings)} finding(s). Take them out of the file (or add the value to the deny list), then publish again.")
-        return 1
-    if not paths:
-        print(f"{GREY}nothing new to publish in {tr}{OFF}")
-        return 0
-    subprocess.run(["git", "-C", tr, "add", "-A", "--", *PUBLISH_PATHS], check=True)
-    r = subprocess.run(["git", "-C", tr, "commit", "-q", "-m", msg], capture_output=True, text=True)
-    if r.returncode:
-        print(r.stdout or r.stderr)
-        return 1
-    push = subprocess.run(["git", "-C", tr, "push", "-q"], capture_output=True, text=True)
-    if push.returncode:
-        print(f"{RED}committed, not pushed{OFF}: {(push.stderr or push.stdout).strip()[-600:]}")
-        return 1
-    print(f"{GREEN}published{OFF} {len(paths)} file(s) of {os.path.basename(tr)} ({changed} with stand-ins put in) — "
-          f"{subprocess.run(['git', '-C', tr, 'log', '-1', '--format=%h %s'], capture_output=True, text=True).stdout.strip()}")
-    return 0
-
-
-# ── `here`: run everything this (Ubuntu) host can, end-to-end ─────────────────
-VM_NAME = "SelfPrivacy-Tor-Test"
-DEV_TOKEN = "throwaway-vm-test-token-public"
-FLUTTER_APP_DIR = "../Manager-Ubuntu-SelfPrivacy-Over-Tor/flutter-app/selfprivacy.org.app"
-
-
 def _port_open(host, port, timeout=2):
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -6108,131 +5416,6 @@ def _sh(cmd, timeout=None):
     except Exception as ex:
         r = subprocess.CompletedProcess(cmd, 1, "", str(ex))
         return r
-
-
-def _vm_running():
-    return VM_NAME in (_sh("VBoxManage list runningvms").stdout or "")
-
-
-def _other_vbox_vms():
-    """The names of the VirtualBox VMs running now that are NOT the harness's own: a recording's sp-rec-*, one the user started (req 224)."""
-    out = _sh("VBoxManage list runningvms").stdout or ""
-    return [m.group(1) for m in re.finditer(r'^"([^"]+)"', out, re.M) if m.group(1) != VM_NAME]
-
-
-def _vm_exists():
-    return _sh(f'VBoxManage showvminfo "{VM_NAME}"').returncode == 0
-
-
-def _vm_uuids():
-    """UUIDs of every registered machine named VM_NAME (VBox allows duplicate names)."""
-    out = _sh("VBoxManage list vms", timeout=30).stdout or ""
-    uuids = []
-    for line in out.splitlines():
-        if f'"{VM_NAME}"' in line and "{" in line:
-            uuids.append(line[line.rfind("{") + 1:line.rfind("}")])
-    return uuids
-
-
-def _destroy_vm():
-    """Bulletproof teardown so a fresh install can't hit 'settings file exists' or 'already locked'
-    (VBox 7.x). Handles a wedged VM whose `poweroff` hangs, a stuck headless holding the session
-    lock, and multiple/inaccessible machines that share the name."""
-    # Bounded graceful poweroff — on a wedged VM this can hang, so cap it.
-    _sh(f'VBoxManage controlvm "{VM_NAME}" poweroff', timeout=20)
-    # Force-kill any lingering headless / hung controlvm still holding the session.
-    _sh(f"pkill -9 -f 'VBoxHeadless.*{VM_NAME}'")
-    _sh(f"pkill -9 -f 'controlvm {VM_NAME}'")
-    time.sleep(3)
-    # Unregister EVERY machine with this name, by UUID (covers duplicates + inaccessible).
-    for uuid in _vm_uuids():
-        _sh(f"VBoxManage unregistervm {uuid} --delete", timeout=120)   # may warn on inaccessible; fine
-    # Remove any leftover on-disk folder so createvm --register gets a clean slate.
-    vmdir = os.path.join(os.path.expanduser("~"), "VirtualBox VMs", VM_NAME)
-    if os.path.isdir(vmdir):
-        shutil.rmtree(vmdir, ignore_errors=True)
-    time.sleep(2)
-
-
-def _get_onion(retries=12):
-    if not shutil.which("sshpass"):
-        return ""
-    for _ in range(retries):
-        r = _sh("sshpass -p '' ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "
-                "-p 2222 root@localhost cat /var/lib/tor/hidden_service/hostname")
-        h = (r.stdout or "").strip()
-        if h.endswith(".onion"):
-            return h
-        time.sleep(6)
-    return ""
-
-
-def ensure_backend(install_ok):
-    """Return (onion, token, note). Bring up the VirtualBox VM if needed (non-destructive)."""
-    if not shutil.which("VBoxManage"):
-        return "", "", "VirtualBox not installed"
-    if _vm_running():
-        o = _get_onion()
-        return o, DEV_TOKEN, ("" if o else "VM running but .onion not published yet")
-    if _vm_exists():
-        print(f"{GREY}starting existing VM {VM_NAME} with stable 2D graphics (waiting ~2.5 min for boot + Tor HS)…{OFF}")
-        _power_off_hard()
-        _apply_stable_graphics()                  # avoid the VMSVGA 3D guru-meditation crash
-        _sh(f'VBoxManage startvm "{VM_NAME}" --type headless', timeout=120)
-        o = _get_onion(retries=25)
-        return o, DEV_TOKEN, ("" if o else "VM started but .onion not ready (boot slow, or Tor HS not up)")
-    if not install_ok:
-        return "", "", "no backend VM (omit --no-install to create one)"
-    inst = entry_by_id(load_catalog(), "install.vm")
-    if inst:
-        run_entry(inst)                       # download image, create VM, start Tor
-    o = _get_onion(retries=25)
-    return o, DEV_TOKEN, ("" if o else "installed VM but .onion not ready")
-
-
-def preflight(do_sudo):
-    """Check prerequisites up front; with do_sudo, start host Tor now (interactive sudo)."""
-    print(f"{BOLD}preflight{OFF}")
-
-    def chk(tool):
-        p = bool(shutil.which(tool))
-        print(f"  {(GREEN + '✓' + OFF) if p else (RED + '✗' + OFF)} {tool}")
-        return p
-
-    vbox, flutter, ssh = chk("VBoxManage"), chk("flutter"), chk("sshpass")
-    disp = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-    print(f"  {(GREEN + '✓' + OFF) if disp else (RED + '✗' + OFF)} display")
-    if not _port_open("127.0.0.1", 9050):
-        print(f"  {GREY}host Tor SOCKS :9050 down — starting a user-level tor (no sudo)…{OFF}")
-    tor = _ensure_tor()
-    print(f"  {(GREEN + '✓' + OFF) if tor else (RED + '✗' + OFF)} host Tor SOCKS 127.0.0.1:9050")
-    if not tor:
-        print(f"    {AMBER}→ tor not found/failed. Install it: {CYAN}sudo apt install tor{OFF}{AMBER}, "
-              f"or start manually: {CYAN}tor &{OFF}")
-    if not flutter:
-        print(f"    {AMBER}→ app build deps: {CYAN}(cd ../Manager-Ubuntu-SelfPrivacy-Over-Tor && ./scripts/requirements.sh --app-linux){OFF}")
-    return {"vbox": vbox, "flutter": flutter, "ssh": ssh, "display": disp, "tor": tor}
-
-
-def _apply_stable_graphics():
-    """Stabilize the VBox guest on this host (VM must be off). Two known crashers on VBox 7.2.6:
-    - VMSVGA 3D emulation guru-meditates (crash dump all VMSVGA 3D) -> use a plain 2D controller;
-    - the 2nd vCPU hits VERR_VMX_INVALID_VMXON_PTR under VT-x contention -> run a single vCPU.
-    Headless server, so neither costs anything meaningful."""
-    _sh(f'VBoxManage modifyvm "{VM_NAME}" --graphicscontroller vboxvga', timeout=30)
-    _sh(f'VBoxManage modifyvm "{VM_NAME}" --accelerate3d off', timeout=30)
-    _sh(f'VBoxManage modifyvm "{VM_NAME}" --cpus 1', timeout=30)
-
-
-def _power_off_hard():
-    # Flush the guest's disk first (best effort: the VM may be off or not answering). A hard power-off minutes
-    # after the first boot lost files written then: an EMPTY /etc/nixos/flake.nix (the API could not read its
-    # services: every services flow red) and an empty TLS cert.pem (nginx did not start).
-    _sh("sshpass -p '' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 "
-        "-p 2222 root@localhost sync", timeout=30)
-    _sh(f'VBoxManage controlvm "{VM_NAME}" poweroff', timeout=20)
-    _sh(f"pkill -9 -f 'VBoxHeadless.*{VM_NAME}'")
-    time.sleep(2)
 
 
 def _tor_socks_works(socks_port=9050, timeout=20):
@@ -6282,1099 +5465,100 @@ def _ensure_tor(bootstrap_timeout=150):
         if time.time() >= deadline:
             return False
         time.sleep(5)
-
-
-def _onion_reachable(onion, tries=45, socks_port=9050):
-    """True once the .onion answers over a SOCKS proxy (9050 = host Tor; chutney uses the private
-    network's client SOCKS). A freshly-(re)started v3 hidden service takes time to establish intro
-    points, upload its descriptor and become fetchable — so retry generously."""
-    for i in range(tries):
-        code = (_sh(f"curl -s -o /dev/null -w '%{{http_code}}' --max-time 25 "
-                    f"--socks5-hostname 127.0.0.1:{socks_port} -k https://{onion}/api/version", timeout=35).stdout or "").strip()
-        if code in ("200", "301", "302", "401", "403"):
-            return True
-        if i and i % 6 == 0:
-            print(f"{GREY}  …still waiting for the onion descriptor to propagate ({i*8//60}m){OFF}")
-        time.sleep(8)
-    return False
-
-
-def _kick_vm_tor():
-    """Restart the VM's tor to force a fresh HS-descriptor upload. After a cold boot the descriptor
-    can take minutes to reach the HSDirs; a restart reliably kicks it (verified: unreachable -> 200)."""
-    _sh("sshpass -p '' ssh -o StrictHostKeyChecking=no -o ConnectTimeout=6 "
-        "-p 2222 root@localhost 'systemctl restart tor'", timeout=25)
-    time.sleep(3)
-
-
-_VM_SSH = ("sshpass -p '' ssh -o StrictHostKeyChecking=no -o ConnectTimeout=6 -p 2222 root@localhost")
-
-
-def _start_keepwarm(onion, socks_port=9050):
-    """Keep the Tor hidden-service circuit + descriptor HOT during the app run. The app caches its
-    SOCKS client and only recreates it on address change (never on failure), so if its very first
-    connection (fired a few seconds into a CPU-heavy boot, after the ~18s build let the circuit cool)
-    lands on a cold circuit and fails, the poisoned client is reused forever and Services never load —
-    even though curl/standalone probes connect fine. Hammering the onion here keeps a warm circuit +
-    cached descriptor so the app's first attempt succeeds fast. Returns a stop Event."""
-    stop = threading.Event()
-
-    def loop():
-        while not stop.is_set():
-            _sh(f"curl -s -o /dev/null --max-time 10 --socks5-hostname 127.0.0.1:{socks_port} -k "
-                f"https://{onion}/api/version", timeout=15)
-            stop.wait(1.2)
-
-    threading.Thread(target=loop, daemon=True).start()
-    return stop
-
-
-def _ensure_api_nix_path():
-    """Make sure `nix` is on the selfprivacy-api service PATH inside the backend VM.
-
-    The backend's systemd unit (Manager repo's selfprivacy-tor-core.nix) omits nix from the API
-    service PATH, so `services.allServices` — which shells out to `nix` to enumerate services —
-    fails with "[Errno 2] No such file or directory: 'nix'" and the app's Services list NEVER
-    loads (it sits on skeleton placeholders forever). The proper fix is one line in that Manager
-    module (add `config.nix.package.out` to `path`), but we must not modify the Manager repo, so we
-    inject the fix TRANSIENTLY at runtime via a /run systemd drop-in (tmpfs; /etc is read-only on
-    NixOS; the drop-in evaporates on VM reboot). Idempotent + best-effort."""
-    if not shutil.which("sshpass"):
-        return
-    have = _sh(f"{_VM_SSH} 'systemctl show selfprivacy-api -p Environment --value'", timeout=20).stdout or ""
-    if "/run/current-system/sw/bin" in have or "nix-2" in have:
-        return                                       # already patched (or a rebuilt VM that has it)
-    print(f"{GREY}patching backend: adding nix to the API service PATH (so Services can load over Tor)…{OFF}")
-    remote = (
-        "EXIST=$(systemctl show selfprivacy-api -p Environment --value | tr ' ' '\\n' | "
-        "grep '^PATH=' | cut -d= -f2-); "
-        "mkdir -p /run/systemd/system/selfprivacy-api.service.d && "
-        "printf '[Service]\\nEnvironment=PATH=/run/current-system/sw/bin:%s\\n' \"$EXIST\" "
-        "> /run/systemd/system/selfprivacy-api.service.d/nixpath.conf && "
-        "systemctl daemon-reload && systemctl restart selfprivacy-api"
-    )
-    r = _sh(f'{_VM_SSH} "{remote}"', timeout=40)
-    if r.returncode == 0:
-        time.sleep(4)                                # let the API come back up before the app polls
-        print(f"{GREY}  API restarted with nix on PATH.{OFF}")
-    else:
-        print(f"{AMBER}  couldn't patch API PATH (Services may stay empty): {r.stderr.strip()[:120]}{OFF}")
-
-
-def bring_up_backend(cat):
-    """Full backend bring-up via the Manager's build-and-run.sh (records the install time).
-
-    A stale/broken VM is destroyed first (VBox 7.x 'settings file already exists'); after install we
-    force a stable 2D graphics controller and reboot, because VMSVGA 3D crashes this guest."""
-    if _vm_running():                                # reuse a healthy running VM (fast re-runs)
-        o = _get_onion(retries=8)
-        if o:
-            print(f"{GREY}reusing the running VM (already has an .onion).{OFF}")
-            return o
-    if _vm_exists():                                 # start a stopped-but-good VM before reinstalling
-        print(f"{GREY}starting the existing (stopped) VM with stable graphics…{OFF}")
-        _power_off_hard()
-        _apply_stable_graphics()
-        _sh(f'VBoxManage startvm "{VM_NAME}" --type headless', timeout=120)
-        o = _get_onion(retries=25)
-        if o:
-            print(f"{GREY}reusing the existing VM (.onion published).{OFF}")
-            return o
-        print(f"{GREY}existing VM didn't yield an .onion — reinstalling clean…{OFF}")
-        _destroy_vm()
-    inst = entry_by_id(cat, "install.vm")           # SP_BUILD_MODE=build SP_VM_ACTION=reinstall ./build-and-run.sh
-    if inst:
-        run_entry(inst)                             # build-and-run.sh hits a clean slate
-    print(f"{GREY}applying stable 2D graphics (VBox 7.x VMSVGA 3D crashes the guest) and rebooting…{OFF}")
-    _power_off_hard()
-    _apply_stable_graphics()
-    _sh(f'VBoxManage startvm "{VM_NAME}" --type headless', timeout=120)
-    return _get_onion(retries=30)
-
-
-def _lock_packages(text):
-    """{package: its pubspec.lock block} (+ '__<section>__' for the other top-level sections, e.g. sdks), with the
-    `dependency:` line left out — so two locks compare equal per package iff its source/description/version match."""
-    out, cur, sect = {}, None, None
-    for line in (text or "").splitlines(keepends=True):
-        if re.match(r"^\S", line):
-            sect, cur = line.strip().rstrip(":"), None
-            if sect != "packages":
-                out.setdefault(f"__{sect}__", "")
-                out[f"__{sect}__"] += line
-            continue
-        if sect == "packages":
-            m = re.match(r"^  ([A-Za-z0-9_]+):\s*$", line)
-            if m:
-                cur = m.group(1)
-                out[cur] = ""
-            elif cur and not line.strip().startswith("dependency:"):
-                out[cur] += line
-        elif sect:
-            out[f"__{sect}__"] += line
+# ── the spec: what the other repos may rely on (the split of 2026-12-17) ───────────────────────────────────────────────────────
+# installer-spec.json (this repo) / tests-spec.json (the tests'): the catalog as it is in git, and every command with its flags.
+# The site (dev-dashboard) keeps a copy of each (contracts/) and writes its catalog.json from them; each repo's CI checks that its
+# spec is what its code says, and that the others still work with it.
+def cli_surface(sub, names):
+    out = {}
+    for name in sorted(names):
+        flags = []
+        for a in sub.choices[name]._actions:
+            if isinstance(a, argparse._HelpAction):
+                continue
+            takes = not isinstance(a, (argparse._StoreTrueAction, argparse._StoreFalseAction, argparse._StoreConstAction,
+                                       argparse._CountAction))
+            dflt = a.default if isinstance(a.default, (str, int, float, bool, type(None))) else repr(a.default)
+            flags.append({"flags": list(a.option_strings) or [a.dest], "dest": a.dest, "takes_value": takes,
+                          "nargs": a.nargs if isinstance(a.nargs, (int, str, type(None))) else str(a.nargs),
+                          "choices": sorted(map(str, a.choices)) if a.choices else None, "required": bool(a.required), "default": dflt})
+        out[name] = flags
     return out
 
 
-def ensure_integration_dep(app_dir):
-    """Add integration_test to the app's dev_dependencies (in-place; caller restores afterwards)."""
-    p = os.path.join(app_dir, "pubspec.yaml")
-    src = open(p).read()
-    if "integration_test:" in src:
+def spec_now():
+    """(path, the spec as this code and catalog give it)."""
+    p, sub = build_parser()
+    own = set(sub.choices)
+    if ROOT != ENGINE_ROOT:   # the tests: their own catalog, their own commands, the recordings they make
+        if EXTEND:
+            EXTEND(sub)
+        with open(TESTS_CATALOG) as f:
+            cat = json.load(f)
+        spec = {"spec": "selfprivacy-tests/1", "catalog": cat, "commands": cli_surface(sub, set(sub.choices) - own)}
+        scen = os.path.join(ROOT, "docs", "recordings", "scenarios.json")
+        if os.path.isfile(scen):
+            with open(scen) as f:
+                spec["recordings"] = json.load(f)
+        return os.path.join(ROOT, "tests-spec.json"), spec
+    with open(CATALOG) as f:
+        cat = json.load(f)
+    return os.path.join(ENGINE_ROOT, "installer-spec.json"), {"spec": "selfprivacy-installer/1", "catalog": cat,
+                                                              "commands": cli_surface(sub, own)}
+
+
+def spec_text(spec):
+    return json.dumps(spec, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def cmd_spec(args):
+    path, spec = spec_now()
+    want = spec_text(spec)
+    have = open(path).read() if os.path.isfile(path) else ""
+    name = os.path.basename(path)
+    if args.check:
+        if have == want:
+            print(f"{GREEN}✓{OFF} {name} is what the code and the catalog say")
+            return
+        print(f"{RED}✗{OFF} {name} is not what the code and the catalog say — write it again: ./dash spec")
+        try:
+            old = json.loads(have) if have else {}
+        except ValueError:
+            old = {}
+        for k in sorted(set(old) | set(spec)):
+            if old.get(k) != spec.get(k):
+                print(f"   differs: {k}")
+        sys.exit(1)
+    if have == want:
+        print(f"{name}: unchanged")
         return
-    anchor = "  flutter_test:\n    sdk: flutter\n"
-    add = "  integration_test:\n    sdk: flutter\n"
-    src = src.replace(anchor, anchor + add, 1) if anchor in src else \
-        src.replace("dev_dependencies:\n", "dev_dependencies:\n" + add, 1)
-    open(p, "w").write(src)
+    with open(path, "w") as f:
+        f.write(want)
+    print(f"{name} written — commit it; the site takes it in with: cd ../dev-dashboard && ./dash sync")
 
 
-HTTPS_TUNNEL_PORT = 8443
-# nip.io resolves *.127.0.0.1.nip.io -> 127.0.0.1, so the app reaches the tunnel via a real hostname
-# (needed for the app's `api.<domain>` clearnet URL + TLS SNI) WITHOUT touching /etc/hosts (no sudo).
-HTTPS_TUNNEL_DOMAIN = f"127.0.0.1.nip.io:{HTTPS_TUNNEL_PORT}"
+# ── the commands ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Where the commands that left this program are (the split of 2026-12-17): each in its own clone, beside this one.
+MOVED_COMMANDS = {"here": "tests", "l3-baseline": "tests", "publish": "tests", "record": "tests", "report": "tests", "rerecord": "tests", "vm-reset": "tests", "vm-up": "tests", "wrap": "tests", "serve": "site", "setups": "site"}
+MOVED_TO = {"tests": ("selfprivacy-tor-tests", "the tests' (L1–L3, the recordings, the published results)"),
+            "site": ("dev-dashboard", "the site's (the setup diagram, the test matrix, the recordings player)"),
+            "installer": ("Manager-Ubuntu-SelfPrivacy-Over-Tor", "the installer's")}
+EXTEND = None   # the tests' dash: its own commands, added to this parser (main(extend=…))
 
-# Trusted local HTTPS name for the `https` transport (see selfprivacy-context/handovers/handover2.md / setup-theory7-https.sh):
-# Caddy on 127.0.0.1:443 serves a browser-trusted mkcert cert for THEORY7_DOMAIN and reverse-proxies
-# to the same 8443 SSH tunnel -> VM nginx. The app connects straight to https://<domain>/graphql
-# (HTTPS_APEX=1, no api. prefix) and VALIDATES the cert against the mkcert root (HTTPS_CA) — a REAL
-# cert check over a real domain, replacing the old self-signed nip.io "trust anything" behaviour.
-THEORY7_DOMAIN = os.environ.get("HTTPS_DEV_DOMAIN", "")    # theory7.<YOUR_DOMAIN>: a target, given every run (no default)
-MKCERT_CA = os.path.expanduser("~/.local/share/mkcert/rootCA.pem")
 
+def moved_command(cmd, where):
+    folder, whose = MOVED_TO[where]
+    sys.exit(f"{AMBER}./dash {cmd}{OFF} is {whose} now — in its clone beside this one:\n  cd ../{folder} && ./dash "
+             + " ".join(shlex.quote(a) for a in sys.argv[1:]))
 
-def _ensure_theory7():
-    """Ensure the trusted-HTTPS chain for the `https` transport is up: the 8443 SSH tunnel (VM nginx)
-    plus the Caddy user-service that serves https://THEORY7_DOMAIN with a mkcert cert. Returns
-    (domain, ca_path_or_None). No sudo — /etc/hosts, the cert, the CA and setcap were provisioned once
-    by setup-theory7-https.sh; here we only (re)start the tunnel + the user-service."""
-    if not THEORY7_DOMAIN:
-        sys.exit("the https transport needs its trusted local name: HTTPS_DEV_DOMAIN=theory7.<YOUR_DOMAIN> in front of the "
-                 "line (the name setup-theory7-https.sh made the certificate for)")
-    _ensure_https_tunnel()  # 8443 -> VM:443
-    up = _sh("ss -tlnp 2>/dev/null | grep -q '127.0.0.1:443 '").returncode == 0
-    if not up:
-        print(f"{GREY}starting theory7 Caddy user-service (127.0.0.1:443)…{OFF}")
-        _sh("systemctl --user start theory7-https.service", timeout=20)
-        time.sleep(1)
-    ca = MKCERT_CA if os.path.exists(MKCERT_CA) else None
-    return THEORY7_DOMAIN, ca
 
-
-def _ensure_https_tunnel():
-    """SSH-forward host 127.0.0.1:8443 -> the VM's nginx :443 so the app can reach the SAME backend
-    over CLEARNET HTTPS (no Tor). The Tor VM's nginx serves /graphql on its only 443 server (default
-    server, any Host), so `https://api.<domain>/graphql` routes fine. Returns the address the app
-    should use as HTTPS_DOMAIN. Idempotent + best-effort."""
-    listening = _sh(f"ss -tlnp 2>/dev/null | grep -q '127.0.0.1:{HTTPS_TUNNEL_PORT}'").returncode == 0
-    if not listening:
-        print(f"{GREY}opening SSH tunnel host:{HTTPS_TUNNEL_PORT} -> VM:443 for clearnet HTTPS…{OFF}")
-        _sh(f"sshpass -p '' ssh -f -N -o StrictHostKeyChecking=no -o ExitOnForwardFailure=yes "
-            f"-L 127.0.0.1:{HTTPS_TUNNEL_PORT}:127.0.0.1:443 -p 2222 root@localhost", timeout=20)
-        time.sleep(2)
-    return HTTPS_TUNNEL_DOMAIN
-
-
-CHUTNEY_DIR = os.path.normpath(os.path.join(ROOT, "..", "chutney"))
-CHUTNEY_SOCKS = 9009           # the hs-v3 flavor's client SOCKS port
-SPHS_DIR = "/tmp/sp-hs-tor"    # host-side tor: joins chutney, HS -> the https tunnel (VM nginx)
-_TOR_BIN = "/usr/sbin/tor"
-
-
-def _ensure_chutney():
-    """Bring up an L3-over-CHUTNEY backing WITHOUT touching real Tor (9050) or the VM: a private
-    chutney Tor network + a host-side tor Hidden Service that reverse-proxies to the VM's nginx via
-    the same https SSH tunnel. So the app dials a chutney .onion (over the chutney client's SOCKS)
-    that resolves to the real SelfPrivacy backend. Returns (chutney_onion, socks_port) or (None,None).
-    Idempotent. Needs the chutney tool cloned at ../chutney (pip: tomli_w tomli paramiko rpyc)."""
-    if not os.path.isdir(CHUTNEY_DIR):
-        print(f"{AMBER}chutney not cloned at {CHUTNEY_DIR} — skipping chutney L3.{OFF}")
-        return None, None
-    up = lambda: _sh(f"ss -tlnp 2>/dev/null | grep -q '127.0.0.1:{CHUTNEY_SOCKS}'").returncode == 0
-    if not up():
-        print(f"{GREY}starting the private chutney Tor network (keep-alive)…{OFF}")
-        _sh(f"cd '{CHUTNEY_DIR}' && CHUTNEY_TOR={_TOR_BIN} nohup ./tools/test-network.sh --flavor hs-v3 "
-            f"--tor {_TOR_BIN} --stop-time -1 >/tmp/chutney_up.log 2>&1 &")
-        for _ in range(60):
-            if up():
-                break
-            time.sleep(3)
-        if not up():
-            print(f"{AMBER}chutney network didn't come up (see /tmp/chutney_up.log){OFF}")
-            return None, None
-    _ensure_https_tunnel()                          # the HS forwards 443 -> this tunnel -> VM nginx
-    das = _sh(f"grep -hE '^DirAuthority ' '{CHUTNEY_DIR}'/net/nodes/009c/torrc").stdout or ""
-    das = "\n".join(l for l in das.splitlines() if l.startswith("DirAuthority"))
-    if not das:
-        print(f"{AMBER}couldn't read chutney DirAuthority lines{OFF}")
-        return None, None
-    os.makedirs(os.path.join(SPHS_DIR, "hs"), exist_ok=True)
-    os.chmod(os.path.join(SPHS_DIR, "hs"), 0o700)   # tor requires the HS dir be 0700
-    open(os.path.join(SPHS_DIR, "torrc"), "w").write(
-        f"TestingTorNetwork 1\nDataDirectory {SPHS_DIR}\nSocksPort 0\n"
-        f"Log notice file {SPHS_DIR}/notice.log\nSandbox 0\n"
-        f"HiddenServiceDir {SPHS_DIR}/hs\nHiddenServicePort 443 127.0.0.1:{HTTPS_TUNNEL_PORT}\n{das}\n")
-    _sh(f"pkill -f 'tor -f {SPHS_DIR}/torrc'")       # restart with the CURRENT chutney authorities
-    time.sleep(1)
-    _sh(f"nohup {_TOR_BIN} -f {SPHS_DIR}/torrc >/tmp/sp-hs-start.log 2>&1 &")
-    hostname = os.path.join(SPHS_DIR, "hs", "hostname")
-    for _ in range(25):
-        if os.path.exists(hostname):
-            break
-        time.sleep(2)
-    onion = open(hostname).read().strip() if os.path.exists(hostname) else None
-    if not onion:
-        print(f"{AMBER}host-side chutney HS didn't publish (see {SPHS_DIR}/notice.log){OFF}")
-        return None, None
-    if not _onion_reachable(onion, tries=15, socks_port=CHUTNEY_SOCKS):
-        print(f"{AMBER}chutney onion not answering yet; the run may need a retry.{OFF}")
-    print(f"{GREY}chutney backend ready: {onion[:16]}… via SOCKS {CHUTNEY_SOCKS}{OFF}")
-    return onion, CHUTNEY_SOCKS
-
-
-def _stop_chutney():
-    """Tear down the chutney network + host-side HS (real tor/VM untouched)."""
-    _sh(f"pkill -f 'tor -f {SPHS_DIR}/torrc'")
-    _sh(f"cd '{CHUTNEY_DIR}' && CHUTNEY_TOR={_TOR_BIN} ./chutney stop >/dev/null 2>&1")
-    _sh("pkill -f 'chutney/net/nodes'")
-
-
-def resolve_backend_target(setup, net, ip, key, token):
-    """Resolve HOW to reach the L3 backend for `--on <setup>` over transport `net`. Returns a target
-    dict or None (after a fail-fast error). kind=="vm" → the local VirtualBox VM (address/token
-    resolved by the VM code path). kind=="box" → a deployed physical box reached over the LAN: requires
-    --ip/--key/--token (a box's API token is per-box + secret, so it can't be defaulted — reproducibility
-    reqs 1-6), and its onion / https domain are read LIVE from the box (req 89), never from stale local
-    state. chutney is VM-only (--on vm); a box exposes tor (real onion) or https (public domain)."""
-    setup = canon_setup(setup)[0] or setup
-    kind = _setup_backend_kind(setup)
-    if kind == "vm":
-        return {"kind": "vm", "setup": setup or "vm", "token": token or DEV_TOKEN,
-                "socks": CHUTNEY_SOCKS if net == "chutney" else 9050}
-    missing = [name for name, val in (("--ip", ip), ("--key", key), ("--token", token)) if not val]
-    if missing:
-        print(f"{RED}missing args{OFF}  L3 on {setup} runs against a physical box; required: "
-              f"{', '.join(missing)} (a box's API token is per-box + secret, so it can't be defaulted).")
-        return None
-    if net == "chutney":
-        print(f"{RED}N/A{OFF}  chutney is a laptop-local private Tor network (vm-local only); a box "
-              f"exposes tor (real onion) or https (public domain). Use --net tor|https.")
-        return None
-    key = os.path.expanduser(key)
-    if not os.path.exists(key):
-        print(f"{RED}no key{OFF}  --key {key} does not exist.")
-        return None
-    if not ssh_reachable(ip, key):
-        print(f"{RED}box-unreachable{OFF}  root@{ip} not reachable over SSH (box down / wrong IP / wrong key).")
-        return None
-    base = _ssh_base(key) + [f"root@{ip}"]
-    tgt = {"kind": "box", "setup": setup, "ip": ip, "key": key, "token": token, "socks": 9050,
-           "onion": None, "https_domain": None,
-           "server_log_cmd": " ".join(base) + " 'journalctl -u selfprivacy-api -u nginx -n 200 --no-pager'"}
-    if net == "tor":
-        onion = subprocess.run(base + [BOX_ONION_CMD],
-                               capture_output=True, text=True, timeout=20).stdout.strip()
-        if not onion.endswith(".onion"):
-            print(f"{RED}no onion{OFF}  box {ip} has no published hidden service "
-                  f"(/var/lib/tor/onion/selfprivacy-api/hostname, or /var/lib/tor/hidden_service/hostname on a box from before req 214). "
-                  f"Is tor up on the box — or was it installed with --no-tor (its Server ▸ Settings switches Tor on)?")
-            return None
-        tgt["onion"] = onion
-        print(f"{GREY}box onion (live): {onion}{OFF}")
-    if net == "https":
-        raw = subprocess.run(base + ["cat /etc/nixos/userdata.json"],
-                             capture_output=True, text=True, timeout=20).stdout
-        try:
-            domain = json.loads(raw).get("domain", "")
-        except Exception:
-            domain = ""
-        if not domain:
-            print(f"{RED}no domain{OFF}  couldn't read `domain` from the box's /etc/nixos/userdata.json.")
-            return None
-        tgt["https_domain"] = f"api.{domain}"
-        print(f"{GREY}box https domain (live): api.{domain}{OFF}")
-    return tgt
-
-
-SYSTEM_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
-
-
-def _doh(name, rtype):
-    """Public DNS answers for `name` (A / AAAA) via DNS-over-HTTPS — never this host's /etc/hosts or a LAN
-    resolver (the private-IP mistake of 2026-09-25). [] when there are none or the lookup failed."""
-    code = {"A": 1, "AAAA": 28}[rtype]
-    r = _sh(f"curl -s --max-time 10 -H 'accept: application/dns-json' "
-            f"'https://cloudflare-dns.com/dns-query?name={name}&type={rtype}'", timeout=15)
-    try:
-        return [a["data"] for a in json.loads(r.stdout or "{}").get("Answer", []) if a.get("type") == code]
-    except Exception:
-        return []
-
-
-def verify_reach_route(target, row, vpn=None):
-    """(ok, evidence, why): does the box REALLY use the setup-diagram route this run claims (req 181)? Every box
-    https row dials the same api.<domain>, so without this a pass over a port-forward would land green under
-    ipv6-duckdns or cloudflare-buy. Name: duckdns ⇔ the box's domain is *.duckdns.org. Route: portfwd ⇔ public DNS
-    A of api.<domain> = the box's public IPv4 (a global address); ipv6 ⇔ public AAAA = one of the box's global
-    IPv6s; cloudflare ⇔ cloudflared-sp is active on the box and the name's public A records are global and NOT the
-    box's own public IPv4 (that would be a port-forward with cloudflared merely running). vpn (req 191): with a public
-    IPv4 from a VPN (pf / v6pf) the A record is the VPN's address, which the box's own `curl ipify` shows only when the
-    tunnel is its default route — so then the A must be public, and (on Direct IPv6) present at all."""
-    import ipaddress
-    host = target["https_domain"]
-    domain = host[4:] if host.startswith("api.") else host
-    ev = {"host": host}
-    duck = domain.endswith(".duckdns.org")
-    if row.get("name") == "duckdns" and not duck:
-        return False, ev, f"--name duckdns, but the box's domain {domain} is not a *.duckdns.org name"
-    if row.get("name") == "buy" and duck:
-        return False, ev, f"--name buy, but the box's domain {domain} is a DuckDNS name"
-    base = _ssh_base(target["key"]) + [f"root@{target['ip']}"]
-
-    def box(cmd):
-        try:
-            return (subprocess.run(base + [cmd], capture_output=True, text=True, timeout=30).stdout or "").strip()
-        except Exception:
-            return ""
-    ev["a"], ev["aaaa"] = _doh(host, "A"), _doh(host, "AAAA")
-    # not is_global: private LAN, carrier-grade NAT (100.64/10), loopback, link-local — nothing a friend can reach
-    nonglobal = [x for x in ev["a"] if x.count(".") == 3 and not ipaddress.ip_address(x).is_global]
-    if row.get("reach") == "portfwd":
-        pub4 = box("curl -s -4 --max-time 10 https://api.ipify.org")
-        ev["box_public_ipv4"] = pub4
-        if nonglobal:
-            return False, ev, f"port-forward: public DNS A of {host} = {ev['a']} includes a non-public address {nonglobal}"
-        if vpn in SERVER_LEVELS:   # the A is the VPN's public IPv4; what the box sees as its own depends on the tunnel's routing
-            if not ev["a"]:
-                return False, ev, f"port-forward through a VPN: {host} has no public A record (the VPN's IPv4)"
-        elif not pub4 or pub4 not in ev["a"]:
-            return False, ev, f"port-forward: public DNS A of {host} = {ev['a'] or 'none'}, the box's public IPv4 = {pub4 or 'unknown'}"
-    elif row.get("reach") == "ipv6":
-        v6 = [x for x in box("ip -6 addr show scope global | awk '/inet6/{print $2}' | cut -d/ -f1").split() if x[:1] in "23"]
-        ev["box_global_ipv6"] = v6
-        if not ev["aaaa"] or not set(ev["aaaa"]) & set(v6):
-            return False, ev, f"direct IPv6: public AAAA of {host} = {ev['aaaa'] or 'none'}, the box's global IPv6 = {v6 or 'none'}"
-        if vpn in SERVER_LEVELS:   # …and the IPv4 way in through the VPN: a public A
-            if not ev["a"] or nonglobal:
-                return False, ev, f"direct IPv6 + a VPN's IPv4: public DNS A of {host} = {ev['a'] or 'none'}" + (f" includes a non-public address {nonglobal}" if nonglobal else "")
-    elif row.get("reach") == "cloudflare":
-        ev["cloudflared"] = box("systemctl is-active cloudflared-sp")
-        if ev["cloudflared"] != "active":
-            return False, ev, f"cloudflare: cloudflared-sp is {ev['cloudflared'] or 'not running'} on the box"
-        if not ev["a"]:
-            return False, ev, f"cloudflare: {host} has no public A record"
-        if nonglobal:
-            return False, ev, f"cloudflare: public DNS A of {host} = {ev['a']} includes a non-public address {nonglobal}"
-        pub4 = box("curl -s -4 --max-time 10 https://api.ipify.org")
-        ev["box_public_ipv4"] = pub4
-        if pub4 and pub4 in ev["a"]:
-            return False, ev, (f"cloudflare: {host} resolves straight to the box's public IPv4 {pub4} — a port-forward, "
-                               f"not the tunnel (cloudflared-sp merely runs)")
-    return True, ev, ""
-
-
-def _dispatch_l3(entry, net, setup, ip, extra_env, allow_dirty, base, reach=None, reach_name=None, vpn=None, vpn_choices=None):
-    """Dispatch an L3 `@flutter` catalog entry: resolve the backend target from the setup/args and
-    drive the recorded Flutter flow against it. Called by run_entry AFTER its gates (clean-state / pin /
-    behind-upstream / box-identity) and its --reach/--name resolution have run for this entry — the
-    inner recorder does not re-gate. Merges the box provenance the outer gate computed (stamp / live /
-    box repos+pins) onto the run."""
-    if entry.get("client") == "android" or entry["id"].endswith(".android"):
-        print(f"{AMBER}android L3 not supported by this runner yet{OFF}  {entry['id']}")
-        return None
-    if setup in (None, "", "-"):
-        print(f"{RED}no setup{OFF}  {entry['id']} — --on is required: {' | '.join(setup_ids())}.")
-        return None
-    flow = entry["id"].split(".")[1]        # L3.<flow>.desktop
-    key = _env_get(extra_env, "KEY")
-    token = _env_get(extra_env, "API_TOKEN")
-    target = resolve_backend_target(setup, net, ip, key, token)
-    if not target:
-        return None
-    pf = {"tor": _port_open("127.0.0.1", 9050)}
-    if target["kind"] == "box" and net == "https":
-        _row = next((x for x in load_catalog().get("reach_rows", []) if x["id"] == base.get("reach_row")), {})
-        _vval = None
-        if vpn_choices:
-            # req 191: the run's VPN level — the diagram's VPN toggle. --vpn is checked against what dash can see (the Mullvad app
-            # here, the box's tunnel, this computer's IPv6 way out), or derived from it when left out. Refused before the app
-            # runs: that is the visitor's or the box's network, not an app or route failure.
-            _vok, _vval, _vev, _vwhy = verify_client_vpn(vpn_choices, vpn, target["https_domain"], tunnel=lambda: box_tunnel_up(target), reach=_row.get("reach"))
-            if not _vok:
-                print(f"{RED}vpn not verified{OFF}  {entry['id']} — {_vwhy}")
-                print("  nothing was run and nothing is recorded: this is about how the visitor and the box are connected — "
-                      "no false app failure is recorded.")
-                return None
-            print(f"{GREY}vpn: {_vval} ("
-                  + (f"derived — the Mullvad app on this computer says {_vev.get('mullvad')}" if _vev.get("derived")
-                     else "as --vpn says; checked")
-                  + f") · the box's tunnel: {_vev.get('box_tunnel')}"
-                  + (f" · IPv6 from this computer to {target['https_domain']}: {_vev.get('client_ipv6')}" if _vev.get("client_ipv6") else "") + OFF)
-            base["vpn"], base["vpn_evidence"] = _vval, _vev
-            base["diagram_view"] = diagram_view(setup, base.get("reach_row"), vpn=_vval)
-            if _vev.get("derived"):   # the recorded command stays the whole truth (req 190): the derived value written out
-                base["cmd_full"] = redact_cmdline((base.get("cmd_full") or " ".join(["./dash"] + sys.argv[1:])) + f" --vpn {_vval}")
-        # The route this run claims (req 181) and the TLS chain against the system CAs (req 101) — before the app runs.
-        _ok, _ev, _why = verify_reach_route(target, _row, vpn=_vval)
-        base["reach_evidence"] = _ev
-        _tls = _sh(f"curl -sS -o /dev/null --max-time 20 https://{target['https_domain']}/", timeout=30)
-        if _tls.returncode in (35, 51, 58, 60, 77):
-            _ok, _why = False, (_why + "; " if _why else "") + f"TLS: {(_tls.stderr or '').strip()[:160]}"
-        if not _ok:
-            print(f"{RED}route not verified{OFF}  {entry['id']} — {_why}")
-            if not allow_dirty:
-                print(f"  the result would be filed under {base.get('reach_row')} without the box using that route; "
-                      f"fix the box/DNS or pass the matching --reach/--name (or --allow-dirty).")
-                return None
-            base["forced_reasons"] = (base.get("forced_reasons") or []) + ["reach-unverified"]
-            base["forced"] = True
-            base["reach_unverified"] = _why
-    if target["kind"] == "box":
-        address = target["onion"] if net != "https" else None
-        socks = target["socks"]
-    elif net == "chutney":
-        address, socks = _ensure_chutney()
-        if not address:
-            print(f"{RED}chutney backend not ready{OFF} — see /tmp/chutney_up.log.")
-            return None
-    elif net == "tor":
-        address, socks = _get_onion(retries=25), 9050
-        if not address:
-            print(f"{RED}no VM onion{OFF} — the VM backend isn't up/published. "
-                  f"Deploy it first: ./dash vm-reset && ./dash run install.vm --on vm && ./dash vm-up")
-            return None
-    else:  # vm https — run_l3_flutter resolves theory7 itself
-        address, socks = None, None
-    retries = 1 if flow == "addremove" else None
-    # Baseline key = the deployed backend's identity: a box's stamped state_hash, else this code state.
-    state_key = base.get("box_state_hash") or base.get("state_hash")
-    _iid = _backend_install_id(target)
-    if _iid:
-        state_key = f"{state_key}-{_iid}"
-    _marks = {"forced": True, "forced_reasons": base.get("forced_reasons") or []} if base.get("forced") else {}
-    if base.get("vpn"):   # req 191: onto every attempt's record
-        _marks.update({k: base[k] for k in ("vpn", "vpn_evidence", "diagram_view", "cmd_full") if base.get(k)})
-    rec = run_l3_flutter(address, target["token"], pf, net=net, socks_port=socks, flow=flow,
-                         retries=retries, target=target, state_key=state_key,
-                         reach=reach, reach_name=reach_name, marks=_marks or None)
-    if rec:
-        extra = {k: base[k] for k in ("box_stamp", "box_live", "box_stale", "box_newer", "box_state_hash",
-                                      "box_method", "box_method_mismatch", "box_unverified", "repos", "pins", "closure",
-                                      "reach_evidence", "reach_unverified",
-                                      "forced", "forced_reasons")
-                 if k in base}
-        # For a box run the closure identity is the box's running-system store path (req 92).
-        if base.get("closure"):
-            _sk = base.get("box_state_hash") or base.get("state_hash") or ""
-            extra["state_id"] = f"{_sk}+{hashlib.sha256(base['closure'].encode()).hexdigest()[:8]}"
-        if extra:
-            mark_record(rec["run_id"], **extra)
-            rec.update(extra)
-    return rec
-
-
-# ── L3 clean-state baseline: snapshot / restore the backend's mutable SP state per flow ──────────
-# An L3 real-data assertion can pass/fail on LEFTOVER state (a service another flow disabled, a user a
-# prior run created) rather than on the code under test. So around each flow we snapshot the backend's
-# authoritative mutable state — /etc/nixos/userdata.json (enabled services = modules.*.enable, users,
-# dns/server/provider config) — flag drift vs a known-clean golden baseline, and restore after. All
-# target-aware (VM at localhost:2222, or a box over its SSH key). What this CANNOT cover is logged, not
-# silently dropped (req 90).
-L3_STATE_UNCOVERED = [
-    "service DB rows / app content (Nextcloud files, Matrix rooms, Gitea repos, mail)",
-    "a created system user's home dir + password hash (userdata entry is restored; the account "
-    "persists until the next rebuild)",
-    "backups already pushed to a remote provider",
-    "DNS records created at a DNS provider",
-    "a disabled service's torn-down systemd unit when the restore had no Tor mutation channel "
-    "(userdata/API state is restored; the unit returns on the next rebuild)",
-]
-
-
-def _backend_ssh_run(target, remote_cmd, input_data=None, timeout=30):
-    """Run a command on the L3 backend over SSH (no shell on the host side — argv). Target-aware:
-    a box uses its --key over the LAN; the VM uses the empty-password localhost:2222 account."""
-    if target and target.get("kind") == "box":
-        argv = _ssh_base(target["key"]) + [f"root@{target['ip']}", remote_cmd]
-    else:
-        argv = ["sshpass", "-p", "", "ssh", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=6",
-                "-p", "2222", "root@localhost", remote_cmd]
-    try:
-        return subprocess.run(argv, input=input_data, capture_output=True, text=True, timeout=timeout)
-    except Exception as ex:
-        return subprocess.CompletedProcess(argv, 1, "", str(ex))
-
-
-# a box's onion address: where our fork of selfprivacy-nixos-config keeps the API's (req 214), else where a box from before it did
-BOX_ONION_CMD = "cat /var/lib/tor/onion/selfprivacy-api/hostname 2>/dev/null || cat /var/lib/tor/hidden_service/hostname"
-
-
-def _backend_onion(target):
-    """The backend's .onion for the always-available Tor restore channel (transport-independent, like
-    the old addremove backstop) — live from the box, or the VM's published HS."""
-    if target and target.get("kind") == "box":
-        if target.get("onion"):
-            return target["onion"]
-        o = (_backend_ssh_run(target, BOX_ONION_CMD, timeout=20).stdout or "").strip()
-        return o if o.endswith(".onion") else ""
-    return _get_onion(retries=3)
-
-
-def _snapshot_backend(target):
-    """Read the backend's mutable SP state. Returns {present, sha, raw, modules:{id:enabled}, users_n}.
-    `raw` is kept in memory for restore only — NEVER recorded/persisted (it holds hashedPassword etc.)."""
-    r = _backend_ssh_run(target, "cat /etc/nixos/userdata.json", timeout=30)
-    raw = r.stdout or ""
-    present = (r.returncode == 0) and raw.strip().startswith("{")
-    modules, users_n, sha = {}, None, None
-    if present:
-        try:
-            d = json.loads(raw)
-            modules = {k: bool((v or {}).get("enable")) for k, v in (d.get("modules") or {}).items()}
-            users_n = len(d.get("users") or [])
-            sha = hashlib.sha256(raw.encode()).hexdigest()[:16]
-        except Exception:
-            present = False
-    return {"present": present, "sha": sha, "raw": raw if present else "",
-            "modules": modules, "users_n": users_n}
-
-
-def _set_service_enabled(target, token, service_id, enable):
-    """Flip a service's enabled state via the enable/disableService mutation over the backend's Tor
-    onion (SOCKS) — the proven channel that also triggers the real rebuild. True on GraphQL success."""
-    onion = _backend_onion(target)
-    if not onion:
-        return False
-    mut = "enableService" if enable else "disableService"
-    q = ('{"query":"mutation{ services{ %s(serviceId:\\"%s\\")'
-         '{ success message } } }"}' % (mut, service_id))
-    socks = (target or {}).get("socks") or 9050
-    try:
-        out = subprocess.run(
-            ["curl", "-s", "--socks5-hostname", f"127.0.0.1:{socks}", "-k",
-             "-H", f"Authorization: Bearer {token}", "-H", "Content-Type: application/json",
-             "-d", q, f"https://{onion}/graphql"],
-            capture_output=True, text=True, timeout=90).stdout or ""
-        return '"success":true' in out.replace(" ", "")
-    except Exception:
-        return False
-
-
-def _restore_backend(pre, post, target, token):
-    """Restore the backend to the pre-flow snapshot. Hybrid: service-enable diffs via GraphQL mutation
-    (authoritative, triggers the rebuild), then a userdata.json file-restore fallback for any remaining
-    non-service fields (users/dns/server — the API reads these from the file; deeper systemd/home-dir
-    effects apply on the next rebuild, see L3_STATE_UNCOVERED). Returns a list of what it restored."""
-    if not (pre.get("present") and post.get("present")):
-        return ["(skipped: userdata.json unreadable pre or post)"]
-    if post["sha"] == pre["sha"]:
-        return []
-    restored = []
-    pm, qm = pre["modules"], post["modules"]
-    for sid in sorted(set(pm) | set(qm)):
-        want = pm.get(sid, False)            # services present in post but not pre → disable (want=False)
-        have = qm.get(sid, False)
-        if want != have:
-            ok = _set_service_enabled(target, token, sid, want)
-            restored.append(f"service:{sid}->{'enabled' if want else 'disabled'}"
-                            + ("" if ok else " (mutation FAILED)"))
-    # File-level fallback: re-read; if userdata still differs (non-service fields), write pre back.
-    post2 = _snapshot_backend(target)
-    if post2.get("present") and post2["sha"] != pre["sha"]:
-        w = _backend_ssh_run(target, "cat > /etc/nixos/userdata.json", input_data=pre["raw"], timeout=30)
-        restored.append("userdata.json (file-restored; non-service fields apply on next rebuild)"
-                        if w.returncode == 0 else "userdata.json file-restore FAILED")
-    return restored
-
-
-def _backend_install_id(target):
-    """The backend's per-install identity (/etc/machine-id, new on every fresh install). Part of the L3 baseline key:
-    a golden captured on one install must not be compared with a FRESH reinstall of the same code — its
-    userdata.json holds per-install values, so it would always read as 'drift' (a false alarm)."""
-    return (_backend_ssh_run(target, "cat /etc/machine-id", timeout=20).stdout or "").strip()[:12]
-
-
-def _l3_baseline_path(state_key, setup):
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{state_key or 'unknown'}__{setup or 'unknown'}")
-    return os.path.join(ROOT, "state", "l3_baseline", safe + ".json")
-
-
-def _l3_baseline(state_key, setup, pre):
-    """Compare the pre-flow snapshot to the captured golden baseline for this (state, setup). Returns
-    (match, drift_summary). Auto-captures the golden from `pre` if none exists (loud log) — valid only
-    when the backend was freshly (re)installed before the first flow; re-bless via `dash l3-baseline`.
-    The golden stores only sha + the modules/users summary (no secrets)."""
-    if not pre.get("present"):
-        return True, "(backend state unreadable — baseline not evaluated)"
-    p = _l3_baseline_path(state_key, setup)
-    golden = None
-    if os.path.exists(p):
-        try:
-            golden = json.load(open(p))
-        except Exception:
-            golden = None
-    if golden is None:
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        json.dump({"sha": pre.get("sha"), "modules": pre.get("modules"), "users_n": pre.get("users_n"),
-                   "setup": setup, "state_key": state_key, "captured": now_iso()}, open(p, "w"), indent=1)
-        print(f"{AMBER}l3-baseline{OFF} captured golden for {state_key}/{setup} from the current "
-              f"pre-flow state — assumes the backend was freshly installed. Re-bless after a reinstall "
-              f"with {CYAN}./dash l3-baseline capture --on {setup} …{OFF}")
-        return True, "golden auto-captured from this pre-state"
-    if golden.get("sha") == pre.get("sha"):
-        return True, ""
-    drift, gm, nm = [], golden.get("modules") or {}, pre.get("modules") or {}
-    for sid in sorted(set(gm) | set(nm)):
-        if gm.get(sid) != nm.get(sid):
-            drift.append(f"{sid}: baseline={gm.get(sid)} now={nm.get(sid)}")
-    if golden.get("users_n") != pre.get("users_n"):
-        drift.append(f"users: baseline={golden.get('users_n')} now={pre.get('users_n')}")
-    if not drift:
-        drift.append("userdata.json differs in fields outside modules/users")
-    return False, "; ".join(drift)
-
-
-def run_l3_flutter(address, token, pf, net="tor", socks_port=9050, flow="providers", retries=None,
-                   target=None, state_key=None, reach=None, reach_name=None, marks=None):
-    """Run an AUTOMATED L3 desktop flow test, recorded, over transport `net`
-    (tor | chutney | https). `flow` selects which dashboard-owned test to run
-    (flutter/<flow>_flow_test.dart — providers/connect/login/services/nextcloud/menus/addremove).
-    The test lives in the dashboard repo and is injected into the app for the run, then the Manager
-    repo is restored byte-for-byte. For tor/chutney the app dials an .onion over SOCKS; for https it
-    dials the same backend over clearnet HTTPS.
-
-    `target` (from resolve_backend_target) selects the backend: None or kind=="vm" → the local
-    VirtualBox VM (localhost:2222, SSH tunnel for https, theory7 + mkcert for the cert) — the legacy
-    path, unchanged. kind=="box" → a deployed physical box reached over the LAN: the app dials the
-    box's live onion (real Tor, SOCKS 9050) or its public https domain (system-trust LE cert, no
-    tunnel/CA); server logs come over the box's SSH key. The recorded `method` is the real setup."""
-    is_box = bool(target and target.get("kind") == "box")
-    setup = (target or {}).get("setup") or "vm"
-    rec = None
-    pre_state, base_match, base_drift = None, True, ""   # per-flow clean-state baseline (req 90)
-    app = os.path.normpath(os.path.join(ROOT, FLUTTER_APP_DIR))
-    test_src = os.path.join(ROOT, "flutter", f"{flow}_flow_test.dart")
-    if not os.path.exists(test_src):
-        print(f"{RED}missing {test_src}{OFF}")
-        return None
-    is_tor = net in ("tor", "chutney")     # onion transports (SOCKS + Tor flakiness/retry)
-    if not is_box:
-        _ensure_api_nix_path()             # VM backend needs nix for Services on ANY transport
-                                           # (a box already has it provisioned at install)
-    if net == "https" and is_box:
-        # Box over PUBLIC clearnet HTTPS: the app dials the box's real public domain (e.g.
-        # api.<YOUR_DOMAIN>) and validates its Let's Encrypt cert against the SYSTEM trust store — no
-        # SSH tunnel, no mkcert CA. A bad/expired cert fails red.
-        address = target["https_domain"]
-        dart_defines = (f"--dart-define=HTTPS_DOMAIN={address} --dart-define=API_TOKEN={token} "
-                        f"--dart-define=HTTPS_APEX=1")
-        # Without HTTPS_CA the app's dev HTTPS_DOMAIN mode trusts ANY certificate; the system CA bundle makes it
-        # validate the real chain (strict: withTrustedRoots=false + exactly this bundle).
-        if os.path.exists(SYSTEM_CA_BUNDLE):
-            dart_defines += f" --dart-define=HTTPS_CA={SYSTEM_CA_BUNDLE}"
-        print(f"{GREY}box https: dialing https://{address}/graphql (cert validated against {SYSTEM_CA_BUNDLE}){OFF}")
-    elif net == "https":
-        # VM over clearnet HTTPS: trusted real domain (theory7.<YOUR_DOMAIN>) via Caddy+mkcert + an SSH
-        # tunnel to the VM nginx — NOT the old self-signed nip.io hack. App connects to
-        # https://<domain>/graphql (HTTPS_APEX) and validates the cert against the mkcert CA
-        # (HTTPS_CA), so a bad cert fails red.
-        address, ca = _ensure_theory7()
-        dart_defines = (f"--dart-define=HTTPS_DOMAIN={address} --dart-define=API_TOKEN={token} "
-                        f"--dart-define=HTTPS_APEX=1")
-        if ca:
-            dart_defines += f" --dart-define=HTTPS_CA={ca}"
-        else:
-            print(f"{RED}mkcert CA not found{OFF} ({MKCERT_CA}) — the app could not VALIDATE the local https cert. "
-                  f"One-time setup: bash setup-theory7-https.sh   (refusing instead of trusting anything).")
-            return None
-    else:
-        # onion transports: tor (real Tor, SOCKS 9050) or chutney (private net, its client SOCKS).
-        have_socks = True if net == "chutney" else pf.get("tor")
-        # Gate on the onion answering over SOCKS RIGHT BEFORE launch (cold circuits throw
-        # hostUnreachable, which integration_test treats as a fatal uncaught error).
-        reachable = False
-        if have_socks:
-            reachable = _onion_reachable(address, tries=6, socks_port=socks_port)
-            if not reachable:
-                if net == "tor" and not is_box:
-                    print(f"{GREY}onion not answering yet — restarting the VM's tor to force a descriptor upload…{OFF}")
-                    _kick_vm_tor()
-                elif net == "tor" and is_box:
-                    print(f"{GREY}box onion not answering yet — waiting for a fresh descriptor (not kicking the box's tor)…{OFF}")
-                reachable = _onion_reachable(address, tries=30, socks_port=socks_port)
-        if not reachable:
-            # The transport itself is down. Launching the app now would record a misleading
-            # "app could not connect" L3 FAILURE for what is really an environment/transport outage
-            # (exactly the 2026-11-04 run: host Tor stuck at bootstrap 5%, so every flow a false red).
-            # Refuse instead — like the mkcert-CA and pub-get refusals above — so nothing false is
-            # recorded; the app genuinely cannot connect, so there is no honest pass/fail to be had.
-            # Classify the cause for the operator (host Tor down / blocked vs the backend's HS).
-            if net == "chutney":
-                why = "the chutney backend .onion never became reachable (see /tmp/chutney_up.log)"
-            elif not have_socks:
-                why = ("host Tor SOCKS 127.0.0.1:9050 is not running — the harness starts it in ./dash vm-up; "
-                       "start Tor and re-run")
-            elif not _tor_socks_works(socks_port):
-                why = ("host Tor is listening on 9050 but cannot reach the Tor network — it never bootstrapped "
-                       "a circuit (the network is blocking Tor). Not an app failure")
-            else:
-                why = ("the backend's .onion never became reachable over working Tor — its hidden-service "
-                       "descriptor was not published (a backend/Tor problem, not an app failure)")
-            print(f"{RED}transport down{OFF}  L3.{flow}.desktop over {net} — {why}.")
-            print(f"  Refusing to run so no false app failure is recorded (the app could not possibly connect "
-                  f"over {net}). Fix the transport and re-run.")
-            return None
-        dart_defines = (f"--dart-define=ONION_DOMAIN={address} --dart-define=API_TOKEN={token} "
-                        f"--dart-define=SOCKS_PORT={socks_port}")
-    itdir = os.path.join(app, "integration_test")
-    # Every `nix develop` leaves a ~300 MB /tmp/nix-shell.* (flutter's temp files) behind, and /tmp is a RAM
-    # tmpfs: three per flow filled it and the app then could not even start. So this run's nix develop calls get
-    # their own short TMPDIR on disk, created here and deleted when the flow is done.
-    l3_tmp = os.path.join(os.path.expanduser("~/.cache/dl3"), f"{os.getpid()}-{flow}")
-    os.makedirs(l3_tmp, exist_ok=True)
-    injected = os.path.join(itdir, f"{flow}_flow_test.dart")
-    backup = {f: open(os.path.join(app, f)).read() for f in ("pubspec.yaml", "pubspec.lock")
-              if os.path.exists(os.path.join(app, f))}
-    created_dir = not os.path.isdir(itdir)
-    try:
-        # Use the app flake's PINNED flutter, NOT the system flutter (which may be newer and would silently
-        # re-resolve pubspec.lock → the app under test ≠ the committed deps). (1) On the CLEAN app,
-        # --enforce-lockfile makes pub REFUSE to change the lock: with the pinned toolchain the committed lock
-        # must match; if it ever can't, fail LOUD (detection) instead of testing unknown deps (req 83).
-        # The app flake's `.#linux` shell: Flutter engine, GTK, C/C++ toolchain and tools from ONE nixpkgs (its default
-        # devShell mixes two, which no longer links/runs on this host). A Linux build dir that CMake configured with
-        # another compiler (e.g. a `flutter run` with the system Flutter — CMake caches /usr/bin/clang++ forever)
-        # would silently link a hybrid host/Nix binary: a hidden build input (req 91) — so start that dir clean.
-        _shell_cxx = (_sh(f"cd '{app}' && TMPDIR='{l3_tmp}' nix develop .#linux -c bash -c 'command -v clang++'",
-                          timeout=900).stdout or "").strip().splitlines()[-1:] or [""]
-        clear_stale_linux_build(app, _shell_cxx[0], "this shell's")
-        _pub = (f"cd '{app}' && TMPDIR='{l3_tmp}' nix develop .#linux -c bash -c 'export FLUTTER_SUPPRESS_ANALYTICS=true; "
-                f"flutter config --enable-linux-desktop >/dev/null 2>&1; flutter pub get{{}}'")
-        print(f"{GREY}flutter pub get --enforce-lockfile on the committed app (pinned flutter: the app flake's .#linux shell)…{OFF}")
-        _pg = _sh(_pub.format(" --enforce-lockfile"), timeout=1800)
-        _pub_out = lambda r: ((r.stderr or "").strip()[-500:] + " | " + (r.stdout or "").strip()[-300:])
-        if _pg.returncode != 0 and "lockfile" not in ((_pg.stdout or "") + (_pg.stderr or "")).lower():
-            print(f"{RED}pub get FAILED{OFF}  L3.{flow}.desktop — not a lock mismatch: toolchain / network / "
-                  f"flake (.#linux) problem. pub: {_pub_out(_pg)}")
-            return
-        if _pg.returncode != 0:
-            print(f"{RED}pub get --enforce-lockfile FAILED{OFF}  L3.{flow}.desktop — the committed "
-                  f"pubspec.lock does not match what the pinned flutter resolves.")
-            print(f"  The app under test would NOT be the committed deps, so refusing to run (not a "
-                  f"target failure). Fix: regenerate the lock WITH the pinned toolchain")
-            print(f"  (cd '{app}' && nix develop -c flutter pub get) and commit it to the app fork, "
-                  f"then bump the Manager submodule pointer.")
-            print(f"{GREY}  pub: {_pub_out(_pg)}{OFF}")
-            return
-        print(f"{GREY}injecting automated test into the app (temporary — Manager repo restored after)…{OFF}")
-        ensure_integration_dep(app)
-        os.makedirs(itdir, exist_ok=True)
-        shutil.copy(test_src, injected)
-        # (2) The injected test needs the SDK's integration_test package, which the app itself doesn't declare —
-        # so --enforce-lockfile can never pass here. Resolve again and let the lock GAIN only those test-only
-        # packages; ANY change to a package the committed lock already pins fails loud (the app under test must
-        # stay exactly the committed deps). The lock + pubspec are restored byte-for-byte afterwards.
-        _pg2 = _sh(_pub.format(""), timeout=1800)
-        _lock_after = os.path.join(app, "pubspec.lock")
-        _before = _lock_packages(backup.get("pubspec.lock", ""))
-        _after = _lock_packages(open(_lock_after).read()) if os.path.exists(_lock_after) else {}
-        _changed = sorted(k for k in _before if _before[k] != _after.get(k))
-        _added = sorted(set(_after) - set(_before))
-        if _pg2.returncode != 0 or _changed:
-            print(f"{RED}pub get with the injected integration_test FAILED{OFF}  L3.{flow}.desktop — "
-                  + (f"it would change committed packages: {', '.join(_changed)}" if _changed else
-                     f"pub: {_pub_out(_pg2)}"))
-            print(f"  refusing to run: the app under test must be the committed deps (not a target failure).")
-            return
-        print(f"{GREY}test-only packages added for the injected integration_test: {', '.join(_added) or 'none'} "
-              f"(every committed package unchanged){OFF}")
-        # server logs come from wherever the backend runs: the box over its SSH key, else the VM.
-        if is_box:
-            _slog = (" ".join(_ssh_base(target["key"])) + f" root@{target['ip']} "
-                     "'journalctl -u selfprivacy-api -u nginx -n 200 --no-pager'")
-        else:
-            _slog = ("sshpass -p '' ssh -o StrictHostKeyChecking=no -p 2222 root@localhost "
-                     "'journalctl -u selfprivacy-api -u nginx -n 200 --no-pager'")
-        entry = {
-            "id": f"L3.{flow}.desktop", "name": flow, "level": "L3",
-            "client": "desktop", "networks": [net], "repo": FLUTTER_APP_DIR,
-            # Inner recorder only — the outer run_entry already ran the gates for this run; don't
-            # re-gate (_no_gate ⇒ clean-state/pin/behind skipped; needs_box False ⇒ no box gate).
-            "needs_box": False, "_no_gate": True,
-            "budget_s": 600, "records_video": True, "env": {"FLUTTER_SUPPRESS_ANALYTICS": "true"},
-            "cmd": f"TMPDIR='{l3_tmp}' nix develop .#linux -c flutter test integration_test/{flow}_flow_test.dart -d linux " + dart_defines,
-            "server_log_cmd": _slog,
-        }
-        # Retry on TRANSIENT Tor failures only. The app's reload() timer throws uncaught on a
-        # cold-circuit `hostUnreachable`, and integration_test fails on ANY uncaught async error
-        # (the real app just logs it and retries on its next 10s tick). A fresh launch on a warm
-        # circuit connects — so we retry, kicking the VM's tor between attempts. Clearnet HTTPS is
-        # reliable, so https gets a single attempt; a failure there is real and stays red.
-        transient_markers = ("hostUnreachable", "TimeoutException", "SocketException", "Connection refused")
-        keepwarm = _start_keepwarm(address, socks_port=socks_port) if (
-            is_tor and (net == "chutney" or pf.get("tor"))) else None
-        # Onion transports retry transient Tor flakiness; clearnet https gets one shot. A caller can
-        # force a specific attempt count (e.g. retries=1 for MUTATING flows like addremove, where a
-        # blind re-run would re-trigger the backend mutation and confuse the service state).
-        max_attempts = retries if retries else (3 if is_tor else 1)
-        # Snapshot the backend's mutable SP state BEFORE the flow, and flag drift vs the known-clean
-        # golden baseline — so a result reflects the code, not leftover state (req 90). Restored in
-        # `finally`. Target-aware (VM or box).
-        pre_state = _snapshot_backend(target)
-        base_match, base_drift = _l3_baseline(state_key, setup, pre_state)
-        if not base_match:
-            print(f"{AMBER}l3-baseline drift{OFF}  {flow}/{setup}: pre-flow backend ≠ golden "
-                  f"({base_drift}) — the result may reflect leftover state, not code.")
-        for attempt in range(1, max_attempts + 1):
-            # reach/reach_name: the row the outer run resolved (or, for here/rerecord on the VM, None →
-            # derived from net: tor→onion, chutney→onion over chutney, https→local).
-            rec = run_entry(entry, net=net, method=setup, record=True, shots=True,
-                            reach=reach, reach_name=reach_name)
-            if rec and marks:                    # e.g. forced/forced_reasons from the outer gate: on EVERY
-                mark_record(rec["run_id"], **marks)   # attempt, incl. a retried (flaky) one (req 85)
-                rec.update(marks)
-            if not rec or rec.get("status") == "pass":
-                break
-            log_txt = ""
-            cl = (rec.get("artifacts") or {}).get("client_log")
-            if cl and os.path.exists(os.path.join(ROOT, cl)):
-                log_txt = open(os.path.join(ROOT, cl), errors="replace").read()
-            is_transient = any(m in log_txt for m in transient_markers)
-            if is_tor and is_transient and attempt < max_attempts:
-                print(f"{AMBER}transient {net} connection failure{OFF} — retrying "
-                      f"(attempt {attempt + 1}/{max_attempts})…")
-                # Keep the attempt (marked flaky), don't delete it — a 'transient' marker can be a
-                # REAL intermittent bug; hiding it would misrepresent reliability. The cell headline
-                # is still the later pass; flaky fails live in the run history.
-                mark_record(rec["run_id"], flaky=True, flaky_reason=f"transient {net} failure, retried")
-                if net == "tor" and not is_box:
-                    _kick_vm_tor()                   # chutney HS is host-side; nothing to kick;
-                                                     # a box's tor is remote — don't restart it
-                _onion_reachable(address, tries=20, socks_port=socks_port)  # re-warm before next launch
-            else:
-                break                                # a real failure (or out of attempts) — keep it
-        if keepwarm:
-            keepwarm.set()
-    finally:
-        shutil.rmtree(l3_tmp, ignore_errors=True)      # this run's own nix develop / flutter temp files
-        print(f"{GREY}restoring Manager repo (removing injected test, reverting pubspec)…{OFF}")
-        try:
-            if os.path.exists(injected):
-                os.remove(injected)
-            if created_dir and os.path.isdir(itdir) and not os.listdir(itdir):
-                os.rmdir(itdir)
-        except Exception:
-            pass
-        for f, content in backup.items():
-            open(os.path.join(app, f), "w").write(content)
-        # Restore the backend's mutable SP state so the next flow starts from the same clean baseline
-        # (generalises the old addremove-only _reenable_service backstop to EVERY flow, both toggle
-        # directions, and file-level fields — and it's target-aware: VM or box). What it can't cover is
-        # logged, never silently dropped (req 90).
-        if pre_state is not None:
-            try:
-                post_state = _snapshot_backend(target)
-                restored = _restore_backend(pre_state, post_state, target, token)
-                if restored:
-                    print(f"{GREY}backend restore ({setup}): {', '.join(restored)}{OFF}")
-                    print(f"{GREY}  NOT covered by snapshot/restore: {'; '.join(L3_STATE_UNCOVERED)}{OFF}")
-                if rec:
-                    mark_record(rec["run_id"], l3_baseline_match=base_match, l3_baseline_drift=base_drift,
-                                l3_restored=restored, l3_pre_sha=pre_state.get("sha"),
-                                l3_post_sha=post_state.get("sha"),
-                                l3_state_uncovered=(L3_STATE_UNCOVERED if restored else []))
-            except Exception as e:
-                print(f"{AMBER}backend snapshot/restore failed ({setup}): {e}{OFF}")
-    return rec
-
-
-def cmd_here(args):
-    cat = load_catalog()
-    mode = "long (full backend bring-up)" if args.long else "quick (use a running backend if present)"
-    print(f"{BOLD}dash here — {mode}{OFF}\n")
-
-    # Everything needing sudo is handled here, up front.
-    pf = preflight(do_sudo=args.long)
-
-    # One-time app build deps (Flutter + Linux toolchain) via the Manager's own script.
-    if args.setup:
-        mgr = os.path.normpath(os.path.join(ROOT, "../Manager-Ubuntu-SelfPrivacy-Over-Tor"))
-        print(f"{BOLD}setup{OFF}: {mgr}/scripts/requirements.sh --app-linux (apt/sudo, one-time)")
-        subprocess.run("./scripts/requirements.sh --app-linux", shell=True, cwd=mgr)
-        # Xvfb: for reliable headless UI recording on Wayland (x11grab of :0 captures black there).
-        subprocess.run("command -v Xvfb >/dev/null || sudo apt-get install -y xvfb", shell=True)
-        pf = preflight(do_sudo=args.long)            # re-check after install
-
-    # Fail fast: --long's whole point is the recorded app test (L3). If a hard prerequisite for it is
-    # missing, stop NOW — before the multi-minute VM build + tests — instead of discovering it at the end.
-    if args.long:
-        need = {"vbox": "VirtualBox", "flutter": "Flutter (run with --setup)",
-                "display": "a graphical display", "tor": "host Tor on 127.0.0.1:9050"}
-        missing = [need[k] for k in need if not pf[k]]
-        if missing:
-            print(f"\n{RED}Aborting before doing any heavy work.{OFF} --long runs the app test (L3), which needs:")
-            for m in missing:
-                print(f"  {RED}✗{OFF} {m}")
-            print(f"Fix the above and re-run. (For just the fast checks, use {CYAN}./dash here --fast{OFF} "
-                  f"or {CYAN}./dash run L1.onion-routing{OFF}.)")
-            sys.exit(1)
-
-    # L1 + L2 FIRST — they use nix/QEMU (KVM). The VirtualBox backend must NOT be running while these
-    # run: VirtualBox and KVM both grab Intel VT-x, and the contention guru-meditates the VBox VM
-    # (VERR_VMX_INVALID_VMXON_PTR). So the VBox backend is brought up only AFTER the KVM tests finish.
-    if pf["vbox"]:
-        others = _other_vbox_vms()
-        if others:   # req 224: never power off a VM that is not the harness's own — a recording's, or one the user started
-            print(f"{RED}not starting the KVM tests{OFF}: a VirtualBox VM runs — {', '.join(others)} — and KVM and VirtualBox cannot share "
-                  f"VT-x (the guest dies with 'KVM: entry failed, hardware error'). Stop it first (a recording: wait for "
-                  f"{CYAN}./dash record{OFF} to end), then run this again.")
-            sys.exit(1)
-        if _vm_running():
-            print(f"{GREY}powering off the harness's own VBox VM ({VM_NAME}) during the KVM tests (VT-x can't be shared)…{OFF}")
-            _power_off_hard()
-    # the rows that need no box, no account and no internet (L1, L2), one after the other (req 224)
-    run_entry(entry_by_id(cat, "L1.onion-routing"))
-    if args.fast:
-        print(f"{GREY}skipping the long rows — L1.api-suite, L2.backend, L2.server (--fast){OFF}")
-    else:
-        run_entry(entry_by_id(cat, "L1.api-suite"))
-        for net in ("tor", "https"):
-            run_entry(entry_by_id(cat, "L2.backend"), net=net)
-        run_entry(entry_by_id(cat, "L2.server"))
-
-    # Backend (VirtualBox) — AFTER the KVM tests, so nothing else is holding VT-x.
-    onion = None
-    if not pf["vbox"]:
-        print(f"{AMBER}skip backend/L3{OFF} — VirtualBox not installed")
-    elif args.long:
-        onion = bring_up_backend(cat)
-    else:
-        onion, _, note = ensure_backend(install_ok=not args.no_install)
-        if not onion:
-            print(f"{AMBER}backend not ready{OFF} — {note}. Use {CYAN}./dash here --long{OFF} to build it + start Tor.")
-
-    # L3 — the real app over Tor, driven by the automated integration test, recorded.
-    # Gate on the .onion actually being reachable, so we never launch the app into a refused loop.
-    if onion and pf["flutter"] and pf["display"]:
-        print(f"{GREY}backend .onion: {onion} — checking it's reachable over Tor…{OFF}")
-        if not pf["tor"]:
-            print(f"{AMBER}skip L3{OFF} — host Tor (127.0.0.1:9050) isn't running, so the app can't reach the "
-                  f"onion. Start it: {CYAN}sudo systemctl start tor{OFF}, then re-run.")
-            reachable = False
-        elif _onion_reachable(onion, tries=4):       # quick: already-warm onion answers fast
-            reachable = True
-        else:                                        # cold boot: kick the VM's tor, then wait generously
-            print(f"{GREY}onion not up yet — restarting the VM's tor to force a descriptor upload…{OFF}")
-            _kick_vm_tor()
-            reachable = _onion_reachable(onion)
-        if pf["tor"] and reachable:
-            print(f"{GREEN}onion reachable — launching the automated app test.{OFF}")
-            run_l3_flutter(onion, DEV_TOKEN, pf)
-        elif pf["tor"]:
-            print(f"{AMBER}skip L3{OFF} — the backend .onion never answered over Tor. The VM likely didn't "
-                  f"stay up (check {CYAN}VBoxManage showvminfo {VM_NAME} | grep State{OFF}) or the Tor HS "
-                  f"isn't published yet. Not launching the app (would just loop on 'connection refused').")
-    else:
-        why = "no backend .onion" if not onion else ("flutter missing" if not pf["flutter"] else "no display")
-        print(f"{AMBER}skip L3{OFF} — {why}. (Run {CYAN}./dash here --long{OFF} once flutter deps are installed.)")
-
-    published = not args.no_publish and cmd_publish(argparse.Namespace(message=f"dash here @ {now_iso()}")) == 0
-    print(f"\n{BOLD}dash here done.{OFF} View: ./dash serve" + ("  ·  results published" if published else ""))
-
-
-L3_FLOWS = ["connect", "login", "services", "providers", "nextcloud", "users", "menus", "addremove"]
-
-
-def cmd_rerecord(args):
-    """Re-run + re-record the L3 desktop flows over ONE transport (default chutney), producing
-    fresh videos + screenshots. Each run STACKS a new record newest-first (old videos stay on
-    disk but the latest record points at the new ones). Brings the backend VM up; for chutney it
-    also stands up the private chutney network + host-side HS. The mutating flow (addremove) gets a
-    single attempt so a blind retry can't double-apply the backend mutation."""
-    cat = load_catalog()
-    net = args.net or "chutney"
-    if net not in ("chutney", "tor", "https"):
-        print(f"{RED}--net must be chutney|tor|https (got {net}){OFF}")
-        sys.exit(1)
-    flows = [f.strip() for f in args.flows.split(",")] if args.flows else L3_FLOWS
-    pf = preflight(do_sudo=args.long)
-    if not (pf["flutter"] and pf["display"]):
-        print(f"{RED}can't record L3{OFF} — need Flutter + a display (see preflight above). "
-              f"Install app deps with {CYAN}./dash here --setup{OFF}.")
-        sys.exit(1)
-
-    # Backend VM (persistent onion) must be up for every transport — chutney/https proxy to it too.
-    if args.long:
-        base_onion = bring_up_backend(cat)
-    else:
-        base_onion, _, note = ensure_backend(install_ok=not args.no_install)
-    if not base_onion:
-        print(f"{AMBER}backend not ready{OFF} — {note if not args.long else 'VM/onion not up'}. "
-              f"Try {CYAN}./dash rerecord --net {net} --long{OFF} to build + boot it.")
-        sys.exit(1)
-
-    # Resolve the endpoint + SOCKS port for the chosen transport.
-    if net == "chutney":
-        address, socks = _ensure_chutney()
-        if not address:
-            print(f"{RED}chutney backend not ready — aborting (see /tmp/chutney_up.log).{OFF}")
-            sys.exit(1)
-    elif net == "tor":
-        address, socks = base_onion, 9050
-    else:  # https — run_l3_flutter resolves theory7.<YOUR_DOMAIN> + the mkcert CA itself
-        address, socks = None, None
-
-    print(f"{BOLD}re-recording {len(flows)} {net} flow(s):{OFF} {', '.join(flows)}")
-    ok = 0
-    for flow in flows:
-        retries = 1 if flow == "addremove" else None
-        rec = run_l3_flutter(address, DEV_TOKEN, pf, net=net, socks_port=socks, flow=flow, retries=retries)
-        if rec and rec.get("status") == "pass":
-            ok += 1
-
-    if net == "chutney" and not args.keep_up:
-        print(f"{GREY}tearing down chutney (real Tor + VM left untouched)…{OFF}")
-        _stop_chutney()
-    if not args.no_publish:
-        cmd_publish(argparse.Namespace(message=f"rerecord {net} L3 ({ok}/{len(flows)} pass) @ {now_iso()}"))
-    print(f"\n{BOLD}rerecord done.{OFF} {ok}/{len(flows)} pass. View: {CYAN}./dash serve{OFF}")
-
-
-def cmd_vm_reset(args):
-    print(f"{BOLD}vm-reset{OFF} — killing stale VBox sessions and removing all copies of {VM_NAME}…")
-    _destroy_vm()
-    left = _vm_uuids()
-    print(f"{GREEN}clean.{OFF}" if not left else f"{AMBER}still present: {left}{OFF} (try again, or check VBox GUI)")
-    if left:
-        sys.exit(1)
-
-
-def cmd_vm_up(args):
-    """(Re)start the INSTALLED VM the way bring_up_backend() does after an install — power off, stable
-    VirtualBox settings (2D graphics + 1 vCPU: VMSVGA 3D and a 2nd vCPU crash VBox 7.2.6 on this host),
-    start headless — make sure host Tor (SOCKS 9050) is up and wait until the VM's .onion answers. Run it
-    right after `./dash run install.vm --on vm`, before the L3 flows. It never reinstalls anything."""
-    if not _vm_exists():
-        sys.exit(f"{RED}no VM{OFF} — install it first: ./dash run install.vm --on vm")
-    print(f"{BOLD}vm-up{OFF} — power off, stable 2D graphics + 1 vCPU, start headless …")
-    _power_off_hard()
-    _apply_stable_graphics()
-    _sh(f'VBoxManage startvm "{VM_NAME}" --type headless', timeout=120)
-    onion = _get_onion(retries=30)
-    if not onion:
-        sys.exit(f"{RED}the VM's .onion was not published{OFF} (slow boot, or its Tor HS is not up) — "
-                 f"check: VBoxManage showvminfo {VM_NAME} | grep State")
-    tor = _ensure_tor()
-    print(f"  host Tor SOCKS 9050: {'up' if tor else 'DOWN — install it: sudo apt install tor'}")
-    ok = tor and _onion_reachable(onion, tries=45)
-    print(f"{GREEN if ok else AMBER}VM up{OFF} — .onion published" +
-          (", answering over Tor." if ok else " but not answering over Tor yet (the L3 runner waits for it and kicks the VM's tor)."))
-
-
-def main():
-    p = argparse.ArgumentParser(prog="dash", description="orchestrate + record SelfPrivacy dev/test runs")
+def build_parser():
+    p = argparse.ArgumentParser(prog="dash", description="the SelfPrivacy installer — and the engine the tests (selfprivacy-tor-tests) run on")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+
     sub.add_parser("list").set_defaults(fn=cmd_list)
+
 
     r = sub.add_parser("run")
     r.add_argument("ids", nargs="*")
@@ -7446,54 +5630,18 @@ def main():
     r.add_argument("--allow-dirty", action="store_true", help="run even if the target code repo has uncommitted changes (default: refuse)")
     r.set_defaults(fn=cmd_run)
 
-    w = sub.add_parser("wrap")
-    w.add_argument("id")
-    w.add_argument("--config")
-    w.add_argument("--net")
-    w.add_argument("--on")
-    w.add_argument("--reach", help="the setup diagram's Reach (as for run; required for an L3 id)")
-    w.add_argument("--name", help="the setup diagram's Name where the reach has one: buy|duckdns|trycf")
-    w.add_argument("--vpn", help="the setup diagram's VPN toggle (as for run): off|v6|pf|v6pf; left out, off|v6 from the Mullvad app's own word is recorded")
-    w.add_argument("--record", action="store_true")
-    w.add_argument("--server-log")
-    w.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command")
-    w.set_defaults(fn=cmd_wrap)
-
-    rp = sub.add_parser("report")
-    rp.add_argument("id")
-    rp.add_argument("--status", required=True, choices=["pass", "fail", "slow", "skip"])
-    rp.add_argument("--duration", required=True, type=float)
-    rp.add_argument("--error", default="")
-    rp.add_argument("--config", default="")
-    rp.add_argument("--net")
-    rp.add_argument("--on", help="setup (as for run): cable-0a..usb-0c | vm")
-    rp.add_argument("--reach", help="the setup diagram's Reach (as for run; required for an L3 flow)")
-    rp.add_argument("--name", help="the setup diagram's Name where the reach has one: buy|duckdns|trycf")
-    rp.add_argument("--vpn", help="the setup diagram's VPN toggle — the run's level: off|v6|pf|v6pf. REQUIRED for a manual result over --reach "
-                                  "ipv6 or portfwd on a box (dash did not drive the app, so it can't find out)")
-    rp.add_argument("--env")
-    rp.add_argument("--host")
-    rp.add_argument("--ip", help="box IP — read its deploy stamp and record THAT as the authoritative state")
-    rp.add_argument("--key", help="ssh key for --ip")
-    rp.set_defaults(fn=cmd_report)
 
     vb = sub.add_parser("verify-box")
     vb.add_argument("--ip", required=True, help="deployed box IP to check")
     vb.add_argument("--key", help="ssh private key path")
     vb.set_defaults(fn=cmd_verify_box)
 
+
     ft = sub.add_parser("find-target", help="discover + confirm the install target device (match the MAC on its screen)")
     ft.add_argument("--on", help="setup hint (unused for scan; kept for symmetry)")
     ft.add_argument("--subnet", help="extra LAN subnet prefix to scan, e.g. 192.168.1")
     ft.set_defaults(fn=cmd_find_target)
 
-    lb = sub.add_parser("l3-baseline", help="capture/show the known-clean golden backend baseline for an L3 setup")
-    lb.add_argument("action", nargs="?", choices=["capture", "show"], default="capture")
-    lb.add_argument("--on", required=True, help="setup: cable-0a|cable-0b|cable-0d|cable-0c|wifi-0a|wifi-0d|usb-0a|usb-0d|usb-0c|vm")
-    lb.add_argument("--ip", help="box IP (required for a box setup)")
-    lb.add_argument("--key", help="ssh private key path (required for a box setup)")
-    lb.add_argument("--token", help="box API token (required for a box setup)")
-    lb.set_defaults(fn=cmd_l3_baseline)
 
     ap = sub.add_parser("app", help="launch the Flutter app against the box's PUBLIC url (works from anywhere); ALL args explicit+required")
     ap.add_argument("--domain", required=True, help="the box's public host, e.g. selfprivacy.<tailnet>.ts.net (single-hostname tunnel) or api.<domain>; "
@@ -7503,6 +5651,7 @@ def main():
     apx.add_argument("--apex", dest="apex", action="store_true", help="app talks to the apex host (single-hostname tunnel: tailscale/cloudflare-quick/ngrok/pinggy/localtunnel)")
     apx.add_argument("--no-apex", dest="apex", action="store_false", help="app talks to api.<domain> (full real-domain stack)")
     ap.set_defaults(fn=cmd_app, apex=None)   # (--apex / --no-apex: required for an https address, none for an onion one — app_args)
+
     apkp = sub.add_parser("apk", help="build the app for an Android phone (.apk) that talks to the box's PUBLIC url (req 201); ALL args explicit+required")
     apkp.add_argument("--domain", required=True, help="the box's public host, as for ./dash app")
     apkp.add_argument("--token", help="the box API token — leave it out: dash asks it hidden (verify item 55; the .apk carries it: your own phone only)")
@@ -7511,49 +5660,21 @@ def main():
     apkpx.add_argument("--no-apex", dest="apex", action="store_false", help="app talks to api.<domain>")
     apkp.set_defaults(fn=cmd_apk, apex=None)
 
-    s = sub.add_parser("serve")
-    s.add_argument("port", nargs="?", type=int, default=8099)
-    s.set_defaults(fn=cmd_serve)
+    sp = sub.add_parser("spec", help="installer-spec.json (the tests' dash: tests-spec.json): what the other repos may rely on — the catalog and every command's flags. --check: exit 1 when the file is not what the code says")
+    sp.add_argument("--check", action="store_true")
+    sp.set_defaults(fn=cmd_spec)
+    return p, sub
 
-    rc = sub.add_parser("record", help="make the recordings again (req 219): the real install line typed into a real terminal, against a "
-                                       "virtual server whose screen is recorded too, with made-up values — list | status | index | all | <id> …")
-    rc.add_argument("what", nargs="+", metavar="list|status|index|all|<id>",
-                    help="list: the recordings there are and which are made. status: which are older than the code on GitHub. "
-                         "index: write media/recordings/index.json again. all: make every recording, one after the other. "
-                         "<id> …: make these (docs/recordings/scenarios.json)")
-    rc.add_argument("--keep-vm", dest="keep_vm", action="store_true", help="leave the last recording's virtual server running (to look at it)")
-    rc.add_argument("--wait-tor", dest="wait_tor", type=float, default=0, metavar="HOURS",
-                    help="a recording that needs Tor: wait up to this many hours (looking every 10 minutes) for Tor here (127.0.0.1:9050) to get in")
-    rc.set_defaults(fn=cmd_record)
 
-    pub = sub.add_parser("publish")
-    pub.add_argument("-m", "--message")
-    pub.set_defaults(fn=lambda a: sys.exit(cmd_publish(a)))
-
-    h = sub.add_parser("here", help="run everything this host can (L1 + L2 + recorded L3), then publish")
-    h.add_argument("--long", action="store_true",
-                   help="full bring-up: sudo-start Tor + build the VM via build-and-run.sh, then run+record the app")
-    h.add_argument("--setup", action="store_true",
-                   help="one-time: run the Manager's requirements.sh --app-linux first (Flutter + Linux build deps)")
-    h.add_argument("--fast", action="store_true", help="skip the long rows: L1.api-suite, L2.backend, L2.server (KVM, 10–30 minutes)")
-    h.add_argument("--no-install", action="store_true", help="(quick mode) don't start/create a VM")
-    h.add_argument("--no-publish", action="store_true", help="don't commit+push results at the end")
-    h.set_defaults(fn=cmd_here)
-
-    rr = sub.add_parser("rerecord", help="re-run + re-record the L3 desktop flows over one transport (default chutney)")
-    rr.add_argument("--net", default="chutney", help="transport: chutney|tor|https")
-    rr.add_argument("--flows", help="comma-separated subset, e.g. connect,login (default: all 8)")
-    rr.add_argument("--long", action="store_true", help="full VM bring-up (build if missing, sudo-start host Tor)")
-    rr.add_argument("--no-install", action="store_true", help="don't create a VM if one is missing")
-    rr.add_argument("--keep-up", action="store_true", help="leave the chutney network running afterward")
-    rr.add_argument("--no-publish", action="store_true", help="don't commit+push results at the end")
-    rr.set_defaults(fn=cmd_rerecord)
-
-    sub.add_parser("vm-reset", help="kill stale VBox sessions + remove all copies of the SelfPrivacy VM").set_defaults(fn=cmd_vm_reset)
-    sub.add_parser("vm-up", help="start the installed VM with stable VirtualBox settings + wait for its .onion (after install.vm, before L3)").set_defaults(fn=cmd_vm_up)
-    st = sub.add_parser("setups", help="show the setups (--on) + reach rows (--reach/--name) = the setup diagram's views, and check they still match it")
-    st.add_argument("--check", action="store_true", help="exit 1 if the matrix axes no longer match docs/diagrams/setup-map.json")
-    st.set_defaults(fn=cmd_setups)
+def main(extend=None):
+    global EXTEND
+    EXTEND = extend
+    p, sub = build_parser()
+    if extend:
+        extend(sub)
+        p.description = getattr(extend, "description", p.description)
+    if len(sys.argv) > 1 and sys.argv[1] in MOVED_COMMANDS and sys.argv[1] not in sub.choices:
+        moved_command(sys.argv[1], MOVED_COMMANDS[sys.argv[1]])
 
     # wrap uses REMAINDER; strip the leading '--' if present
     argv = sys.argv[1:]
@@ -7563,5 +5684,5 @@ def main():
     args.fn(args)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and not globals().get("_SP_ENGINE_ONLY"):   # (loaded as the tests' engine: their dash runs main itself)
     main()

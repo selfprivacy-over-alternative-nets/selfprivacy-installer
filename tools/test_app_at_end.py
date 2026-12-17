@@ -15,6 +15,14 @@ loader = importlib.machinery.SourceFileLoader("dash", path)
 spec = importlib.util.spec_from_loader("dash", loader)
 d = importlib.util.module_from_spec(spec)
 loader.exec_module(d)
+# (the repo split of 2026-12-17) checks below run the tests' entries (L1 / L3) as the step beside an install: the tests' catalog
+# (selfprivacy-tor-tests beside this clone; SP_TESTS_DIR: elsewhere) on top, as when the tests run this engine
+_tc = os.path.join(os.environ.get("SP_TESTS_DIR") or os.path.join(os.path.dirname(d.ENGINE_ROOT), "selfprivacy-tor-tests"), "catalog.json")
+if getattr(d, "TESTS_CATALOG", None) is None:
+    if not os.path.isfile(_tc):
+        print(f"skipped: these checks run the tests' entries too — no {_tc} (clone selfprivacy-tor-tests beside this one)")
+        sys.exit(0)
+    d.TESTS_CATALOG = _tc
 os.environ["SP_KEEPASS_ASK"] = "0"   # (req 216: an install line here chooses no KeePass database — never its questions on the screen)
 import tempfile as _tf, atexit as _ax, shutil as _sh; d.RUN_LOGS = _tf.mkdtemp(prefix="dash-run-logs-"); _ax.register(_sh.rmtree, d.RUN_LOGS, True)   # (req 216: never the real run logs)
 
@@ -72,10 +80,10 @@ check("a line without the address, the IP or the key gives no commands", all(d.a
 
 print("== 3. the real step relay: the line is taken, shown nowhere, written in no log or record")
 tmp = tempfile.mkdtemp(prefix="sp-app-end.")
-saved = {n: getattr(d, n) for n in ("DATA", "LOGS", "MEDIA", "alignment_gate", "repos_behind_upstream")}
+saved = {n: getattr(d, n) for n in ("DATA", "LOGS", "MEDIA", "repos_behind_upstream")}
 d.DATA, d.LOGS, d.MEDIA = os.path.join(tmp, "results.jsonl"), os.path.join(tmp, "logs"), os.path.join(tmp, "media")
 os.makedirs(d.LOGS)
-d.alignment_gate, d.repos_behind_upstream = (lambda: None), (lambda *a, **k: [])
+d.repos_behind_upstream = (lambda *a, **k: [])
 said = os.path.join(tmp, "step-says")   # the step's lines come from a file: its command line (shown, logged) holds no address, as a real step's
 open(said, "w").write(f"== 4/4  done (tailscale)\n{MARK}\nthe step goes on\n")
 step = f"cat '{said}'; echo \"SP_APP_AT_END=$SP_APP_AT_END\""
@@ -116,10 +124,9 @@ def run_ids(results, ids=("reach.cloudflare-buy",)):
                            domain=None, wifi=None, reach=None, name=None, config=None, net=None, record=False, server_log=None,
                            ip="192.0.2.10", allow_dirty=False, vpn=None, all=False, level=None, category=None, tag=None, keepass=None))
     it = iter(results)
-    keep = {n: getattr(d, n) for n in ("run_entry", "alignment_gate", "checks_first", "cloudflare_first", "tailscale_first", "ask_secrets",
+    keep = {n: getattr(d, n) for n in ("run_entry", "checks_first", "cloudflare_first", "tailscale_first", "ask_secrets",
                                        "route_api_setup") if hasattr(d, n)}
     d.run_entry = lambda *x, **k: next(it)
-    d.alignment_gate = lambda: None
     for n in ("checks_first", "cloudflare_first", "tailscale_first"):
         if n in keep:
             setattr(d, n, lambda *x, **k: True)

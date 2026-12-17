@@ -201,8 +201,18 @@ check("…looks at Backblaze first and sets up with tools/b2_api.py; the image m
       and e.get("image_needs") == ["nixos/sp-backup.nix", "nixos/sp-backup-setup.py"])
 check("…and on an install line its step only looks (req 193: tools/check_backup.py — no secret over SSH)",
       e.get("stick_cmd", "").startswith("python3 tools/check_backup.py ") and "B2_" not in e.get("stick_cmd", "") and "SECRET" not in e.get("stick_cmd", ""))
+def _in_site(name, text):
+    """The site (dev-dashboard, beside this clone; SP_SITE_DIR: elsewhere) has it — True, with a note, when it is not there."""
+    p = os.path.join(os.environ.get("SP_SITE_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "dev-dashboard"), name)
+    if not os.path.isfile(p):
+        print(f"note: no dev-dashboard beside this clone: {name} not looked at")
+        return True
+    return text in open(p).read()
+
+
 check("…in dash's list of every entry (so `./dash run backup.backblaze` finds it) and in the matrix page's",
-      any(x["id"] == "backup.backblaze" for x in d.all_entries(cat)) and "CAT.backups" in open(os.path.join(os.path.dirname(dpath), "app_matrix.js")).read())
+      any(x["id"] == "backup.backblaze" for x in d.all_entries(cat)) and _in_site("app_matrix.js", "CAT.backups"))
 
 print("== 9. dash's backblaze_setup with the real tool (subprocesses) — new backups")
 d.BACKUP_KEYS_DIR = os.path.join(TMP, "backup-keys")
