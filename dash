@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""dash → selfprivacy: the installer's program is `./selfprivacy` since 2026-12-17 (req 232). This only says what to type."""
+import shlex
+import sys
+
+TESTS = {"report", "publish", "record", "rerecord", "here", "wrap", "l3-baseline", "vm-reset", "vm-up"}
+SITE = {"serve", "setups", "sync"}
+a = sys.argv[1:]
+if a[:2] == ["run", "install"]:
+    a = ["install"] + a[2:]
+if a and (a[0] in TESTS or (a[0] == "run" and any(x.startswith(("L1", "L2", "L3", "install.vm")) for x in a[1:2]))):
+    say, line = "is the tests' command — in their clone beside this one:", "cd ../selfprivacy-tests && ./dash " + shlex.join(a)
+elif a and a[0] in SITE:
+    say, line = "is the site's command — in its clone beside this one:", "cd ../dev-dashboard && ./dash " + shlex.join(a)
+else:
+    say, line = "is ./selfprivacy now (the installer's own command, since 2026-12-17) — type:", "./selfprivacy " + shlex.join(a)
+sys.exit(f"\033[33m./dash {a[0] if a else ''}\033[0m".replace(" \033", "\033") + f" {say}\n  " + line.rstrip())
