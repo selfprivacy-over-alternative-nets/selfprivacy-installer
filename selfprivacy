@@ -4659,6 +4659,9 @@ def heading_plan(args, cat):
         n += len(CHAIN_HEADS_TUNNEL)
     if reach:
         n += 2   # Checking what actually was installed · Verify … is reachable from the internet
+    if reach and reach.get("reach") == "tailscale":
+        n += 1   # Configuring: tailscale — add-cloudflare.sh says on the screen what it finds (the server joined, Funnel on); a
+        #          Cloudflare route's section shows nothing there, so its heading stays in the log (2026-12-17: 22/22 after 21/21)
     host, onion = bool(reach and reach.get("reach") != "onion"), not getattr(args, "no_tor", False)
     n += (1 if host or onion else 0) + (1 if onion else 0)   # Commands for this server · Second way in: Tor (app_sections)
     if getattr(args, "keepass", None) or os.environ.get("SP_KEEPASS_ASK") != "0":   # (always, but in a test's line without one)

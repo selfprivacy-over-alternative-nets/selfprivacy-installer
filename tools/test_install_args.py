@@ -1158,10 +1158,10 @@ _line = lambda **k: _ty.SimpleNamespace(**{**dict(to_usb="/x", wifi=None, on=Non
 check("N of a line over Cloudflare with a wifi and Tor: 22 (the run log, the checkouts, the registrar, the drive, Cloudflare's and "
       "the wifi's questions, the chain's 12, the route's 2, the commands and Tor at the end)",
       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy"), _cat) == 22)
-check("…without the wifi 21; Tailscale 20 (req 233: its question's section); the install alone 16, with --no-tor 14; --allow-dirty (no checkouts' check) 21",
+check("…without the wifi 21; Tailscale 21 (req 233: its question's section; its route's Configuring: tailscale); the install alone 16, with --no-tor 14; --allow-dirty (no checkouts' check) 21",
       [d.heading_plan(_line(reach="cloudflare", name="buy"), _cat), d.heading_plan(_line(reach="tailscale"), _cat),
        d.heading_plan(_line(), _cat), d.heading_plan(_line(no_tor=True), _cat),
-       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy", allow_dirty=True), _cat)] == [21, 20, 16, 14, 21])
+       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy", allow_dirty=True), _cat)] == [21, 21, 16, 14, 21])
 check("…with --keepass two more: the database opened before the stick, and where it is at the end (24); --no-tor and no route: 15",
       d.heading_plan(_line(wifi="W", reach="cloudflare", name="buy", keepass="k.kdbx"), _cat) == 24
       and d.heading_plan(_line(no_tor=True, keepass="k.kdbx"), _cat) == 15)
