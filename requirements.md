@@ -2692,3 +2692,34 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       selfprivacy's: not restarted, said), `tools/test_install_args.py` (`{n}`; the line cut to the terminal, the time kept; the log's
       `left`), `tools/test_short_end.py` sections 1 and 3 (*stopped (Ctrl-C)*; *was stopped* and *Done. 0/1 pass, 1 stopped*; a failed
       install still *did not pass*). Not tried yet: a real run with a VPN switched on during the wait, and `tools/test_usb_vm.sh`.
+
+240. **An install line saves what it makes and what you type in its KeePass database as soon as it is there — not only at the end of
+     a run that passed.**
+    - Asked 2026-12-18, after a real install (Tailscale route, `--keepass`) whose install failed at the second way in (the server's
+      Tor kept out by the network) and whose route waited for Let's Encrypt (5 certificates a week per name): the server was installed
+      and working, yet the database held nothing of the run — not the server's API token the app logs in with, not the Tailscale API
+      token and the wifi's password typed during it (*"selfprivacy saves what you type there itself, at the end of a run that
+      succeeds"*). To *"The installer saves to KeePass only at the end of a run that succeeds … Can you fix that?"*: *"With fix that, I
+      mean save the data you get as soon as you can right?"*
+    - **When each is saved** (`keep_in_keepass`, each once — `KeePass.saved` —, `kp_now` says what it saved just now in one line,
+      *✓ saved in your KeePass database now: …*):
+      - **before the stick is written** (`cmd_run`, right before the install's `run_entry`): the server's API token — selfprivacy
+        makes it there (req 193), the stick carries it, and the chain checks the server has that one —, the install's SSH key, and
+        what was typed because the database lacked it (by then each was accepted: its checks, and Tailscale's / Cloudflare's API);
+      - **when the install names the onion address**: `tools/onion_lib.sh` `sp_onion_way` now says the `[dash-app] onion=…` line as
+        soon as the address is read and looked at on the server — before this device's Tor and the wait for the address to be
+        published —, and `run_entry` hands it to `KP_NOW` at once (a run stopped during those waits has it too); the app's commands
+        with it still come at the end of the whole run (req 201);
+      - **at the end of the run, passed or not** (`end_marks`: what every step named, else the server the install found with the
+        install's key): what is left — the token read over SSH only where none was made here. With no step passed there are no app
+        commands: the database's part comes alone, *A step did not pass — what this run made and what you typed was saved in it as
+        soon as it was there.*
+    - **Found and fixed with it**: the steps name the key as `~/.ssh/…`; `keep_in_keepass` looked for that path without expanding
+      `~`, so a real run never saved the install's SSH key (req 220) — the tests used a whole path.
+    - The ask's note says *"selfprivacy saves what you type there itself, at the end of a run that installed the server"*.
+    - Checked: `tools/test_app_at_end.py` section 10 (end_marks; run_entry hands a `[dash-app]` line to `KP_NOW` and shows its line;
+      before the stick: the token, the key named `~/…`, the wifi's password, said in one line, once; the onion when named; the end of a
+      run no step of which passed: the database's part alone, one entry each, no secret on the screen; a run that made nothing: the
+      database not even opened), `tools/test_short_end.py` section 3 (an install line with a real throwaway database: the token there
+      before the install runs, the one handed to it; the onion while the install runs; the end), `tools/test_onion_reach.sh` (the
+      address in full only in the `[dash-app]` line, now before "Verify this device runs Tor"). Not tried yet: a real install.

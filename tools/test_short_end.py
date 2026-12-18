@@ -164,6 +164,65 @@ try:
     check("…an install that failed: 'did not pass', as before", "the install did not pass — reach.cloudflare-buy was not run." in o
           and "stopped" not in o, o[-500:])
     INSTALL = None
+    # req 240 ("save the data you get as soon as you can"): an install line with its KeePass database — the token selfprivacy made for
+    # the server is in it BEFORE the install runs (the stick), the onion address the moment the install names it, the end says it all
+    if shutil.which("keepassxc-cli"):
+        import secrets as _s
+        _kd = tempfile.mkdtemp(prefix="dash-kp-240-")
+        _home, os.environ["HOME"] = os.environ.get("HOME"), _kd   # (~/.ssh/k: no such key here — only the token and the onion)
+        os.environ["SP_KEEPASS_PASSWORD"] = _s.token_hex(32)
+        _db = os.path.join(_kd, "selfprivacy_example_org_2026-12-18_home.kdbx")
+        _onion = "".join(_s.choice("abcdefghijklmnopqrstuvwxyz234567") for _ in range(56)) + ".onion"   # made up, here and now
+        seen = {}
+        _run0 = d.run_entry
+        def run_kp(e, *a, **k):
+            if e["id"].startswith("install."):
+                seen["token_env"] = next((kv.split("=", 1)[1] for kv in k.get("extra_env") or [] if kv.startswith("API_TOKEN=")), None)
+                with contextlib.redirect_stdout(io.StringIO()):   # (the database as it is when the install starts, read afresh)
+                    _r = d.KeePass(_db)
+                    _r.open()
+                    seen["titles"] = [p.rsplit("/", 1)[-1] for p in _r._paths or []]
+                    seen["token_kp"] = next((_r.get(t)[0] for t in seen["titles"] if t.startswith("SelfPrivacy API token (")), None)
+                    seen["line"] = d.KP_NOW({"onion": _onion, "ip": "198.51.100.7", "key": "~/.ssh/k"}) if d.KP_NOW else None
+                return {"status": "fail", "exit_code": 5, "found": {"IP": "198.51.100.7"},
+                        "_app": {"onion": _onion, "ip": "198.51.100.7", "key": "~/.ssh/k"}}
+            return {"status": "fail", "_app": {"host": "api.example.org", "apex": "1", "ip": "198.51.100.7", "key": "~/.ssh/k"}}
+        d.run_entry = run_kp
+        try:
+            calls.clear()
+            a = types.SimpleNamespace(ids=["install"], on=None, env=[], key=None, token=None, to_usb="/dev/sdz", domain="example.org", wifi=None,
+                                      reach="cloudflare", name="buy", config=None, net=None, record=False, server_log=None, ip=None,
+                                      allow_dirty=False, vpn=None, all=False, level=None, category=None, tag=None, keepass=_db, backup=None, disk=None)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                try:
+                    d.cmd_run(a)
+                except SystemExit:
+                    pass
+            o = plain(out.getvalue())
+            _r = d.KeePass(_db)
+            with contextlib.redirect_stdout(io.StringIO()):
+                _r.open()
+            _t = [p.rsplit("/", 1)[-1] for p in _r._paths or []]
+            _tok = next((_r.get(t)[0] for t in _t if t.startswith("SelfPrivacy API token (")), None)
+            _on = next((_r.get(t)[0] for t in _t if t.startswith("SelfPrivacy onion address (")), None)
+        finally:
+            d.run_entry = _run0
+            os.environ["HOME"] = _home
+            os.environ.pop("SP_KEEPASS_PASSWORD", None)
+            shutil.rmtree(_kd, ignore_errors=True)
+        check("req 240: the token selfprivacy made for the server is in the KeePass database before the install runs — the one it hands the install",
+              seen.get("token_env") and seen.get("token_kp") == seen["token_env"], seen)
+        check("…said on the screen before the install", "✓ saved in your KeePass database now: the server's API token" in o, o[:1500])
+        check("…the onion address: saved the moment the install names it (KP_NOW, while the install runs), said",
+              plain(seen.get("line") or "") == "   ✓ saved in your KeePass database now: its onion address" and _on == _onion, seen)
+        check("…nothing passed: the end has the database's part alone — the token and the onion in it, said; no app commands",
+              _tok == seen.get("token_env") and re.search(r"== \d+/\d+ Your KeePass database ==", o) and "A step did not pass" in o
+              and "The server's API token and its onion address are saved in it." in o and "./selfprivacy app --domain" not in o, o[-900:])
+        check("…the token on the screen nowhere", seen.get("token_env") and seen["token_env"] not in out.getvalue())
+        check("…the hook gone after the run", d.KP_NOW is None)
+    else:
+        print("   (keepassxc-cli is not installed here: req 240's KeePass part is not tried)")
 finally:
     for n, v in keep.items():
         setattr(d, n, v)

@@ -604,6 +604,102 @@ if shutil.which("keepassxc-cli"):
     check("…no secret on the screen", _tsval9 not in o9.getvalue() and "MadeUpPublicHalf" not in o9.getvalue(), "")
 else:
     print("   (keepassxc-cli is not installed here: not tried)")
+
+print("\n== 10. req 240: saved in KeePass as soon as it is there — before the stick, when the install names the onion, the rest at the end, passed or not")
+_ON = {"onion": _onion, "ip": "192.0.2.10", "key": KEY}                       # the install's line (step 10, the second way in)
+_TS = {"host": HOST, "apex": "1", "ip": "192.0.2.10", "key": KEY}             # the route's line, while Let's Encrypt still refuses
+a10, m10 = d.end_marks([{"status": "fail", "exit_code": 5, "_app": _ON, "found": {"IP": "192.0.2.10"}}, {"status": "fail", "_app": _TS}], key=KEY)
+check("end_marks: nothing passed — no app commands (app empty), but made = the onion and the route's address on that server",
+      a10 == {} and m10.get("onion") == _onion and m10.get("host") == HOST and m10.get("ip") == "192.0.2.10", (a10, m10))
+a10, m10 = d.end_marks([{"status": "fail", "exit_code": 5, "_app": _ON}, {"status": "pass", "_app": _TS}], key=KEY)
+check("…the route passed, Tor did not: the app's commands for the route's address; the onion in made too",
+      a10 == _TS and m10.get("onion") == _onion and m10.get("host") == HOST, (a10, m10))
+a10, m10 = d.end_marks([{"status": "fail", "found": {"IP": "192.0.2.11"}}], key=KEY)
+check("…an install that found its server and named nothing: made = that server with the install's key",
+      a10 == {} and m10 == {"ip": "192.0.2.11", "key": KEY}, m10)
+check("…found nothing, named nothing: nothing made", d.end_marks([{"status": "fail"}], key=KEY) == ({}, {}))
+check("…no key known: nothing made from the found address", d.end_marks([{"status": "fail", "found": {"IP": "192.0.2.11"}}]) == ({}, {}))
+said10 = os.path.join(tmp, "step-says-10")   # (a step of its own: the names of section 3 are taken by then)
+open(said10, "w").write(f"== 10. a step\n{MARK}\nthe step goes on\n")
+entry10 = {"id": "reach.test-app-end", "name": "stand-in step", "category": "reach", "needs_box": False, "cmd": f"cat '{said10}'", "cwd": "."}
+seen10 = []
+d.KP_NOW = lambda m: (seen10.append(dict(m)), f"   {d.GREEN}✓{d.OFF} saved in your KeePass database now: its onion address")[1]
+_sv = {n: getattr(d, n) for n in ("DATA", "LOGS", "MEDIA", "repos_behind_upstream")}
+d.DATA, d.LOGS, d.MEDIA = os.path.join(tmp, "results10.jsonl"), os.path.join(tmp, "logs10"), os.path.join(tmp, "media10")
+os.makedirs(d.LOGS)
+d.repos_behind_upstream = (lambda *a, **k: [])
+out = io.StringIO()
+try:
+    with contextlib.redirect_stdout(out):
+        rec = d.run_entry(entry10)
+finally:
+    d.KP_NOW = None
+    for n, v in _sv.items():
+        setattr(d, n, v)
+o = plain(out.getvalue())
+logs = "".join(open(os.path.join(tmp, "logs10", f)).read() for f in os.listdir(os.path.join(tmp, "logs10")))
+check("run_entry: a step's [dash-app] line handed to KP_NOW at once (while the step runs), and the line it gives shown and logged",
+      seen10 == [d.app_marks(MARK)] and "✓ saved in your KeePass database now: its onion address" in o
+      and "saved in your KeePass database now" in logs, o)
+check("…the [dash-app] line itself still shown nowhere", "[dash-app]" not in o and HOST not in o, o)
+if shutil.which("keepassxc-cli"):
+    _key10 = os.path.join(_kdir, "selfprivacy-example.org-20261218-2157_ed25519")
+    with open(_key10, "w") as f:   # stands in for the key pair (never a real key in a test)
+        f.write("made-up private half " + _secrets.token_hex(8) + "\n")
+    with open(_key10 + ".pub", "w") as f:
+        f.write("ssh-ed25519 MadeUpPublicHalfTen selfprivacy test\n")
+    _tkey10 = "~/" + os.path.basename(_key10)   # as the steps name it: ~/… (HOME stood in for by the test's folder)
+    os.environ["SP_KEEPASS_PASSWORD"] = _secrets.token_hex(32)
+    _home, os.environ["HOME"] = os.environ.get("HOME"), _kdir
+    _kp10 = d.KeePass(os.path.join(_kdir, "selfprivacy_example_org_2026-12-18_desktop.kdbx"), server="example.org", stamp="2026-12-18_21-57-19")
+    with contextlib.redirect_stdout(io.StringIO()):
+        _made10 = _kp10.create()
+    _wifi10 = _secrets.token_hex(12)
+    d.TYPED_KEEPS[:] = [{"title": "Wifi Example", "value": _wifi10, "what": "the wifi's password"}]
+    _orig = d.read_box_token
+    def _no_ssh(key, ip):
+        raise AssertionError("the token read over SSH although it was saved already")
+    try:
+        d.read_box_token = _no_ssh
+        with contextlib.redirect_stdout(io.StringIO()) as o10:
+            l0 = d.kp_now(_kp10, {"key": _tkey10}, token=_tok)   # before the stick is written: no server, no IP yet
+        l0 = plain(l0 or "")
+        check("before the stick: the token made for the server, the install's SSH key (named ~/…) and what was typed — saved at once",
+              _made10 and _kp10.get("SelfPrivacy API token (install of 2026-12-18 21:57)")[0] == _tok
+              and _kp10.get("SelfPrivacy SSH key (install of 2026-12-18 21:57)")[0] == "ssh-ed25519 MadeUpPublicHalfTen selfprivacy test"
+              and _kp10.get("Wifi Example")[0] == _wifi10 and d.TYPED_KEEPS == [], l0 + o10.getvalue())
+        check("…said in one line", l0 == "   ✓ saved in your KeePass database now: the server's API token, the install's SSH key, "
+                                         "what you typed (the wifi's password)", l0)
+        check("…once: nothing new, nothing said", d.kp_now(_kp10, {"key": _tkey10}, token=_tok) is None)
+        l1 = plain(d.kp_now(_kp10, dict(_ON, key=_tkey10)) or "")
+        check("the install names the onion address (step 10, before its waits): saved at once, said", l1 ==
+              "   ✓ saved in your KeePass database now: its onion address"
+              and _kp10.get("SelfPrivacy onion address (install of 2026-12-18 21:57)")[0] == _onion, l1)
+        o10 = io.StringIO()
+        with contextlib.redirect_stdout(o10):
+            d.app_end({}, interactive=True, kp=_kp10, made={**_ON, **_TS, "key": _tkey10})   # (on a terminal: nothing may be asked)
+    finally:
+        d.read_box_token = _orig
+        os.environ.pop("SP_KEEPASS_PASSWORD", None)
+        os.environ["HOME"] = _home
+    t10 = plain(o10.getvalue())
+    check("the end of a run no step of which passed: the database's part alone — everything saved, said; no app commands, no question",
+          "== Your KeePass database ==" in t10 and "A step did not pass — what this run made and what you typed was saved in it as soon as it was there" in t10
+          and "✓ The server's API token and its onion address and its SSH key (your way in as root) are saved in it." in t10
+          and "What you typed in this run (the wifi's password) is saved in it too" in t10
+          and "./selfprivacy app" not in t10 and "TOKEN=" not in t10 and "for verification" not in t10, t10)
+    check("…nothing saved twice (one entry each)", all(len([e for e in _kp10._paths if e.rsplit("/", 1)[-1] == t]) == 1 for t in (
+        "SelfPrivacy API token (install of 2026-12-18 21:57)", "SelfPrivacy onion address (install of 2026-12-18 21:57)",
+        "SelfPrivacy SSH key (install of 2026-12-18 21:57)", "Wifi Example")), _kp10._paths)
+    check("…no secret on the screen", _tok not in o10.getvalue() + l0 + l1 and _wifi10 not in o10.getvalue() + l0
+          and "MadeUpPublicHalfTen" not in o10.getvalue() + l0)
+    _kp11 = d.KeePass(os.path.join(_kdir, "selfprivacy_example_org_2026-12-18_other.kdbx"), server="example.org", stamp="2026-12-18_23-00-00")
+    o11 = io.StringIO()
+    with contextlib.redirect_stdout(o11):
+        d.app_end({}, interactive=True, kp=_kp11, made={})
+    check("a run that made and was typed nothing: nothing said (and the database not even opened)", o11.getvalue() == "" and _kp11._pw is None, o11.getvalue())
+else:
+    print("   (keepassxc-cli is not installed here: not tried)")
 shutil.rmtree(_kdir, ignore_errors=True)
 
 import shutil

@@ -8,7 +8,8 @@
 #   sp_onion_way [step]     the server's onion address: looked at on the server (Tor runs, the address is there, the onion's web server
 #                           answers for it), then through Tor from this computer (/api/version, and the API's token accepted and a
 #                           request without it refused: tools/verify_install_native_ethernet.py --transport onion). The address shows
-#                           only shortened (sp_onion_short); last comes "[dash-app] onion=<address> ip=<IP> key=<KEY>", which selfprivacy
+#                           only shortened (sp_onion_short); in full only in "[dash-app] onion=<address> ip=<IP> key=<KEY>" — said as soon as it is read on the
+#                           server (req 240: selfprivacy saves it in your KeePass database at once) —, which selfprivacy
 #                           takes out of the run's output and shows only with the app's commands at the end of the run — never
 #                           recorded (without selfprivacy, SP_APP_AT_END unset: the app's commands for the onion, here). 0 = it answers through Tor; 1 = it does not (the server's Tor or the onion is not right);
 #                           3 = not checked from here (no Tor on this computer, or this network keeps Tor out) — the address is still named;
@@ -205,6 +206,9 @@ sp_onion_way(){
   fi
   sp_detail "   the server's onion address: $(sp_onion_short "$o") (made on the server: the same after every restart; a new install makes a new one)"
   sp_detail "   on the server: Tor runs, and the onion's web server answers for that address"
+  # req 240: named for selfprivacy as soon as it is read — it saves it in your KeePass database at once (a run stopped during the
+  # waits below has it too); the app's commands with it still come at the end of the whole run (req 201)
+  [ "${SP_APP_AT_END:-}" != 1 ] || echo "[dash-app] onion=$o ip=$IP key=$k"
   # req 216: each wait counted down on its own line ("10.a Verify this device runs Tor 2:41:"), which stays as it is said here after it
   # (req 239: the countdown is sp_tor_here's — with how far its Tor is, {n}; restarted once, the line says "once more")
   sp_tor_here "${sa}Verify this device runs Tor {t}:{n}" "${sa}Verify this device runs Tor, once more {t}:{n}"; rc=$?
@@ -246,9 +250,7 @@ sp_onion_way(){
     printf '      %s✓%s Pass: %s reachable %s(according to the server'"'"'s own output)%s\n' "${C_OK-${G-}}" "${C_0-${X-}}" "$(sp_onion_short "$o")" "${C_WARN-${Y-}}" "${C_0-${X-}}"
     rc=3
   fi
-  if [ "${SP_APP_AT_END:-}" = 1 ]; then
-    echo "[dash-app] onion=$o ip=$IP key=$k"   # (run by selfprivacy: the app's commands come at the end of the whole run — req 201)
-  else
+  if [ "${SP_APP_AT_END:-}" != 1 ]; then   # (run by selfprivacy: named above; the app's commands come at the end of the whole run — req 201)
     tok=$(token_cmd "$k" "$IP")
     echo "   The second way in, Tor — save this onion address in KeePass: $o"
     echo "     ./selfprivacy app --domain $o --token $tok"

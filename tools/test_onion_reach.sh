@@ -148,8 +148,8 @@ check "…the address looked at on the server first: Tor runs, the onion's web s
 check "…waited for the new address to be published (it answered at the 3rd try)" "$(test "$(cat "$C/onion-tries")" -ge 3; echo $?)"
 check "…the API's token taken over Tor, and a request without it refused" "$(has "$o" "token accepted over Tor" && has "$o" "unauthenticated request rejected over Tor" && ! has "$o" "FAIL"; echo $?)" "$o"
 check "the address shows shortened in the run ($SHORT)" "$(has "$o" "the server's onion address: $SHORT"; echo $?)"
-last=$(grep -v '^rc=' <<< "$o" | tail -1)
-check "…in full only in the last line, the one selfprivacy takes for the app's commands" "$(test "$last" = "[dash-app] onion=$ONION ip=192.0.2.10 key=$T/key" && test "$(grep -cF "$ONION" <<< "$o")" = 1; echo $?)" "$last"
+al=$(grep -n '^\[dash-app\] ' <<< "$o" | cut -d: -f1); tl=$(grep -n 'Verify this device runs Tor:' <<< "$o" | cut -d: -f1)
+check "…in full only in the line selfprivacy takes (the app's commands at the end; req 240: said as soon as it is read on the server, before the waits — saved in KeePass at once)" "$(test "$(grep '^\[dash-app\] ' <<< "$o")" = "[dash-app] onion=$ONION ip=192.0.2.10 key=$T/key" && test -n "$al" && test -n "$tl" && test "$al" -lt "$tl" && test "$(grep -cF "$ONION" <<< "$o")" = 1; echo $?)" "$o"
 check "the token: never printed, on no command line here or on the server" "$(! has "$o" "$TOKEN" && ! grep -qF "$TOKEN" "$C/curl-argv" "$SRV/ssh-argv"; echo $?)"
 check "…it went to curl on its input, as a header" "$(grep -q -- '-K -' "$C/curl-argv"; echo $?)"
 
