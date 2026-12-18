@@ -861,7 +861,7 @@ def ts_authkey(v):
 
 def ts_apitoken(v):
     """(token, None) or (None, why): what was pasted, reduced to a Tailscale API access token (tskey-api-<id>-<secret>; req 202:
-    with it selfprivacy sets your tailnet up and makes the server's one-time auth key itself — tools/ts_api.py). Its shape only here:
+    with it selfprivacy sets your tailnet up and makes the server's key itself — tools/ts_api.py). Its shape only here:
     whether Tailscale takes it, the set-up that follows asks Tailscale. A refusal never repeats what was pasted."""
     v = (v or "").strip()
     if not v:
@@ -2722,31 +2722,51 @@ def tailscale_first(args, cat, run=None, out=None, argv=None):
     return True
 
 
-_TS_MINTED = []   # req 202: (token, key id) of each auth key this run made — withdrawn when the run ends (ts_drop_minted)
+_TS_MINTED = []   # req 202: (token, key id, kind) of each key this run made — withdrawn when the run ends (ts_drop_minted)
+_TS_TAKEN = set()  # req 235: the ids of the key-makers an installed server holds (ts_taken) — kept when the run ends
+
+
+def ts_taken():
+    """req 235: the installed server holds this run's key-maker (the installer put the stick's key on its disk, and the server
+    keeps it: with it the server joins the machines of services switched on later) — it is the server's now, not deleted when
+    the run ends, whatever the checks after the install find."""
+    _TS_TAKEN.update(kid for _, kid, kind in _TS_MINTED if kind == "client")
 
 
 def ts_drop_minted(run=None, out=None):
-    """req 202: the server's one-time auth keys this run made are withdrawn when it ends — used (Tailscale has revoked it
-    already) or not (a run that stopped before the server joined: a key left lying about is no key at all). Withdrawing a key
-    never takes a machine off the tailnet. Registered with atexit by tailscale_setup, so a stopped run withdraws them too."""
+    """req 202: the server's auth keys this run made are withdrawn when it ends — used or not (a run that stopped before the server
+    joined: a key left lying about is no key at all). req 235: so is a key-maker no server took; one a server holds is kept.
+    Withdrawing a key never takes a machine off the tailnet. Registered with atexit by tailscale_setup, so a stopped run withdraws
+    them too."""
     out = out or print
     while _TS_MINTED:
-        token, kid = _TS_MINTED.pop()
+        token, kid, kind = _TS_MINTED.pop()
+        if kind == "client" and kid in _TS_TAKEN:
+            out(f"{GREY}  the server's Tailscale key-maker: kept by the server ✓ (with it the server joins the machines of services "
+                f"you switch on later){OFF}")
+            continue
         rc = (run or (lambda argv, env: subprocess.run(argv, env=env, capture_output=True, text=True).returncode))(
             [sys.executable, os.path.join(ENGINE_ROOT, "tools/ts_api.py"), "drop", kid], dict(os.environ, TAILSCALE_API_TOKEN=token))
-        out(f"{GREY}  the server's Tailscale auth key: withdrawn ✓{OFF}" if rc == 0 else
-            f"{AMBER}  the server's Tailscale auth key could not be withdrawn — it runs out by itself within 6 hours "
-            f"(or withdraw it at https://console.tailscale.com/admin/settings/keys ){OFF}")
+        if kind == "client":
+            out(f"{GREY}  the server's Tailscale key-maker: deleted ✓ (no server took it){OFF}" if rc == 0 else
+                f"{AMBER}  the server's Tailscale key-maker could not be deleted — delete it at "
+                f"https://console.tailscale.com/admin/settings/keys ▸ OAuth clients ▸ \"selfprivacy server\"{OFF}")
+        else:
+            out(f"{GREY}  the server's Tailscale auth key: withdrawn ✓{OFF}" if rc == 0 else
+                f"{AMBER}  the server's Tailscale auth key could not be withdrawn — it runs out by itself within 6 hours "
+                f"(or withdraw it at https://console.tailscale.com/admin/settings/keys ){OFF}")
 
 
 def tailscale_setup(args, entry, env, fresh, run=None, mint=None, out=None, argv=None):
     """req 202: the Tailscale route with your API access token (asked hidden, or from KeePass: TAILSCALE_API_TOKEN). Before
     anything is written — the stick, the server — the entry's `api_setup` tool (tools/ts_api.py, see its head) sets your tailnet
-    up with it: MagicDNS and HTTPS certificates on, Funnel's line in the policy file, and (`fresh`: an install line) a machine
-    left from an earlier install deleted once you say yes. Then it makes the server's ONE-TIME auth key (pre-approved, valid
-    6 hours), which takes the token's place in the env: the step after the install hands the key to the server over SSH, as
-    ever; the token never leaves this computer, and the key is withdrawn when the run ends (ts_drop_minted). Returns that env,
-    or None after a printed reason (nothing written). `run(argv, env)` / `mint(argv, env)` stand in for the tool in the test."""
+    up with it: MagicDNS and HTTPS certificates on, Funnel in the policy file, and (`fresh`: an install line) a machine left from an
+    earlier install deleted once you say yes. Then the server's key, which takes the token's place in the env — on an install line
+    (req 235) its key-maker: an OAuth client that may only make keys for machines with the tag tag:selfprivacy; the stick carries
+    it, the server keeps it (a service the app switches on later gets its address by itself), and it is deleted when the run ends
+    only if no server took it (ts_taken). Else an auth key (pre-approved, valid 6 hours), which the step hands to the server over
+    SSH and which is withdrawn when the run ends (ts_drop_minted). The token never leaves this computer. Returns that env, or None
+    after a printed reason (nothing written). `run(argv, env)` / `mint(argv, env)` stand in for the tool in the test."""
     tool = entry.get("api_setup")
     if not tool:
         return env
@@ -2762,17 +2782,30 @@ def tailscale_setup(args, entry, env, fresh, run=None, mint=None, out=None, argv
         out(f"{GREY}  (set up first: {nothing_done(args)}){OFF}")
         out(f"  Once the ✗ above is done, run this same line again:\n    {PROG} {shlex.join(line)}")
         return None
-    r = (mint or (lambda a, e: subprocess.run(a, env=e, capture_output=True, text=True)))([sys.executable, path, "mint"], child)
-    key, why = ts_authkey((r.stdout or "").strip()) if r.returncode == 0 else (None, (r.stderr or "").strip() or "no key")
+    kind = "client" if fresh else "mint"   # (req 235: an install line's server keeps a key-maker)
+    r = (mint or (lambda a, e: subprocess.run(a, env=e, capture_output=True, text=True)))([sys.executable, path, kind], child)
+    got = (r.stdout or "").strip()
+    if r.returncode != 0:
+        key, why = None, (r.stderr or "").strip() or "no key"
+    elif fresh:
+        key, why = (got, None) if re.fullmatch(r"tskey-client-[A-Za-z0-9]+-[A-Za-z0-9]+", got) else (None, "no key-maker in the tool's answer")
+    else:
+        key, why = ts_authkey(got)
     if not key:
-        out(f"{RED}tailscale{OFF}  the server's auth key could not be made through the API ({why}) — nothing written; run the same line again")
+        out(f"{RED}tailscale{OFF}  the server's {'key-maker' if fresh else 'auth key'} could not be made through the API ({why}) — "
+            f"nothing written; run the same line again")
         return None
     if not _TS_MINTED:
         import atexit
         atexit.register(ts_drop_minted)
-    _TS_MINTED.append((token, key.split("-")[2]))
-    out(f"     the server's Tailscale auth key: made just now through the API — pre-approved, for the server and its web addresses' "
-        f"machines (req 234), valid 6 hours, withdrawn when this run ends")
+    _TS_MINTED.append((token, key.split("-")[2], "client" if fresh else "auth"))
+    if fresh:
+        out(f"     the server's Tailscale key-maker: made just now through the API — an OAuth client that can only make keys for "
+            f"machines with the tag tag:selfprivacy; the server keeps it, so a service you switch on later in the app gets its web "
+            f"address by itself (req 235). Deleted when this run ends if no server took it")
+    else:
+        out(f"     the server's Tailscale auth key: made just now through the API — pre-approved, for the server and its web addresses' "
+            f"machines (req 234), valid 6 hours, withdrawn when this run ends")
     return [kv for kv in env if kv.split("=", 1)[0] not in ("TAILSCALE_API_TOKEN", "TAILSCALE_AUTHKEY")] + [f"TAILSCALE_AUTHKEY={key}"]
 
 
@@ -4900,7 +4933,7 @@ def _cmd_run(args):
         # stick's block; the installer puts them on the server's disk and wipes them off the stick): the install's chain gets them.
         # … all but a secret its catalog item marks `"stick": false` — your own API tokens (Tailscale's, Cloudflare's): they can do
         # what your account can, and stay in this run's memory. What selfprivacy made with them rides on the stick (`api_makes`: the
-        # Cloudflare tunnel's token, req 206; the server's one-time Tailscale key, which the server joins with at its first start).
+        # Cloudflare tunnel's token, req 206; the server's Tailscale key-maker, which the server joins with at its first start: req 235).
         _asked = {a["env"] for a in _then["entry"].get("asks") or []}
         _stick = {a["env"] for a in _then["entry"].get("asks") or [] if a.get("stick", True)}
         _stick |= {m["env"] for m in _then["entry"].get("api_makes") or [] if m.get("stick")}
@@ -4982,6 +5015,8 @@ def _cmd_run(args):
                          reach=None if _then else args.reach, reach_name=None if _then else args.name,
                          cmd_full=_prep["cmd_full"] if _prep else None,
                          vpn=getattr(args, "vpn", None), finish=not _then) for e in entries]
+    if (((results[0] if results else None) or {}).get("found") or {}).get("IP"):
+        ts_taken()   # req 235: the chain found the installed server — the stick's key-maker is on its disk, the server's now
     if _then:   # req 192: the route, on the server the chain found by this install's key (its final address)
         _r0 = results[0] if results else None
         _rid, _ip = _then["entry"]["id"], ((_r0 or {}).get("found") or {}).get("IP")

@@ -590,23 +590,26 @@ case "$METHOD" in
       msg "  Install it again from a stick made now — the same line: that image has the service, and it starts with the server."
       exit 1
     fi
-    # req 193: on a USB-stick install the stick carried the server's one-time key (SP_TS_ON_STICK=1, selfprivacy): the server joined your
+    # req 193: on a USB-stick install the stick carried the server's key (req 235: a key-maker it keeps; SP_TS_ON_STICK=1): the server joined your
     # tailnet by itself at its first start and switched Funnel on (the backend's selfprivacy-tailscale-join) — this step only looks.
     # It waits for that service to be done, and shows what it did (/var/lib/selfprivacy/tailscale-join: never a secret).
     # req 234: the live installer joined already (the server is that machine) — the service then joins the machines of the
     # server's web addresses with the key, and switches Funnel on for each. (The service stays "active" once done
     # (RemainAfterExit): its SubState tells running from done.)
     if [ "${SP_TS_ON_STICK:-}" = 1 ]; then
-      msg "the server joins your tailnet by itself, with the one-time key the stick carried — looking at it …"
+      msg "the server joins your tailnet by itself, with the key the stick carried — looking at it …"
       _jr=""
       for _ in $(seq 1 "${SP_TS_JOIN_WAIT:-180}"); do   # (5 s each: 15 minutes)
         _jr=$(box "cat /var/lib/selfprivacy/tailscale-join 2>/dev/null; echo sub=\$(systemctl show -p SubState --value selfprivacy-tailscale-join 2>/dev/null); test -e /etc/selfprivacy/tailscale-authkey && echo key=on-disk || echo key=gone" 2>/dev/null)
         case "$_jr" in ""|*state=joining*|*sub=running*|*sub=start*) sleep 5 ;; *) break ;; esac   # (nothing: SSH did not answer)
       done
       _jst=$(sed -n 's/^state=//p' <<< "$_jr" | head -1); _jwhy=$(sed -n 's/^why=//p' <<< "$_jr" | head -1)
-      grep -qx 'key=gone' <<< "$_jr" || { msg "${R}the stick's Tailscale key is still on the server's disk (/etc/selfprivacy/tailscale-authkey)${X}"; fail_later "the server did not use the stick's key"; }
+      # (req 235: a key-maker stays on the server's disk on purpose — the server says key=client; any other key must be gone)
+      grep -qx 'key=gone' <<< "$_jr" || grep -qx 'key=client' <<< "$_jr" || { msg "${R}the stick's Tailscale key is still on the server's disk (/etc/selfprivacy/tailscale-authkey)${X}"; fail_later "the server did not use the stick's key"; }
       case "$_jst" in
-        joined) msg "${G}✓ the server joined your tailnet by itself with the stick's key (the key is deleted on the server)${X}"
+        joined) if grep -qx 'key=client' <<< "$_jr"; then
+                  msg "${G}✓ the server joined your tailnet by itself with the stick's key-maker — it keeps it: a service you switch on later in the app gets its web address by itself${X}"
+                else msg "${G}✓ the server joined your tailnet by itself with the stick's key (the key is deleted on the server)${X}"; fi
                 _jname=$(sed -n 's/^name=//p' <<< "$_jr" | head -1); [ -n "$_jname" ] && detail "${GR}   its name there: ${X}${B}$_jname${X}"
                 _jm=$(sed -n 's/^machines=//p' <<< "$_jr" | head -1); [ -n "$_jm" ] && detail "${GR}   its web addresses' machines: ${X}${B}$_jm${X}" ;;
         needs-approval) msg "${Y}the server joined your tailnet, and waits for your approval${X}" ;;

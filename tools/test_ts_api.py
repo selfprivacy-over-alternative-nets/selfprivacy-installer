@@ -4,7 +4,10 @@ its settings, MagicDNS, a policy file with comments, machines, keys) answers eve
 Shown: what a fresh tailnet lacks is set right (MagicDNS, HTTPS, Funnel's line — your own lines and comments kept, the change
 made only if the file is still the one read); a machine left from an earlier install is deleted only after a yes; a refused,
 powerless or nearly run-out token changes nothing; a policy that gives Funnel to some only is not widened; the one-time key is
-what selfprivacy needs; nothing printed holds the token, a key or the tailnet's name.
+what selfprivacy needs; nothing printed holds the token, a key or the tailnet's name. req 235: before a fresh install the server's
+tag (tag:selfprivacy, owned by the admins) and Funnel for it go into the policy — no line of yours widened —, the server's
+key-maker (an OAuth client for that tag only) is made, machines with the tag and key-makers of an earlier install are offered
+for deletion; selfprivacy deletes a key-maker no server took when its run ends, and keeps one the server holds.
 
     python3 tools/test_ts_api.py"""
 import contextlib, copy, datetime, http.server, io, json, os, socket, sys, threading
@@ -14,6 +17,7 @@ import ts_api as T
 TOKEN = "tskey-" + "api-" + "kTESTapi1CNTRL-" + "Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2"        # made up; in halves, so the scan stays quiet
 NOADMIN = "tskey-" + "api-" + "kTESTapi2CNTRL-" + "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8"
 MINTED = "tskey-" + "auth-" + "kTESTmint1CNTRL-" + "Qq1Ww2Ee3Rr4Tt5Yy6Uu7Ii8"
+MAKER = "tskey-" + "client-" + "kTESTclient1CNTRL-" + "Mm1Nn2Bb3Vv4Cc5Xx6Zz7Ll8"
 TAILNET = "tail-test" + "0.ts.net"
 POLICY = """// Example/default ACLs for unrestricted connections.
 {
@@ -119,8 +123,18 @@ class H(http.server.BaseHTTPRequestHandler):
             if kid in ("kTESTapi1CNTRL", "kTESTapi2CNTRL"):
                 return self._send(200, {"id": kid, "keyType": "api", "expires": S["expires"] or "2026-12-10T21:00:00Z"})
             return self._send(404, {"message": "not found"})
+        if p == "/tailnet/-/keys?all=true" and method == "GET":
+            return self._send(200, {"keys": [dict({"id": k, "created": "2026-12-01T10:00:00Z"}, **{x: v[x] for x in ("keyType", "description") if x in v})
+                                             for k, v in S["keys"].items()]})
         if p == "/tailnet/-/keys" and method == "POST":
-            S["keys"]["kTESTmint1CNTRL"] = json.loads(body)
+            b = json.loads(body)
+            if b.get("keyType") == "client":
+                owned, _ = T.tag_state(json.loads(T.hujson_to_json(S["policy"])))
+                if not all(t == T.TAG and owned for t in b.get("tags") or []):   # (the real API: a tag must be in tagOwners)
+                    return self._send(400, {"message": "requested tags are invalid or not permitted"})
+                S["keys"]["kTESTclient1CNTRL"] = b
+                return self._send(200, {"id": "kTESTclient1CNTRL", "key": MAKER, "keyType": "client"})
+            S["keys"]["kTESTmint1CNTRL"] = b
             return self._send(200, {"id": "kTESTmint1CNTRL", "key": MINTED, "expires": "2026-12-10T03:00:00Z"})
         if p.startswith("/tailnet/-/keys/") and method == "DELETE":
             kid = p.rsplit("/", 1)[1]
@@ -178,11 +192,27 @@ check("funnel_state: on for autogroup:member or *, narrow for a group only, off 
       [T.funnel_state(p) for p in ({"nodeAttrs": [{"target": ["*"], "attr": ["funnel"]}]}, {"nodeAttrs": [{"target": ["group:x"], "attr": ["funnel"]}]}, {})]
       == ["on", "narrow", "off"])
 
+new_t = T.add_tag(POLICY)
+tj = json.loads(T.hujson_to_json(new_t or "{}"))
+check("req 235: the server's tag owned by the admins, Funnel's line for it — each first, of its own; your lines and comments kept",
+      new_t is not None and tj.get("tagOwners") == {T.TAG: ["autogroup:admin"]} and tj.get("nodeAttrs") == [T.TAG_FUNNEL_LINE]
+      and all(l in new_t for l in POLICY.splitlines()) and T.tag_state(tj) == (True, True) and T.funnel_state(tj) != "on", new_t)
+check("… a second time nothing changes", T.add_tag(new_t) == new_t)
+yours = '{\n\t"tagOwners": {"tag:web": ["alice@example.com"]},\n\t// mine\n\t"nodeAttrs": [{"target": ["group:x"], "attr": ["funnel"]}],\n}'
+yj = json.loads(T.hujson_to_json(T.add_tag(yours) or "{}"))
+check("… a tagOwners and a narrow Funnel line of yours: ours put first beside them, yours unchanged (nothing widened)",
+      yj.get("tagOwners") == {T.TAG: ["autogroup:admin"], "tag:web": ["alice@example.com"]}
+      and yj.get("nodeAttrs") == [T.TAG_FUNNEL_LINE, {"target": ["group:x"], "attr": ["funnel"]}] and "// mine" in (T.add_tag(yours) or ""), yj)
+check("… the tag yours already (other owners): its owners left as they are, only Funnel's line added",
+      json.loads(T.hujson_to_json(T.add_tag('{"tagOwners": {"tag:selfprivacy": ["group:ops"]}}') or "{}")).get("tagOwners") == {T.TAG: ["group:ops"]})
+check("… what cannot be read: left alone (None)", T.add_tag("{ not json") is None and T.add_tag('{"tagOwners": []}') is None)
+
 print("== 2. a fresh tailnet, a machine left from an earlier install, and you say yes")
 fresh_tailnet()
 fs, v, out, asked = run_setup(answer=True)
-check("MagicDNS, HTTPS certificates and Funnel set right; the old machine deleted; exit 0", v == 0 and S["magicdns"] and S["https"]
-      and T.funnel_state(json.loads(T.hujson_to_json(S["policy"]))) == "on" and [d["hostname"] for d in S["devices"]] == ["laptop"], out)
+check("MagicDNS, HTTPS certificates and the server's tag with Funnel set right; the old machine deleted; exit 0", v == 0 and S["magicdns"]
+      and S["https"] and T.tag_state(json.loads(T.hujson_to_json(S["policy"]))) == (True, True) and [d["hostname"] for d in S["devices"]] == ["laptop"], out)
+check("… your machines' own Funnel line not added (the server's machines have the tag: req 235)", T.funnel_state(json.loads(T.hujson_to_json(S["policy"]))) != "on")
 check("… each said as set just now", sum(x["level"] == "set" for x in fs) == 4 and "4 things set right just now" in out, levels(fs))
 check("… your policy file's own lines and comments kept", all(l in S["policy"] for l in POLICY.splitlines()))
 acl_post = next(x for x in LOG if x["m"] == "POST" and x["p"].endswith("/acl"))
@@ -201,6 +231,20 @@ check("selfprivacy, auth and cloud-1 deleted; the laptop, authelia and api2 kept
       and sorted(d["hostname"] for d in S["devices"]) == ["api2", "authelia", "laptop"], [d["hostname"] for d in S["devices"]])
 check("… the question named them, and why (the new ones would get other names)", len(asked) == 1 and "auth (offline" in out
       and "cloud-1 (offline" in out and "other names" in out, out)
+
+print("== 2c. req 235: machines with the server's tag (git, synapse) and the key-maker of an earlier install are offered too")
+fresh_tailnet()
+S["devices"] += [{"nodeId": "nGITCNTRL", "name": f"git.{TAILNET}", "hostname": "git", "connectedToControl": False, "lastSeen": "2026-12-01T10:00:00Z",
+                  "tags": [T.TAG]},
+                 {"nodeId": "nGITLABCNTRL", "name": f"gitlab.{TAILNET}", "hostname": "gitlab", "connectedToControl": True, "tags": ["tag:work"]}]
+S["keys"]["kOLDclientCNTRL"] = {"keyType": "client", "description": "selfprivacy server"}
+S["keys"]["kYOURSclientCNTRL"] = {"keyType": "client", "description": "my ci"}
+fs, v, out, asked = run_setup(answer=True)
+check("the tagged git and the old selfprivacy deleted, the old key-maker deleted; the laptop, your gitlab and your own OAuth client kept",
+      v == 0 and sorted(d["hostname"] for d in S["devices"]) == ["gitlab", "laptop"] and "kOLDclientCNTRL" not in S["keys"]
+      and "kYOURSclientCNTRL" in S["keys"], f"{[d['hostname'] for d in S['devices']]} {list(S['keys'])}")
+check("… one question, naming the machines and the key-maker (when it was made)", len(asked) == 1 and "the machines and the key-maker" in asked[0]
+      and "git (offline" in out and "made 2026-12-01" in out, out)
 
 print("== 3. … and you say no")
 fresh_tailnet()
@@ -223,10 +267,15 @@ fs, v, out, _ = run_setup(answer=True)
 check("a good token: its end is said (UTC), and that it stays on this computer", "valid until 2026-12-10 21:00 UTC" in out and "stays on this computer" in out, out)
 
 print("== 5. a policy that gives Funnel to some only, a policy saved meanwhile, MagicDNS refused")
+fresh_tailnet(policy='{"nodeAttrs": [{"target": ["group:admins"], "attr": ["funnel"]}], "acls": []}', devices=[], https=True, magicdns=True)
+fs, v, out, _ = run_setup(fresh=False, answer=True)
+check("on an installed server, Funnel for a group only: not widened, said what to add; exit 1", v == 1 and "only to some machines" in out
+      and "group:admins" in S["policy"] and not any(x["p"].endswith("/acl") and x["m"] == "POST" for x in LOG), out)
 fresh_tailnet(policy='{"nodeAttrs": [{"target": ["group:admins"], "attr": ["funnel"]}], "acls": []}', devices=[])
 fs, v, out, _ = run_setup(answer=True)
-check("Funnel for a group only: not widened, said what to add; exit 1", v == 1 and "only to some machines" in out and "group:admins" in S["policy"]
-      and not any(x["p"].endswith("/acl") and x["m"] == "POST" for x in LOG), out)
+pj = json.loads(T.hujson_to_json(S["policy"]))
+check("req 235: before a fresh install, the same policy: the server's tag and its own Funnel line added, the group's line as it was; exit 0",
+      v == 0 and T.tag_state(pj) == (True, True) and {"target": ["group:admins"], "attr": ["funnel"]} in pj["nodeAttrs"] and T.funnel_state(pj) == "narrow", out)
 fresh_tailnet(acl_status=412, devices=[])
 fs, v, out, _ = run_setup(answer=True)
 check("the policy file saved by someone else meanwhile (412): nothing changed there, run again", v == 1 and "changed while it was being read" in out and S["policy"] == POLICY, out)
@@ -235,7 +284,7 @@ fs, v, out, _ = run_setup(answer=True)
 check("MagicDNS refused by Tailscale: said with Tailscale's words and the page; exit 1", v == 1 and "MagicDNS could not be switched on (HTTP 400: no nameservers)" in out and "admin/dns" in out, out)
 
 print("== 6. all set already; and not a fresh install")
-fresh_tailnet(https=True, magicdns=True, policy=T.add_funnel(POLICY), devices=[])
+fresh_tailnet(https=True, magicdns=True, policy=T.add_tag(POLICY), devices=[])
 fs, v, out, asked = run_setup(answer=True)
 check("everything right already: exit 0, nothing written, nothing asked", v == 0 and writes() == [] and asked == [] and "ready for the server." in out, out)
 fresh_tailnet(https=True, magicdns=True, policy=T.add_funnel(POLICY))
@@ -256,6 +305,16 @@ check("drop withdraws it; a key Tailscale no longer knows counts as gone", T.dro
       and "kTESTmint1CNTRL" not in S["keys"] and T.drop(TOKEN, "kTESTmint1CNTRL") == (True, None))
 check("drop refuses what is no key id (no path tricks)", T.drop(TOKEN, "../acl")[0] is False)
 
+fresh_tailnet(policy=T.add_tag(POLICY))
+secret, why = T.client(TOKEN)
+body = S["keys"].get("kTESTclient1CNTRL") or {}
+check("req 235: the key-maker — an OAuth client that may only make auth keys, only for machines with the server's tag",
+      secret == MAKER and why is None and body == {"keyType": "client", "description": "selfprivacy server", "scopes": ["auth_keys"], "tags": [T.TAG]}, body)
+check("… its id is what drop takes (nothing secret), and drop deletes it", T.client_id(secret) == "kTESTclient1CNTRL" and T.client_id(MINTED) is None
+      and T.drop(TOKEN, "kTESTclient1CNTRL") == (True, None) and "kTESTclient1CNTRL" not in S["keys"])
+fresh_tailnet()
+check("… with the tag not in the policy, Tailscale makes none: said", T.client(TOKEN)[0] is None and "not permitted" in (T.client(TOKEN)[1] or ""))
+
 print("== 8. the command: the token only in the environment; what it prints")
 fresh_tailnet()
 os.environ["TAILSCALE_API_TOKEN"] = TOKEN
@@ -263,6 +322,11 @@ o, e = io.StringIO(), io.StringIO()
 with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
     rc = T.main(["mint"])
 check("mint prints the key and only the key on stdout", rc == 0 and o.getvalue() == MINTED + "\n" and e.getvalue() == "")
+fresh_tailnet(policy=T.add_tag(POLICY))
+o, e = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+    rc = T.main(["client"])
+check("client prints the key-maker and only it on stdout", rc == 0 and o.getvalue() == MAKER + "\n" and e.getvalue() == "")
 o = io.StringIO()
 with contextlib.redirect_stdout(o):
     rc = T.main(["look", "--json"])
@@ -297,13 +361,30 @@ os.environ.pop("TAILSCALE_API_TOKEN", None); os.environ["SP_TS_DELETE_OLD"] = "y
 entry = d.entry_by_id(d.load_catalog(), "reach.tailscale")
 said = []
 env = d.tailscale_setup(types.SimpleNamespace(to_usb="/dev/sdz"), entry, ["KEY=/k", f"TAILSCALE_API_TOKEN={TOKEN}"], fresh=True, out=said.append)
-check("set up for real through the stand-in: MagicDNS, HTTPS, Funnel, the old machine gone (the answer from SP_TS_DELETE_OLD)",
-      env is not None and S["magicdns"] and S["https"] and T.funnel_state(json.loads(T.hujson_to_json(S["policy"]))) == "on" and len(S["devices"]) == 1, str(env))
-check("…the server's key made and put in the token's place", env == ["KEY=/k", f"TAILSCALE_AUTHKEY={MINTED}"] and "kTESTmint1CNTRL" in S["keys"], str(env))
+check("set up for real through the stand-in: MagicDNS, HTTPS, the server's tag with Funnel, the old machine gone (the answer from SP_TS_DELETE_OLD)",
+      env is not None and S["magicdns"] and S["https"] and T.tag_state(json.loads(T.hujson_to_json(S["policy"]))) == (True, True)
+      and len(S["devices"]) == 1, str(env))
+check("…req 235: an install line's server gets its key-maker, in the token's place", env == ["KEY=/k", f"TAILSCALE_AUTHKEY={MAKER}"]
+      and "kTESTclient1CNTRL" in S["keys"] and any("key-maker" in x for x in said), str(env))
 check("…the token went to the tool in its environment only — never on its command line, never into this test's own environment",
       "TAILSCALE_API_TOKEN" not in os.environ and all(TOKEN not in x["p"] for x in LOG))
 d.ts_drop_minted(out=said.append)
-check("when the run ends, the key is withdrawn at Tailscale", "kTESTmint1CNTRL" not in S["keys"] and any("withdrawn" in x for x in said), str(said))
+check("a run that ends before a server took the key-maker: deleted at Tailscale", "kTESTclient1CNTRL" not in S["keys"]
+      and any("deleted" in x and "no server took it" in x for x in said), str(said))
+fresh_tailnet(expires=_TOMORROW)
+said = []
+env = d.tailscale_setup(types.SimpleNamespace(to_usb="/dev/sdz"), entry, [f"TAILSCALE_API_TOKEN={TOKEN}"], fresh=True, out=said.append)
+d.ts_taken()   # (cmd_run: the chain found the installed server)
+d.ts_drop_minted(out=said.append)
+check("…one the installed server holds: kept when the run ends, and said", "kTESTclient1CNTRL" in S["keys"] and any("kept by the server" in x for x in said), str(said))
+fresh_tailnet(expires=_TOMORROW, https=True, magicdns=True, policy=T.add_funnel(POLICY))
+said = []
+env = d.tailscale_setup(types.SimpleNamespace(), entry, [f"TAILSCALE_API_TOKEN={TOKEN}"], fresh=False, out=said.append)
+d.ts_taken()
+d.ts_drop_minted(out=said.append)
+check("the step on an installed server (not an install line): an auth key, as before — withdrawn when the run ends",
+      env == [f"TAILSCALE_AUTHKEY={MINTED}"] and "kTESTmint1CNTRL" not in S["keys"] and any("withdrawn" in x for x in said), f"{env} {said}")
+os.environ["SP_TS_DELETE_OLD"] = "yes"
 fresh_tailnet(expires=_TOMORROW)
 os.environ["SP_TS_DELETE_OLD"] = "no"
 said = []

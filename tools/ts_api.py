@@ -9,21 +9,25 @@ that token hidden (or reads it from your KeePass database) and this tool does th
   look   reads: the token (accepted? allowed to change the tailnet's settings? until when?), MagicDNS, HTTPS certificates,
          Funnel in the policy file, and the machines named like the server
   setup  the look, then sets right what is not: MagicDNS on · HTTPS certificates on (your machine names go into the public
-         certificate log, as every HTTPS certificate's do) · the policy file's line that lets your machines use Funnel (what
-         the admin console's "Add Funnel to policy" adds; your own lines and comments are kept, and the change is made only
-         if the file is still the one read) · and, before a fresh install, machines left from an earlier install deleted —
-         only once you say yes (else Tailscale would name the new ones selfprivacy-1, auth-1 …: the server's name and those of
-         its web addresses' machines, req 234)
-  mint   the server's auth key (pre-approved, valid KEY_HOURS hours; reusable: the server joins with it, then a machine for each
-         of its web addresses — api, auth, cloud …, req 234), printed on stdout for selfprivacy, which hands it to the server
-         (the stick, or SSH) — the token itself never leaves this computer
-  drop   withdraws an auth key by its id (selfprivacy, at the end of the run: a key left unused is no key at all)
+         certificate log, as every HTTPS certificate's do) · the policy file's lines (your own lines and comments are kept, and
+         the change is made only if the file is still the one read): before a fresh install (req 235) the server's tag
+         tag:selfprivacy, owned by the tailnet's admins, and Funnel for the machines with that tag; on an installed server the
+         line that lets your machines use Funnel (what the admin console's "Add Funnel to policy" adds) · and, before a fresh
+         install, machines left from an earlier one (named like the server or its web addresses, or with its tag) and its
+         key-makers deleted — only once you say yes (else Tailscale would name the new ones selfprivacy-1, auth-1 …: req 234)
+  client the server's key-maker (req 235): an OAuth client that can do one thing — make keys for machines with the tag
+         tag:selfprivacy. The stick carries it to the server, which keeps it: with it the live installer joins the server, and
+         the server a machine for each of its web addresses — also for a service the app switches on later (Git, Matrix …),
+         with nothing to do on this computer. Printed on stdout for selfprivacy; the token itself never leaves this computer
+  mint   an auth key (pre-approved, valid KEY_HOURS hours, reusable): for a server joined over SSH (not from a stick)
+  drop   withdraws an auth key or a key-maker by its id (selfprivacy, at the end of the run: what no server took is no key at all)
 
 The token comes in the environment (TAILSCALE_API_TOKEN), never on a command line. Nothing printed holds the token, a key,
 the tailnet's name or a machine's address: a machine is named by its first label (selfprivacy, selfprivacy-1).
 
   TAILSCALE_API_TOKEN=… python3 tools/ts_api.py look [--fresh] [--json]
   TAILSCALE_API_TOKEN=… python3 tools/ts_api.py setup [--fresh]
+  TAILSCALE_API_TOKEN=… python3 tools/ts_api.py client
   TAILSCALE_API_TOKEN=… python3 tools/ts_api.py mint
   TAILSCALE_API_TOKEN=… python3 tools/ts_api.py drop <key id>
   python3 tools/ts_api.py link [--how]          where to make the token (req 233: selfprivacy prints it above its question)
@@ -50,6 +54,15 @@ ACLS_PAGE = "https://console.tailscale.com/admin/acls"
 USERS_PAGE = "https://console.tailscale.com/admin/users"
 FUNNEL_LINE = {"target": ["autogroup:member"], "attr": ["funnel"]}   # what "Add Funnel to policy" adds (kb/1223)
 FUNNEL_NOTE = "// SelfPrivacy (req 202): your machines may use Funnel - the line the admin console's \"Add Funnel to policy\" adds"
+# req 235: the server's machines (from a stick) have the tag TAG — made with the server's key-maker, an OAuth client that may only
+# make keys for that tag. A tag is owned by whom tagOwners names (the tailnet's admins here); Funnel's line for it is ours alone,
+# so no line of yours is ever widened for it.
+TAG = "tag:selfprivacy"
+TAG_OWNERS = ["autogroup:admin"]
+TAG_NOTE = "// SelfPrivacy (req 235): the server's machines have this tag - owned by the tailnet's admins"
+TAG_FUNNEL_LINE = {"target": [TAG], "attr": ["funnel"]}
+TAG_FUNNEL_NOTE = "// SelfPrivacy (req 235): the server's machines (tag:selfprivacy) may use Funnel"
+CLIENT_DESC = "selfprivacy server"         # the key-maker's description at Tailscale: how a later fresh install knows it
 TOKEN_RE = re.compile(r"tskey-api-([A-Za-z0-9]+)-[A-Za-z0-9]+")
 
 
@@ -100,6 +113,12 @@ def token_id(token):
 def key_id(key):
     """The id of an auth key (tskey-auth-<id>-<secret>): what `drop` takes, and nothing secret."""
     m = re.fullmatch(r"tskey-auth-([A-Za-z0-9]+)-[A-Za-z0-9]+", key or "")
+    return m.group(1) if m else None
+
+
+def client_id(maker):
+    """The id of a key-maker, an OAuth client (what Tailscale hands out once, tskey-client-<id>-<…>): what `drop` takes, nothing secret."""
+    m = re.fullmatch(r"tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9]+", maker or "")
     return m.group(1) if m else None
 
 
@@ -154,15 +173,19 @@ def funnel_state(policy):
     return "narrow" if lines else "off"
 
 
-def add_funnel(text):
-    """The policy text with Funnel's line added — first in nodeAttrs, or a nodeAttrs of its own first in the file — or None
-    when that cannot be done safely (the text is no policy we can read, or the result would differ in more than that line)."""
+def _first_in(text, key, entry, note):
+    """The policy text with `entry` first in the top-level `key` — a list (entry: a value) or an object (entry: (name, value)) —,
+    or that key of its own first in the file; None when that cannot be done safely (the text is no policy we can read, or the
+    result would differ in more than that entry)."""
     try:
         before = json.loads(hujson_to_json(text))
     except ValueError:
         return None
     if not isinstance(before, dict):
         return None
+    is_obj = isinstance(entry, tuple)
+    opener = "{" if is_obj else "["
+    item = f"{json.dumps(entry[0])}: {json.dumps(entry[1])}" if is_obj else json.dumps(entry)
     ps = [p for p in _pieces(text) if p[0] not in ("ws", "comment")]
     depth, top, at, new = 0, None, None, None
     for k, (kind, a, b) in enumerate(ps):
@@ -173,23 +196,55 @@ def add_funnel(text):
             depth += 1
         elif ch is not None and ch in "]}":
             depth -= 1
-        elif kind == "str" and depth == 1 and text[a:b] == '"nodeAttrs"' and k + 1 < len(ps) and text[ps[k + 1][1]] == ":":   # (the KEY)
-            if k + 2 < len(ps) and ps[k + 2][0] == "char" and text[ps[k + 2][1]] == "[":
+        elif kind == "str" and depth == 1 and text[a:b] == json.dumps(key) and k + 1 < len(ps) and text[ps[k + 1][1]] == ":":   # (the KEY)
+            if k + 2 < len(ps) and ps[k + 2][0] == "char" and text[ps[k + 2][1]] == opener:
                 at = ps[k + 2][2]
             break
-    line = json.dumps(FUNNEL_LINE)
     if at is not None:
-        new = text[:at] + f"\n\t\t{FUNNEL_NOTE}\n\t\t{line}," + text[at:]
-    elif top is not None and "nodeAttrs" not in before:
-        new = text[:top] + f"\n\t{FUNNEL_NOTE}\n\t\"nodeAttrs\": [{line}]," + text[top:]
+        new = text[:at] + f"\n\t\t{note}\n\t\t{item}," + text[at:]
+    elif top is not None and key not in before:
+        new = text[:top] + f"\n\t{note}\n\t{json.dumps(key)}: {opener}{item}{'}' if is_obj else ']'}," + text[top:]
     if new is None:
         return None
-    want = dict(before, nodeAttrs=[dict(FUNNEL_LINE)] + list(before.get("nodeAttrs") or []))
+    if is_obj:
+        want = dict(before, **{key: dict({entry[0]: entry[1]}, **(before.get(key) or {}))})
+    else:
+        want = dict(before, **{key: [entry] + list(before.get(key) or [])})
     try:
         got = json.loads(hujson_to_json(new))
     except ValueError:
         return None
     return new if got == want else None
+
+
+def add_funnel(text):
+    """The policy text with Funnel's line for your machines added — first in nodeAttrs, or a nodeAttrs of its own first in the
+    file — or None when that cannot be done safely."""
+    return _first_in(text, "nodeAttrs", dict(FUNNEL_LINE), FUNNEL_NOTE)
+
+
+def tag_state(policy):
+    """req 235: (owned, funnel) — is TAG in tagOwners (any owners: yours stay), and does a nodeAttrs line give it Funnel (one
+    that names it, or *)?"""
+    owned = TAG in (policy.get("tagOwners") or {})
+    funnel = any(TAG in (x.get("target") or []) or "*" in (x.get("target") or [])
+                 for x in (policy.get("nodeAttrs") or []) if isinstance(x, dict) and "funnel" in (x.get("attr") or []))
+    return owned, funnel
+
+
+def add_tag(text):
+    """req 235: the policy text with what the server's tag needs and is not there yet — TAG in tagOwners (the tailnet's admins),
+    Funnel's line for TAG — or None when that cannot be done safely. Your own lines are never changed."""
+    try:
+        owned, funnel = tag_state(json.loads(hujson_to_json(text)))
+    except ValueError:
+        return None
+    new = text
+    if not funnel:
+        new = _first_in(new, "nodeAttrs", dict(TAG_FUNNEL_LINE), TAG_FUNNEL_NOTE)
+    if new is not None and not owned:
+        new = _first_in(new, "tagOwners", (TAG, list(TAG_OWNERS)), TAG_NOTE)
+    return new
 
 
 # ── the look ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -199,8 +254,9 @@ def _label(dev):
 
 def look(token, machine=MACHINE):
     """What the API says of the tailnet the token is for. {"token": "ok" | "refused" | "not-admin" | "error", …}; with "ok":
-    https, magicdns (True/False/None = could not read), funnel ('on'/'narrow'/'off'/None), policy + etag (the text read),
-    expires (ISO time or None), machines [{name, id, online, last}] named like the server."""
+    https, magicdns (True/False/None = could not read), funnel ('on'/'narrow'/'off'/None), tag ((owned, funnel) or None: req
+    235), policy + etag (the text read), expires (ISO time or None), machines [{name, id, online, last, tagged}] named like the
+    server or with its tag, clients [{id, created}]: key-makers of earlier installs (None = could not be listed)."""
     f = {"token": None}
     st, text, _ = call(token, "GET", "/tailnet/-/settings")
     if st == 401:
@@ -219,11 +275,12 @@ def look(token, machine=MACHINE):
     st, text, _ = call(token, "GET", "/tailnet/-/dns/preferences")
     f["magicdns"] = (_json(text) or {}).get("magicDNS") if st == 200 else None
     st, text, hd = call(token, "GET", "/tailnet/-/acl", accept="application/hujson")
-    f["policy"], f["etag"], f["funnel"] = None, None, None
+    f["policy"], f["etag"], f["funnel"], f["tag"] = None, None, None, None
     if st == 200:
         f["policy"], f["etag"] = text, hd.get("etag")
         try:
-            f["funnel"] = funnel_state(json.loads(hujson_to_json(text)))
+            pol = json.loads(hujson_to_json(text))
+            f["funnel"], f["tag"] = funnel_state(pol), tag_state(pol)
         except ValueError:
             f["policy_why"] = "the policy file could not be read as HuJSON"
     else:
@@ -234,10 +291,16 @@ def look(token, machine=MACHINE):
     if st == 200:
         devs = (_json(text) or {}).get("devices") or []
         f["machines"] = sorted(({"name": _label(d), "id": d.get("nodeId") or d.get("id"), "online": bool(d.get("connectedToControl")),
-                                 "last": (d.get("lastSeen") or "")[:10]} for d in devs if like.fullmatch(_label(d))), key=lambda m: m["name"])
+                                 "last": (d.get("lastSeen") or "")[:10], "tagged": TAG in (d.get("tags") or [])}
+                                for d in devs if like.fullmatch(_label(d)) or TAG in (d.get("tags") or [])), key=lambda m: m["name"])
         f["count"] = len(devs)
     else:
         f["machines_why"] = _why(st, text)
+    # req 235: the key-makers of earlier installs (an OAuth client each, described CLIENT_DESC) — a fresh install offers to delete them
+    st, text, _ = call(token, "GET", "/tailnet/-/keys?all=true")
+    f["clients"] = sorted(({"id": k.get("id"), "created": (k.get("created") or "")[:10]} for k in ((_json(text) or {}).get("keys") or [])
+                           if k.get("keyType") == "client" and (k.get("description") or "").startswith(CLIENT_DESC) and k.get("id")),
+                          key=lambda c: c["created"]) if st == 200 else None
     return f
 
 
@@ -308,7 +371,33 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
         else:
             add("bad", f"HTTPS certificates could not be switched on ({_why(st, text)})",
                 f"Switch them on:  {DNS_PAGE}  ▸ under HTTPS Certificates: Enable HTTPS")
-    if f.get("funnel") == "on":
+    if fresh and f.get("tag") is not None:   # req 235: the server's machines have the tag; Funnel for them
+        if f["tag"] == (True, True):
+            add("ok", f"the server's tag {TAG} is in your policy file, and Funnel for its machines")
+        else:
+            new = add_tag(f["policy"])
+            if new is None:
+                add("bad", f"the server's tag ({TAG}) and Funnel for it could not be added safely to your policy file",
+                    f"Add them:  {ACLS_PAGE}  ▸ \"tagOwners\": {{\"{TAG}\": [\"autogroup:admin\"]}}, and in nodeAttrs: "
+                    f"{json.dumps(TAG_FUNNEL_LINE)}")
+            else:
+                hd = {"If-Match": f["etag"]} if f.get("etag") else {}
+                st, text, _ = call(token, "POST", "/tailnet/-/acl", new, ctype="application/hujson", accept="application/hujson", headers=hd)
+                try:
+                    ok = st == 200 and tag_state(json.loads(hujson_to_json(text))) == (True, True)
+                except ValueError:
+                    ok = False
+                if ok:
+                    add("set", f"your policy file: the server's tag {TAG} (owned by the tailnet's admins) and Funnel for its machines "
+                        "added — your own lines and comments are kept")
+                elif st == 412:
+                    add("bad", "your policy file changed while it was being read (someone saved it just now) — nothing was changed",
+                        "Run the same line again.")
+                else:
+                    add("bad", f"the server's tag could not be added to your policy file ({_why(st, text)})",
+                        f"Add it:  {ACLS_PAGE}  ▸ \"tagOwners\": {{\"{TAG}\": [\"autogroup:admin\"]}}, and in nodeAttrs: "
+                        f"{json.dumps(TAG_FUNNEL_LINE)}")
+    elif f.get("funnel") == "on":
         add("ok", "Funnel is allowed for your machines (the policy file has its line)")
     elif f.get("funnel") == "narrow":
         add("bad", "your policy file gives Funnel only to some machines (a group, a tag or a user you chose) — not widened here",
@@ -336,18 +425,26 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
     else:
         add("bad", f"your policy file could not be read ({f.get('policy_why')})", f"Look at it:  {ACLS_PAGE}")
     named = f.get("machines")
+    makers = (f.get("clients") or []) if fresh else []
 
     def say(m):
         return m["name"] + (" (online now)" if m["online"] else f" (offline, last seen {m['last']})" if m["last"] else " (offline)")
     if named is None:
         add("bad", f"the tailnet's machines could not be listed ({f.get('machines_why')})", f"Look at them:  {MACHINES_PAGE}")
-    elif named and fresh:
-        print(f"\n   Your tailnet already holds {'a machine' if len(named) == 1 else str(len(named)) + ' machines'} named like the server "
-              f"or its web addresses ({', '.join((machine,) + ADDRESS_MACHINES)}): " + ", ".join(say(m) for m in named) + ".")
-        print(f"   Left in, Tailscale would give the new ones other names ({machine}-1, auth-1 …), and their addresses would not reach them.")
-        if any(m["online"] for m in named):
-            print("   One of them is ONLINE: an earlier install that is still switched on — deleting it takes it off your tailnet.")
-        if confirm(f"   ▸ delete {'it' if len(named) == 1 else 'them all'} from your tailnet now? [y/N] "):
+    elif (named or makers) and fresh:
+        if named:
+            print(f"\n   Your tailnet already holds {'a machine' if len(named) == 1 else str(len(named)) + ' machines'} of an earlier install — "
+                  f"named like the server or its web addresses ({', '.join((machine,) + ADDRESS_MACHINES)} …) or with its tag {TAG}: "
+                  + ", ".join(say(m) for m in named) + ".")
+            print(f"   Left in, Tailscale would give the new ones other names ({machine}-1, auth-1 …), and their addresses would not reach them.")
+            if any(m["online"] for m in named):
+                print("   One of them is ONLINE: an earlier install that is still switched on — deleting it takes it off your tailnet.")
+        if makers:   # req 235
+            print(f"\n   … and {'the key-maker' if len(makers) == 1 else str(len(makers)) + ' key-makers'} of an earlier install (an OAuth client "
+                  f"\"{CLIENT_DESC}\", made " + ", ".join(c["created"] or "?" for c in makers) + f"): it can still add machines with the tag {TAG} "
+                  "to your tailnet — the server it was for is replaced now.")
+        what = " and ".join(x for x in ("the machines" if named else "", "the key-makers" if len(makers) > 1 else "the key-maker" if makers else "") if x)
+        if confirm(f"   ▸ delete {what} from your tailnet now? [y/N] "):
             gone = []
             for m in named:
                 st, text, _ = call(token, "DELETE", f"/device/{m['id']}")
@@ -355,11 +452,21 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
                     gone.append(m["name"])
                 else:
                     add("bad", f"{m['name']} could not be deleted ({_why(st, text)})", f"Delete it (its ⋯ menu ▸ Remove):  {MACHINES_PAGE}")
+            for c in makers:
+                ok, why = drop(token, c["id"])
+                if ok:
+                    gone.append(f"a key-maker of {c['created'] or 'an earlier install'}")
+                else:
+                    add("bad", f"a key-maker of an earlier install could not be deleted ({why})",
+                        f"Delete it:  {KEYS_PAGE}  ▸ OAuth clients ▸ \"{CLIENT_DESC}\" ▸ Revoke")
             if gone:
                 add("set", f"deleted from your tailnet: {', '.join(gone)} — the names are free for the new server")
-        else:
+        elif named:
             add("bad", f"left in your tailnet: {', '.join(m['name'] for m in named)} — the new server would get other names ({machine}-1 …)",
                 f"Run the same line again and answer y, or delete {'it' if len(named) == 1 else 'them'} yourself:  {MACHINES_PAGE}")
+        else:
+            add("note", f"left in your tailnet: the key-maker{'s' if len(makers) > 1 else ''} of an earlier install — "
+                f"delete {'it' if len(makers) == 1 else 'them'} when that server is gone:  {KEYS_PAGE}  ▸ OAuth clients")
     elif named:
         add("note", f"in your tailnet: {', '.join(say(m) for m in named)} — this server, if it joined before; the step says so")
     else:
@@ -389,9 +496,22 @@ def render(findings, color=False, out=None):
     return v
 
 
+def client(token):
+    """req 235: the server's key-maker — an OAuth client that may only make keys for machines with the tag TAG: (secret, None) or
+    (None, why). The stick carries it to the server, which keeps it (backend nixos/sp-tailscale-join.sh); selfprivacy deletes it
+    when its run ends before a server took it."""
+    body = {"keyType": "client", "description": CLIENT_DESC, "scopes": ["auth_keys"], "tags": [TAG]}
+    st, text, _ = call(token, "POST", "/tailnet/-/keys", body)
+    made = (_json(text) or {}).get("key") if st == 200 else None
+    if not made or not client_id(made):
+        return None, f"Tailscale made no key-maker ({_why(st, text)})"
+    return made, None
+
+
 def mint(token):
-    """The server's pre-approved auth key, valid KEY_HOURS hours: (key, None) or (None, why). Reusable (req 234): the server joins
-    with it, then a machine for each of its web addresses; selfprivacy withdraws it when its run ends."""
+    """An auth key, pre-approved, valid KEY_HOURS hours: (key, None) or (None, why) — for a server joined over SSH (not from a
+    stick). Reusable (req 234): the server joins with it, then a machine for each of its web addresses; selfprivacy withdraws it
+    when its run ends."""
     body = {"capabilities": {"devices": {"create": {"reusable": True, "ephemeral": False, "preauthorized": True}}},
             "expirySeconds": KEY_HOURS * 3600, "description": "selfprivacy server install"}
     st, text, _ = call(token, "POST", "/tailnet/-/keys", body)
@@ -402,7 +522,8 @@ def mint(token):
 
 
 def drop(token, kid):
-    """Withdraws the auth key with that id: (True, None), or (False, why). A key Tailscale no longer knows counts as gone."""
+    """Withdraws the auth key — or the key-maker (req 235) — with that id: (True, None), or (False, why). A key Tailscale no longer
+    knows counts as gone."""
     if not re.fullmatch(r"[A-Za-z0-9]+", kid or ""):
         return False, "that is no key id"
     st, text, _ = call(token, "DELETE", f"/tailnet/-/keys/{kid}")
@@ -427,6 +548,7 @@ def main(argv=None):
         p.add_argument("--machine", default=MACHINE)
         if name == "look":
             p.add_argument("--json", action="store_true")
+    sub.add_parser("client")
     sub.add_parser("mint")
     p = sub.add_parser("drop"); p.add_argument("id")
     p = sub.add_parser("link")
@@ -448,12 +570,14 @@ def main(argv=None):
             f.pop("policy", None); f.pop("etag", None)
             for m in f.get("machines") or []:
                 m.pop("id", None)
+            for c in f.get("clients") or []:
+                c.pop("id", None)
             print(json.dumps(f, indent=1) if a.json else "\n".join(f"{k}: {v}" for k, v in f.items()))
             return 0 if f["token"] == "ok" else 1
         if a.what == "setup":
             return render(setup(token, fresh=a.fresh, machine=a.machine), color=color)
-        if a.what == "mint":
-            key, why = mint(token)
+        if a.what in ("mint", "client"):
+            key, why = (mint if a.what == "mint" else client)(token)
             if not key:
                 print(f"ts_api: {why}", file=sys.stderr)
                 return 1
@@ -461,7 +585,7 @@ def main(argv=None):
             return 0
         ok, why = drop(token, a.id)
         if not ok:
-            print(f"ts_api: the auth key {a.id} could not be withdrawn ({why}) — it runs out by itself within {KEY_HOURS} hours; "
+            print(f"ts_api: the key {a.id} could not be withdrawn ({why}) — an auth key runs out by itself within {KEY_HOURS} hours; "
                   f"or withdraw it at {KEYS_PAGE}", file=sys.stderr)
         return 0 if ok else 1
     except Unreachable as e:

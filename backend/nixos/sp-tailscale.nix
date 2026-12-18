@@ -2,15 +2,16 @@
 # daemon as a service of THIS system — like the Cloudflare tunnel (sp-cloudflared.nix) — so it starts whenever the server starts.
 #
 # The daemon runs in userspace networking (Funnel needs no kernel tunnel). The server's identity in the tailnet and its Funnel
-# setting are kept in /var/lib/tailscale. No credential is in this configuration or the nix store. The server joins with an auth
-# key that selfprivacy makes through your tailnet's API before the stick is written (req 202: pre-approved, valid 6 hours,
-# withdrawn when the install's run ends):
-#   - from a USB stick (req 193: nothing typed on the server, every credential on the stick): the LIVE INSTALLER joins with it as
-#     the machine `selfprivacy` (installer/sp-install.sh, req 234) and puts Tailscale's state on the server's disk — the installed
-#     server is that machine —, and the key on the disk, for root only (/etc/selfprivacy/tailscale-authkey), for the machines
-#     below. Where the installer could not join, the server joins at its first start with that key.
-#   - a server installed otherwise: selfprivacy's step hands the key over SSH (tools/add-cloudflare.sh --method tailscale), and
-#     writes /etc/selfprivacy/tailscale.
+# setting are kept in /var/lib/tailscale. No credential is in this configuration or the nix store. selfprivacy makes the server's
+# key through your tailnet's API (req 202):
+#   - from a USB stick (req 193: nothing typed on the server, every credential on the stick): a key-maker (req 235) — an OAuth
+#     client that may only make keys for machines with the tag tag:selfprivacy. The LIVE INSTALLER joins with it as the machine
+#     `selfprivacy` (installer/sp-install.sh, req 234) and puts Tailscale's state on the server's disk — the installed server is
+#     that machine —, and the key-maker on the disk, for root only (/etc/selfprivacy/tailscale-authkey), where it stays: the
+#     machines below join with it, now and when a service is switched on later. Where the installer could not join, the server
+#     joins at its first start with it.
+#   - a server installed otherwise: an auth key (pre-approved, valid 6 hours, withdrawn when the run ends), which selfprivacy's
+#     step hands over SSH (tools/add-cloudflare.sh --method tailscale); it writes /etc/selfprivacy/tailscale.
 # Without /etc/selfprivacy/tailscale nothing here starts: a server on another route runs no Tailscale.
 #
 # req 234 — every web address, a machine of its own. Funnel gives a machine ONE name, <machine>.<tailnet>.ts.net, and the server
@@ -20,8 +21,8 @@
 # machine named <label> in your tailnet: a tailscaled of its own here (selfprivacy-tailscaled@<label>, its state in
 # /var/lib/tailscale-machines/<label>), Funnel on its 443 to this server's nginx, which knows the name. Upstream's names, links,
 # logins and LDAP base are then right as they are: nothing of upstream's is changed for this route. `selfprivacy` stays the app's
-# address (the API, as before). A service switched on later gets its machine at the next rebuild — joined with a key on the
-# disk; without one the install line's Tailscale step brings one (./selfprivacy run reach.tailscale). Not through Funnel: mail,
+# address (the API, as before). A service switched on later gets its machine at that rebuild — joined with the key-maker on the
+# disk (req 235); without one the install line's Tailscale step brings a key (./selfprivacy run reach.tailscale). Not through Funnel: mail,
 # and a call's sound and picture (Jitsi's media is UDP; Funnel carries HTTPS only).
 { config, lib, pkgs, ... }:
 let

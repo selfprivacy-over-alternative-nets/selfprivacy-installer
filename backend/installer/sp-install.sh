@@ -14,7 +14,7 @@
 #   /sp/never-erase       the serial numbers of the disks of the computer that WROTE the stick: never offered, never erased —
 #                         a stick left in that computer cannot wipe it
 #   /sp/secrets           the names of the credentials the stick carries: CF_TUNNEL_TOKEN (the Cloudflare tunnel), WIFI_SSID +
-#                         WIFI_PSK (the wifi), API_TOKEN (the app's token, made by selfprivacy), TAILSCALE_AUTHKEY (the server's one-time
+#                         WIFI_PSK (the wifi), API_TOKEN (the app's token, made by selfprivacy), TAILSCALE_AUTHKEY (the server's
 #                         key to join your tailnet), and for the backups to Backblaze B2: B2_BUCKET_ID, B2_BUCKET_NAME,
 #                         B2_SERVER_KEY_ID + B2_SERVER_KEY (a key for that bucket only), SP_BACKUP_MODE (new | attach) and
 #                         SP_BACKUP_SECRET (the backups' encryption key, which selfprivacy keeps in your KeePass database); DUCKDNS_TOKEN
@@ -353,7 +353,8 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
   if [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ]; then   # nixos/sp-tailscale.nix: the route's service, and Funnel at every start
     printf '%s\n' "the Tailscale route: selfprivacy-tailscaled starts with the server (dev-dashboard req 203)" > "$MNT/etc/selfprivacy/tailscale"
     # the key: for the machines of the server's web addresses (req 234), or for the server itself where this installer could not
-    # join — the server joins with it at its first start, then deletes it
+    # join — the server joins with it at its first start, then deletes it; a key-maker (req 235) it keeps, for the machines of
+    # services switched on later
     ( umask 077; printf '%s\n' "$SECRET_TAILSCALE_AUTHKEY" > "$MNT/etc/selfprivacy/tailscale-authkey" )
     if [ -n "$TS_DIR" ]; then   # req 234: joined here — the server is this machine (its state)
       install -d -m 700 "$MNT/var/lib/tailscale"
@@ -361,7 +362,12 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
       rm -rf "$TS_DIR"
       ms=$(chroot "$MNT" /nix/var/nix/profiles/system/sw/bin/cat /nix/var/nix/profiles/system/etc/selfprivacy/tailscale-machines 2>/dev/null | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')
       log "   ✓ the server is $TS_NAME in your tailnet (Tailscale's state on its disk, only root reads it); the key is on its disk"
-      log "     too, for its web addresses' machines (${ms:-none named}) — the server joins them at its first start, then deletes the key"
+      case "$SECRET_TAILSCALE_AUTHKEY" in
+        tskey-client-*)
+          log "     too, a key-maker for its web addresses' machines (${ms:-none named}): the server joins them at its first start, and"
+          log "     keeps it — a service you switch on later in the app gets its machine, and its address, by itself" ;;
+        *) log "     too, for its web addresses' machines (${ms:-none named}) — the server joins them at its first start, then deletes the key" ;;
+      esac
     else
       log "   ✓ the server's Tailscale key is on the server's disk (only root reads it): at its first start the server joins your"
       log "     tailnet with it and switches Funnel on, then the key is deleted"
@@ -611,12 +617,19 @@ tailscale_join_here(){
   tailscaled --tun=userspace-networking --state="$d/tailscaled.state" --socket="$sock" >> "$RUN/log" 2>&1 &
   pid=$!
   for i in $(seq 1 30); do [ -S "$sock" ] && break; sleep 1; done
-  ( umask 077; printf '%s\n' "$SECRET_TAILSCALE_AUTHKEY" > "$d/authkey" )
+  # req 235: the stick's key-maker (an OAuth client's secret, tskey-client-…) makes the server's own key, for a machine with the
+  # tag tag:selfprivacy — not ephemeral, pre-approved (Tailscale's CLI reads those after a "?"); an auth key is used as it is
+  local tags=()
+  case "$SECRET_TAILSCALE_AUTHKEY" in
+    tskey-client-*) tags=(--advertise-tags=tag:selfprivacy)
+                    ( umask 077; printf '%s?ephemeral=false&preauthorized=true\n' "$SECRET_TAILSCALE_AUTHKEY" > "$d/authkey" ) ;;
+    *) ( umask 077; printf '%s\n' "$SECRET_TAILSCALE_AUTHKEY" > "$d/authkey" ) ;;
+  esac
   for i in 1 2 3; do
-    out=$(timeout 75 tailscale --socket="$sock" up --auth-key="file:$d/authkey" --hostname=selfprivacy --accept-dns=false --timeout=60s 2>&1)
+    out=$(timeout 75 tailscale --socket="$sock" up --auth-key="file:$d/authkey" "${tags[@]}" --hostname=selfprivacy --accept-dns=false --timeout=60s 2>&1)
     st=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)
     [ "$st" = Running ] && break
-    grep -qiE 'invalid key|not valid|expired|already been used|unauthori[sz]ed|revoked' <<< "$out" && break
+    grep -qiE 'invalid key|not valid|expired|already been used|unauthori[sz]ed|revoked|not permitted' <<< "$out" && break
   done
   rm -f "$d/authkey"
   [ "$st" = Running ] && name=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')

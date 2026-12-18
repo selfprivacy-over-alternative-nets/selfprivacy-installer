@@ -6,13 +6,16 @@
 # <label>, Funnel on for each, the key deleted after; the next start sets nothing again; a service switched on later: its machine
 # needs a key, or joins with one; a name another machine holds is said; a key Tailscale refuses is said and not tried again; a
 # Funnel refused for one machine is said, the others on; the server's own join (the installer could not) with the same key; a
-# machine whose address is gone is stopped; off your tailnet's domain: the server only.
+# machine whose address is gone is stopped; off your tailnet's domain: the server only. req 235 — a key-maker (an OAuth client's
+# secret): every machine joins tagged tag:selfprivacy, pre-approved, not ephemeral; the key-maker is kept, so a service switched on
+# later joins by itself; one Tailscale refuses is deleted.
 #   bash tests/tailscale_join.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/sp-tsjoin.XXXXXX"); trap 'rm -rf "$T"' EXIT
 bad=0; ok(){ echo "ok    $1"; }; no(){ echo "FAIL  $1${2:+  [$2]}"; bad=$((bad+1)); }
 DOM=example-tailnet.ts.net
+MAKER="tskey-""client-kMADEUPCNTRL-madeupmadeupmadeupmadeup"   # (made up; in halves, so the scan stays quiet)
 mkdir -p "$T/bin"
 cat > "$T/bin/tailscale" <<'X'
 #!/usr/bin/env bash
@@ -29,6 +32,12 @@ case "$1 $2" in
     if [ "$1" = up ]; then
       [ "$(cat "$SP_T/up")" = ok ] || { echo "backend error: invalid key: API key does not exist"; exit 1; }
       all="$*"; h=${all##*--hostname=}; h=${h%% *}
+      f=${all##*--auth-key=file:}; f=${f%% *}; key=$(cat "$f" 2>/dev/null)
+      case "$key" in tskey-client-*)   # (Tailscale's CLI: a key-maker needs the tags, and its settings after a "?")
+        case "$all" in *--advertise-tags=tag:selfprivacy*) ;; *) echo "oauth authkeys require --advertise-tags"; exit 1 ;; esac
+        case "$key" in *'?ephemeral=false&preauthorized=true') ;; *) echo "stand-in: the key-maker came without its settings"; exit 1 ;; esac
+        echo tag:selfprivacy > "$d/tags" ;;
+      esac
       [ -e "$SP_T/taken-$h" ] && h="$h-1"
       echo Running > "$d/bstate"; echo "$h.$SP_DOM" > "$d/name"; exit 0
     fi
@@ -63,11 +72,11 @@ fresh(){ rm -rf "$T/m" "$T/machines" "$T"/taken-* "$T"/refuse-* "$T/running"; : 
 run(){
   : > "$T/calls"; rm -f "$T/out"
   echo "$1" > "$T/up"
-  if [ "$2" = yes ]; then echo "a-made-up-auth-key" > "$T/key"; else rm -f "$T/key"; fi
+  case "$2" in yes) echo "a-made-up-auth-key" > "$T/key" ;; client) echo "$MAKER" > "$T/key" ;; keep) ;; *) rm -f "$T/key" ;; esac
   if [ "$3" = yes ]; then echo '{}' > "$T/state"; else rm -f "$T/state"; fi
   PATH="$T/bin:$PATH" SP_T=$T SP_DOM=$DOM SP_TS_SOCK=$T/main/tailscaled.sock SP_TS_MACHINE_SOCK="$T/machines/%s/tailscaled.sock" \
     SP_TS_KEY=$T/key SP_TS_STATE=$T/state SP_TS_JOIN_OUT=$T/out SP_TS_SLEEP=0 SP_TS_FUNNEL_TRIES=2 SP_TS_JOIN_LIMIT=5 \
-    SP_TS_SYSTEMCTL=$T/bin/systemctl SP_TS_DOMAIN="${5-$DOM}" SP_TS_MACHINES="$4" \
+    SP_TS_SYSTEMCTL=$T/bin/systemctl SP_TS_DOMAIN="${5-$DOM}" SP_TS_MACHINES="$4" SP_TS_RUNDIR=$T/run \
     bash "$HERE/nixos/sp-tailscale-join.sh" > "$T/said" 2>&1
   echo $? > "$T/rc"
 }
@@ -137,6 +146,30 @@ fresh; machine main Running "selfprivacy.server.example"
 run ok yes yes "" ""
 [ "$(val state)" = joined ] && [ "$(val funnel)" = on ] && [ -z "$(val machines)" ] && [ -z "$(val want)" ] && ! grep -q 'tailscaled@' "$T/calls" \
   && ok "not on your tailnet's domain (a server installed otherwise): the server only" || no "off the tailnet's domain" "$(cat "$T/calls") / $(cat "$T/out")"
+
+# ── req 235: the key-maker ──────────────────────────────────────────────────────────────────────────────────────────────────────
+fresh; machine main Running "selfprivacy.$DOM"
+run ok client yes "api auth cloud"
+[ "$(val machines)" = "api auth cloud" ] && [ "$(grep -c ': up .*--advertise-tags=tag:selfprivacy' "$T/calls")" = 3 ] \
+  && [ "$(cat "$T/m/cloud/tags" 2>/dev/null)" = tag:selfprivacy ] \
+  && ok "a key-maker on the disk: each machine joins with it, tagged tag:selfprivacy (pre-approved, not ephemeral)" || no "the key-maker" "$(cat "$T/calls") / $(cat "$T/out")"
+[ "$(cat "$T/key" 2>/dev/null)" = "$MAKER" ] && [ "$(val key)" = client ] && [ ! -e "$T/run/authkey" ] \
+  && ok "…the key-maker kept (said: key=client), its copy with the settings gone" || no "…kept" "$(cat "$T/out")"
+grep -q 'madeupmadeup' "$T/out" "$T/said" "$T/calls" && no "…the key-maker never said" || ok "…the key-maker never said"
+
+run ok keep yes "api auth cloud git"
+[ "$(val machine.git)" = on ] && [ "$(ups)" = 1 ] && [ "$(cat "$T/key" 2>/dev/null)" = "$MAKER" ] \
+  && ok "Git switched on later in the app: its machine joins by itself with the kept key-maker; still kept" || no "later, by itself" "$(cat "$T/calls") / $(cat "$T/out")"
+
+fresh; machine main Running "selfprivacy.$DOM"
+run refuse client yes "api auth cloud"
+[[ "$(val machine.api)" == rejected* ]] && [ ! -e "$T/key" ] && [ -z "$(val key)" ] \
+  && ok "a key-maker Tailscale refuses (deleted at Tailscale): said, deleted here too" || no "a refused key-maker" "$(cat "$T/out")"
+
+fresh
+run ok client no "api auth cloud"
+grep -q '^main: up .*--advertise-tags=tag:selfprivacy.*--hostname=selfprivacy ' "$T/calls" && [ "$(val machines)" = "api auth cloud" ] && [ -e "$T/key" ] \
+  && ok "the installer could not join: the server joins with the key-maker too, tagged; kept" || no "the server's own join, key-maker" "$(cat "$T/calls") / $(cat "$T/out")"
 
 echo; [ "$bad" = 0 ] && echo "ALL PASS" || echo "$bad FAILED"
 exit $((bad > 0))

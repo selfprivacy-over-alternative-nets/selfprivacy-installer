@@ -2467,3 +2467,37 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       And the key for `git.`: the app's rebuild had made the server other than what was installed on it, so the Tailscale step
       is refused without `--allow-dirty` (req 212) — the line above says so now.
       Not tried yet: a login in a browser to the end (a user's password), Matrix switched on.
+
+## The server makes the keys for its own machines (2026-12-18)
+
+235. **A service switched on later in the app gets its web address by itself — nothing to do on your computer.**
+    - Asked 2026-12-18 (after Git switched on in the app left `git.` without a machine): *"Server makes its own keys"* — chosen
+      over keeping the laptop step (*"after each service you switch on, you run the Tailscale step from the laptop"*).
+    - **The key-maker.** Before the stick is written, `tools/ts_api.py client` makes the server's key-maker through your API token:
+      an OAuth client (`keyType: client`, described *selfprivacy server*) whose only scope is `auth_keys` and only tag
+      `tag:selfprivacy` — it can make keys for machines with that tag, nothing else. It takes the auth key's place on the stick
+      (`TAILSCALE_AUTHKEY`); the server keeps it (`/etc/selfprivacy/tailscale-authkey`, root only). The live installer and the
+      server's join service join with it (`--auth-key=file:` holding the secret plus `?ephemeral=false&preauthorized=true`, and
+      `--advertise-tags=tag:selfprivacy` — Tailscale's CLI then makes a one-machine key; a copy with those settings is made for each
+      join and removed after). The join service runs at every rebuild that adds an address, so Git's, Matrix's … machines join at
+      the rebuild the app makes; its result says `key=client`. A key-maker Tailscale refuses (deleted at Tailscale) is deleted on
+      the server too.
+    - **Your policy file** gets, before a fresh install, what the tag needs and nothing more: `tagOwners` `tag:selfprivacy` →
+      `autogroup:admin` (the tailnet's admins), and a Funnel line for that tag alone — no line of yours is widened, and your
+      machines' own Funnel line (`autogroup:member`, req 202) is no longer added on an install (a server installed otherwise still
+      gets it). The server's machines are tagged devices: owned by the tag, not by you — their keys do not run out.
+    - **What it can do if the server is broken into**: add machines with the tag `tag:selfprivacy` to your tailnet. The server is a
+      machine of your tailnet already; your policy file decides what tagged machines may reach (the default lets every machine reach
+      every other).
+    - **A fresh install** offers, in the one question, to delete the machines of an earlier install — named like the server or its
+      addresses, or with the tag — and its key-makers (OAuth clients described *selfprivacy server*); your own OAuth clients and
+      machines are not touched. A run that stops before the installed server was found deletes the key-maker it made; once the chain
+      found the server (`ts_taken`), the key-maker is the server's and is kept.
+    - **An installed server's Tailscale step** (not an install line) makes an auth key as before (req 202).
+    - Checked: `tools/test_ts_api.py` (the stand-in API: the tag's lines, the key-maker — refused while the tag is not in the policy
+      —, an earlier install's tagged machines and key-maker deleted on yes, yours kept, the key-maker deleted or kept at the run's end),
+      `backend/tests/tailscale_join.sh` (each machine joins with the key-maker, tagged, pre-approved, not ephemeral; kept; Git
+      switched on later joins by itself; a refused one deleted), `tools/test_ts_reach.sh` (the step passes with the key-maker on the
+      server's disk). Tailscale's own: the API's `POST /tailnet/-/keys` with `keyType: client` (its OpenAPI, read 2026-12-18), and the
+      CLI (1.104.5, `cmd/tailscale/cli/up.go`, `feature/oauthkey`): `--auth-key=file:` read first, a `tskey-client-` secret turned into
+      a key with the tags given. Not tried yet: a real tailnet.

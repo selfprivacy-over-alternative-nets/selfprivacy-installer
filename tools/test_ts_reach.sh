@@ -172,6 +172,11 @@ server state=Running funnel=on; joined state=joined name=selfprivacy.tail0000.ts
 [ "$RC" = 0 ] && grep -q 'joined your tailnet by itself with the stick' <<< "$OUT" && grep -q 'done (tailscale)' <<< "$OUT" && ! grep -q ' up ' "$SRV/ts-argv" 2>/dev/null
 check "the server joined by itself: said, the public way in proven, no key used by the step (it has none)" $? "rc=$RC $(tail -3 <<< "$OUT")"
 ! grep -q 'tskey' "$SRV/ssh-argv"; check "… and nothing like a key went over SSH" $?
+server state=Running funnel=on; joined state=joined name=selfprivacy.tail0000.ts.net funnel=on key=client
+echo "tskey-""client-kMADEUPCNTRL-madeupmadeupmadeupmadeup" > "$SRV/fs/etc/selfprivacy/tailscale-authkey"; stick_step
+[ "$RC" = 0 ] && grep -q "key-maker — it keeps it" <<< "$OUT" && ! grep -q "still on the server's disk" <<< "$OUT" && nowhere "madeupmadeup"
+check "req 235: the server keeps the stick's key-maker (key=client): that passes, and is said (never the key-maker)" $? "rc=$RC $(tail -3 <<< "$OUT")"
+rm -f "$SRV/fs/etc/selfprivacy/tailscale-authkey"
 server; joined state=rejected "why=Tailscale refused the key"; stick_step
 [ "$RC" = 1 ] && grep -q 'did not join your tailnet with the stick' <<< "$OUT" && grep -q 'Tailscale refused the key' <<< "$OUT" \
   && grep -q -- './selfprivacy run reach.tailscale --on usb-0d --ip 192.0.2.10' <<< "$OUT" && ! grep -q ' up ' "$SRV/ts-argv" 2>/dev/null

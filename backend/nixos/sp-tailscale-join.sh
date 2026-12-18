@@ -8,9 +8,13 @@
 #   2. req 234 — on your tailnet's domain (SP_TS_DOMAIN): a machine for each web address (SP_TS_MACHINES: "api auth cloud …"),
 #      its own tailscaled (selfprivacy-tailscaled@<label>). One not in yet joins with the key on the disk, as <label>; Funnel on
 #      for each, to nginx. A machine whose address is gone (its service switched off) is stopped.
-#   3. the key deleted: it has done its work, or cannot.
+#   3. the key deleted: it has done its work, or cannot. req 235: a key-maker (an OAuth client's secret, tskey-client-…, which
+#      may only make keys for machines with the tag tag:selfprivacy) is kept — with it a service switched on later (its address:
+#      a new machine, SP_TS_MACHINES at that rebuild) joins by itself; only one Tailscale refuses is deleted. Each join with it
+#      makes a key of its own: one machine, pre-approved, not ephemeral, tagged.
 # What it did goes into /var/lib/selfprivacy/tailscale-join, one `key=value` a line, never a secret: state (joining | joined |
-# needs-approval | rejected | failed), name (the server's name in the tailnet), funnel (on | off), domain, and with machines:
+# needs-approval | rejected | failed), name (the server's name in the tailnet), funnel (on | off), domain, key=client (the
+# key-maker is kept), and with machines:
 # want (their labels), machines (those on: in, with Funnel), and machine.<label>= on | needs-key | name-taken <the name it got> |
 # funnel-off | needs-approval | rejected | failed — and why. The install line's Tailscale step reads it over SSH, and checks each
 # address from the internet.
@@ -25,14 +29,28 @@ TRIES=${SP_TS_FUNNEL_TRIES:-30}      # Funnel: 30 tries, 10 s apart
 DOMAIN=${SP_TS_DOMAIN:-}
 MACHINES=${SP_TS_MACHINES:-}
 SYSTEMCTL=${SP_TS_SYSTEMCTL:-systemctl}
+RUNDIR=${SP_TS_RUNDIR:-/run/selfprivacy-tailscale}   # (req 235: the key-maker with its settings, for one join at a time)
 TS=(tailscale "--socket=$SOCK")
 LINES=()
+CLIENT=""; case "$(head -c 13 "$KEY" 2>/dev/null)" in tskey-client-) CLIENT=yes ;; esac
+TAGS=(); [ -n "$CLIENT" ] && TAGS=(--advertise-tags=tag:selfprivacy)
+key_file(){   # the file `tailscale up --auth-key=file:` reads: the key itself, or the key-maker with what its keys are to be
+  [ -n "$CLIENT" ] || { printf '%s' "$KEY"; return; }
+  install -d -m 700 "$RUNDIR"
+  ( umask 077; printf '%s?ephemeral=false&preauthorized=true\n' "$(head -n 1 "$KEY")" > "$RUNDIR/authkey" )
+  printf '%s' "$RUNDIR/authkey"
+}
+drop_key(){   # the key is done: deleted — a key-maker only when Tailscale refused it ($1 = refused)
+  rm -f "$RUNDIR/authkey"
+  { [ -z "$CLIENT" ] || [ "${1:-}" = refused ]; } && rm -f "$KEY"
+  return 0
+}
 result(){ install -d -m 755 "${OUT%/*}"; printf '%s\n' "$@" "${LINES[@]}" > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"; printf '%s\n' "$*"; }
 one_line(){ tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-300; }
 state_of(){ tailscale "--socket=$1" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null; }
 name_of(){ tailscale "--socket=$1" status --json 2>/dev/null | jq -r '.Self.DNSName // empty' 2>/dev/null | sed 's/\.$//'; }
 state(){ state_of "$SOCK"; }
-refused(){ grep -qiE 'invalid key|not valid|expired|already been used|unauthori[sz]ed|revoked' <<< "$1"; }
+refused(){ grep -qiE 'invalid key|not valid|expired|already been used|unauthori[sz]ed|revoked|not permitted' <<< "$1"; }
 pause(){ sleep "${SP_TS_SLEEP:-$1}"; }
 funnel_is_on(){ tailscale "--socket=$1" funnel status --json 2>/dev/null | jq -e --arg k "$2:443" '.AllowFunnel[$k] == true' >/dev/null 2>&1; }
 funnel_on(){   # <socket>: Funnel on for 443, to this server's nginx — tried again for a while (your tailnet's policy may take a moment
@@ -57,7 +75,7 @@ t0=$SECONDS
 result "state=joining" "why=waiting for Tailscale's service on this server"
 until [ -S "$SOCK" ]; do
   if [ $((SECONDS - t0)) -ge 300 ]; then
-    rm -f "$KEY"; result "state=failed" "why=Tailscale's service (selfprivacy-tailscaled) did not start within 5 minutes"; exit 1
+    drop_key; result "state=failed" "why=Tailscale's service (selfprivacy-tailscaled) did not start within 5 minutes"; exit 1
   fi
   pause 2
 done
@@ -79,27 +97,28 @@ if [ "$st" != Running ] && [ "$st" != NeedsMachineAuth ] && [ ! -s "$KEY" ]; the
   done
 fi
 while [ "$st" != Running ] && [ "$st" != NeedsMachineAuth ]; do
-  out=$(timeout 90 "${TS[@]}" up --auth-key="file:$KEY" --hostname=selfprivacy --accept-dns=false --timeout=60s 2>&1)
+  out=$(timeout 90 "${TS[@]}" up --auth-key="file:$(key_file)" "${TAGS[@]}" --hostname=selfprivacy --accept-dns=false --timeout=60s 2>&1)
   st=$(state)
   { [ "$st" = Running ] || [ "$st" = NeedsMachineAuth ]; } && break
   if refused "$out"; then
-    rm -f "$KEY"; result "state=rejected" "why=Tailscale refused the stick's key: $(one_line <<< "$out")"
+    drop_key refused; result "state=rejected" "why=Tailscale refused the stick's key: $(one_line <<< "$out")"
     screen "Tailscale refused the key the stick carried (run out, or withdrawn: selfprivacy withdraws it when its run ends)"; exit 1
   fi
   if [ $((SECONDS - t0)) -ge "$LIMIT" ]; then
-    rm -f "$KEY"; result "state=failed" "why=not in the tailnet after $((LIMIT / 3600)) hours: $(one_line <<< "$out")"; exit 1
+    drop_key; result "state=failed" "why=not in the tailnet after $((LIMIT / 3600)) hours: $(one_line <<< "$out")"; exit 1
   fi
   result "state=joining" "why=not in the tailnet yet (the internet?): $(one_line <<< "$out")"
   pause 20
 done
 name=$(name_of "$SOCK")
 if [ "$st" = NeedsMachineAuth ]; then
-  rm -f "$KEY"
+  drop_key
   result "state=needs-approval" "name=$name" "funnel=off" "why=your tailnet wants every new machine approved, and this key was not made pre-approved"
   exit 0
 fi
 main=("state=joined" "name=$name")
 [ -n "$DOMAIN" ] && main+=("domain=$DOMAIN")
+[ -n "$CLIENT" ] && main+=("key=client")
 if fout=$(funnel_on "$SOCK"); then main+=("funnel=on"); else main+=("funnel=off" "why=Funnel did not come on: $fout"); fi
 
 # ── 2. a machine for each web address (req 234) ────────────────────────────────────────────────────────────────────────────────
@@ -132,7 +151,7 @@ if [ -n "$DOMAIN" ]; then
         [ "$mst" = Running ] || { LINES+=("machine.$label=needs-key"); continue; }
       else
         for try in 1 2 3; do
-          mout=$(timeout 90 tailscale "--socket=$sock" up --auth-key="file:$KEY" --hostname="$label" --accept-dns=false --timeout=60s 2>&1)
+          mout=$(timeout 90 tailscale "--socket=$sock" up --auth-key="file:$(key_file)" "${TAGS[@]}" --hostname="$label" --accept-dns=false --timeout=60s 2>&1)
           mst=$(state_of "$sock")
           { [ "$mst" = Running ] || [ "$mst" = NeedsMachineAuth ]; } && break
           refused "$mout" && { spent=yes; break; }
@@ -151,6 +170,11 @@ if [ -n "$DOMAIN" ]; then
   LINES=("machines=${on# }" "${LINES[@]}")
 fi
 
-# ── 3. the key: done ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-rm -f "$KEY"
+# ── 3. the key: done (a key-maker is kept — refused, it says so) ───────────────────────────────────────────────────────────────
+if [ -n "$CLIENT" ] && [ -n "${spent:-}" ]; then
+  drop_key refused
+  m=(); for x in "${main[@]}"; do [ "$x" = key=client ] || m+=("$x"); done; main=("${m[@]}")
+else
+  drop_key
+fi
 result "${main[@]}"
