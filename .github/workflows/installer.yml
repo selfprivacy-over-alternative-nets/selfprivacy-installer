@@ -1,6 +1,7 @@
 # The installer's checks (the repo split of 2026-12-17, req 230) — on every push to main, every pull request and once a week:
 #   1. installer-spec.json is what the code and the catalog say (./selfprivacy spec --check): what the other two repos may rely on
-#   2. the installer's own tests (tools/test_*.py: ./selfprivacy with stand-ins for the terminal, the stick, the network, the APIs)
+#   2. the installer's own tests (tools/test_*.py: ./selfprivacy with stand-ins for the terminal, the stick, the network, the APIs;
+#      then its shell tests, tools/test_*.sh + backend/tests/*.sh, all but those needing a VM, root or a server: .github/run-sh-tests.sh)
 #   3. the two repos that use the installer, against THIS commit — a change that breaks either fails here, before it is on main:
 #      - the tests (selfprivacy-tests): their dash runs this installer as its engine — their tests, run here
 #      - the site (dev-dashboard): its catalog written from this commit's spec, its story steps and its matrix checked against it
@@ -51,6 +52,10 @@ jobs:
       - name: The installer's tests
         working-directory: selfprivacy-installer
         run: bash .github/run-tests.sh ./selfprivacy
+      - name: The installer's shell tests (stand-ins for the server, the stick, Tor, Tailscale; no VM)
+        if: always()
+        working-directory: selfprivacy-installer
+        run: bash .github/run-sh-tests.sh
       - name: The tests' tests, on this installer
         if: always()
         working-directory: selfprivacy-tests
