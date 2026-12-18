@@ -40,10 +40,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: keepassxc-cli, ffmpeg, Pillow, Playwright and its Chromium
+      - name: keepassxc-cli, ffmpeg, xorriso (the shell tests re-master images), Pillow, Playwright and its Chromium
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q keepassxc ffmpeg
+          sudo apt-get install -y -q keepassxc ffmpeg xorriso
           python3 -m pip install -q playwright pillow
           python3 -m playwright install --with-deps chromium
       - name: installer-spec.json is what the code and the catalog say
