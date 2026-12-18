@@ -251,7 +251,7 @@ image_bytes(){   # <device>: how long the installer image on it is — from the 
 block_find(){   # → "<device> <MiB offset> <fresh|done>": the stick's block — the first MiB boundary after the image that starts with a mark
   local d dev iso start off head
   if on_net; then   # (over the network: the file selfprivacy sent, read and marked the same way)
-    head=$(head -c 16 "$SP/block" 2>/dev/null | tr -d '\000' | head -1 || true)
+    head=$(head -c 16 "$SP/block" 2>/dev/null | tr -d '\000' || true); head=${head%%$'\n'*}   # (the first line; no `| head -1`, see below)
     case "$head" in
       "$SECRETS_MAGIC") printf '%s 0 fresh\n' "$SP/block"; return 0 ;;
       "$DONE_MAGIC") printf '%s 0 done\n' "$SP/block"; return 0 ;;
@@ -263,7 +263,9 @@ block_find(){   # → "<device> <MiB offset> <fresh|done>": the stick's block �
   iso=$(image_bytes "$dev") || return 1
   start=$(( (iso + BLOCK_BYTES - 1) / BLOCK_BYTES ))
   for off in $(seq "$start" $((start + 64))); do
-    head=$(dd if="$dev" bs=1M skip="$off" count=1 status=none 2>/dev/null | head -c 16 | tr -d '\000' | head -1 || true)
+    # the first line taken here, not by `| head -1`: that one may stop reading while tr still writes, and where SIGPIPE is ignored
+    # (a systemd service, as this installer is; GitHub's runners) tr then prints "write error: Broken pipe" into the output
+    head=$(dd if="$dev" bs=1M skip="$off" count=1 status=none 2>/dev/null | head -c 16 | tr -d '\000' || true); head=${head%%$'\n'*}
     case "$head" in
       "$SECRETS_MAGIC") printf '%s %s fresh\n' "$dev" "$off"; return 0 ;;
       "$DONE_MAGIC") printf '%s %s done\n' "$dev" "$off"; return 0 ;;
