@@ -16,7 +16,8 @@ Install a SelfPrivacy server from a USB stick — typed in this clone:
 ```
 
 The stick installs the server by itself; selfprivacy prints every value it derived before anything runs, asks your secrets hidden (or
-reads them from your KeePass database) and ends with the commands that open the app (`./selfprivacy app …`, `./selfprivacy apk …`). The
+reads them from your KeePass database) and ends with the commands that open the app (`./selfprivacy app …`, `./selfprivacy apk …`;
+add `--desktop` to the `app` line and the app stays among this computer's programs: the Super key, type SelfPrivacy). The
 setup diagram (https://selfprivacy-over-alternative-nets.github.io/dev-dashboard/flow.html#setup-map) shows every line of every
 route. The catalog of what selfprivacy can run: `catalog.json`; what other repos may rely on: `installer-spec.json` (`./selfprivacy spec`).
 Requirements: `requirements.md`. The tests that run this installer: `selfprivacy-tests`; the site with the diagram and the

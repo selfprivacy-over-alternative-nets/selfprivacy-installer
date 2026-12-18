@@ -2515,3 +2515,23 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       server's disk). Tailscale's own: the API's `POST /tailnet/-/keys` with `keyType: client` (its OpenAPI, read 2026-12-18), and the
       CLI (1.104.5, `cmd/tailscale/cli/up.go`, `feature/oauthkey`): `--auth-key=file:` read first, a `tskey-client-` secret turned into
       a key with the tags given. Not tried yet: a real tailnet.
+
+## The app among this computer's programs (2026-12-18)
+
+237. **`./selfprivacy app … --desktop`: the app among this computer's programs, like VLC or Calculator.**
+    - Asked 2026-12-18: *"Can you give me a desktop app with the build for Ubuntu (if the --desktop arg is added to that build
+      command), like it is a program installed like vlc or calculator? So that if I press start and type selfprivacy that that
+      comes up?"*
+    - **What it does.** After the build (and only after one that made an app), the whole bundle — the binary needs its `lib/` and
+      `data/` beside it — is copied to `~/.local/share/selfprivacy-app` (`$XDG_DATA_HOME` when set), a folder only you can open: the
+      build holds the server's API token. A copy, because a new build deletes its bundle first and you may re-clone at any time.
+      Its entry `~/.local/share/applications/org.selfprivacy.app.desktop` (name *SelfPrivacy*, the app's logo, the server it talks
+      to as its comment) puts it in GNOME's search: the Super key, type SelfPrivacy. Then the copy is started. Per user — no sudo.
+    - **One installed app.** `--desktop` again replaces it whole (a build for another server too); the screen says the `rm -r` line
+      that removes it. Without `--desktop` nothing is installed. The app's own data (`~/.local/share/selfprivacy`) is not touched.
+    - **Its window finds its icon.** The entry is named after the app's GTK application id (`org.selfprivacy.app`, the app's
+      `linux/CMakeLists.txt`): on Wayland GNOME matches the window by it; `StartupWMClass=selfprivacy` does it on X11.
+    - Checked: `tools/test_app_at_end.py` section 6b (the copy whole and private, the entry valid by `desktop-file-validate`, a path
+      with a space, a second `--desktop` replaces, none without it or after a failed build, the copy started). The real build of
+      2026-12-18 installed into a scratch folder and started off-screen (Xvfb): it runs from the copy; its window says
+      `WM_CLASS "selfprivacy"` and `_GTK_APPLICATION_ID "org.selfprivacy.app"`. Not tried: a real `--desktop` run on the desktop.

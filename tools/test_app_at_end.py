@@ -322,6 +322,9 @@ def fake_app_run(argv, cwd=None, **k):
             os.makedirs(os.path.dirname(BIN))
             open(BIN, "w").write("#!/bin/sh\n")
             os.chmod(BIN, 0o755)
+            for f in ("lib/libapp.so", "data/flutter_assets/kernel_blob.bin"):   # (the rest of a bundle: req 237 copies it whole)
+                os.makedirs(os.path.join(os.path.dirname(BIN), os.path.dirname(f)), exist_ok=True)
+                open(os.path.join(os.path.dirname(BIN), f), "w").write(f)
             if seen["make_bin"] == "old":   # … but a copied file keeps its own time: the launcher, copied unchanged when only the Dart code changed
                 os.utime(BIN, (OLD, OLD))
     return types.SimpleNamespace(returncode=0)
@@ -330,7 +333,7 @@ def fake_app_run(argv, cwd=None, **k):
 OLD = time.time() - 86400   # a day ago: a launcher last built then, or a whole bundle an earlier build left
 
 
-def app_run(tor, make_bin=True):
+def app_run(tor, make_bin=True, desktop=None, data_home=None):
     seen.clear()
     seen["make_bin"] = make_bin
     if os.path.exists(BIN):
@@ -339,21 +342,28 @@ def app_run(tor, make_bin=True):
         os.makedirs(os.path.dirname(BIN), exist_ok=True)
         open(BIN, "w").write("#!/bin/sh\n")
         os.chmod(BIN, 0o755)
-        for f in (BIN, os.path.dirname(BIN)):
-            os.utime(f, (OLD, OLD))
+        for top, dirs, files in os.walk(os.path.dirname(BIN)):   # all of it old, as a bundle left from before is
+            for f in [top] + [os.path.join(top, x) for x in dirs + files]:
+                os.utime(f, (OLD, OLD))
     keep = (d._flutter_app_dir, d.subprocess.run, d._ensure_tor, d.clear_stale_linux_build, d.api_token_accepted, d._tor_port_open)
     d._flutter_app_dir, d._ensure_tor, d.clear_stale_linux_build = (lambda: app), (lambda *a, **k: tor), (lambda *a, **k: None)
     d.api_token_accepted, d._tor_port_open = (lambda *a, **k: True), (lambda *a, **k: True)
     d.subprocess.run = fake_app_run
     o, code = io.StringIO(), 0
+    xdg = os.environ.get("XDG_DATA_HOME")
+    os.environ["XDG_DATA_HOME"] = data_home or os.path.join(app, "no-data-home")   # (never the real ~/.local/share)
     try:
         with contextlib.redirect_stdout(o):
             try:
-                d.cmd_app(types.SimpleNamespace(domain=ONION, token=TOKEN, apex=None))
+                d.cmd_app(types.SimpleNamespace(domain=ONION, token=TOKEN, apex=None, **({} if desktop is None else {"desktop": desktop})))
             except SystemExit as e:
                 code = e.code
     finally:
         d._flutter_app_dir, d.subprocess.run, d._ensure_tor, d.clear_stale_linux_build, d.api_token_accepted, d._tor_port_open = keep
+        if xdg is None:
+            os.environ.pop("XDG_DATA_HOME", None)
+        else:
+            os.environ["XDG_DATA_HOME"] = xdg
     return plain(o.getvalue()), code
 
 
@@ -375,6 +385,68 @@ check("2026-12-18: a build that changed only the Dart code (the bundle new, its 
 o, code = app_run(tor=True, make_bin="stale")
 check("…an app an earlier build left, this build writing none: refused, nothing started; says the build ended without an error",
       "no app was built" in str(code) and "without an error" in str(code) and len(seen.get("calls", [])) == 1, str(code))
+print("== 6b. req 237: ./selfprivacy app … --desktop — the app among this computer's programs, like VLC or Calculator")
+os.makedirs(os.path.join(app, "assets", "images", "icon"), exist_ok=True)
+open(os.path.join(app, "assets", "images", "icon", "logo.svg"), "w").write("<svg xmlns='http://www.w3.org/2000/svg'/>")
+
+
+def desktop_entry(path):
+    """The [Desktop Entry] keys of a .desktop file: {key: value}."""
+    return dict(l.split("=", 1) for l in open(path).read().splitlines() if "=" in l and not l.startswith("#"))
+
+
+def validates(path):
+    """desktop-file-validate's verdict (the freedesktop.org tool GNOME's own entries are checked with); True where it is not installed."""
+    if not shutil.which("desktop-file-validate"):
+        return True
+    r = subprocess.run(["desktop-file-validate", path], capture_output=True, text=True)
+    return r.returncode == 0 and not r.stdout.strip()
+
+
+home = tempfile.mkdtemp(prefix="sp-xdg.")
+inst, entry = os.path.join(home, "selfprivacy-app"), os.path.join(home, "applications", "org.selfprivacy.app.desktop")
+o, code = app_run(tor=True, desktop=True, data_home=home)
+e = desktop_entry(entry) if os.path.isfile(entry) else {}
+check("--desktop: the built app copied whole to <XDG_DATA_HOME>/selfprivacy-app (a new build or a fresh clone leaves it as it is)",
+      code in (0, None) and all(os.path.isfile(os.path.join(inst, f)) for f in ("selfprivacy", "lib/libapp.so", "data/flutter_assets/kernel_blob.bin"))
+      and os.access(os.path.join(inst, "selfprivacy"), os.X_OK), f"{code} {o}")
+check("…only you can open it (it holds the server's API token)", stat.S_IMODE(os.stat(inst).st_mode) == 0o700, oct(os.stat(inst).st_mode))
+check("…its entry <XDG_DATA_HOME>/applications/org.selfprivacy.app.desktop (the app's id: GNOME on Wayland finds its window by it) — "
+      "Name SelfPrivacy, the copy as Exec, the app's logo copied beside it as Icon, the X11 window class",
+      e.get("Type") == "Application" and e.get("Name") == "SelfPrivacy" and e.get("Exec") == os.path.join(inst, "selfprivacy")
+      and e.get("Icon") == os.path.join(inst, "selfprivacy.svg") and os.path.isfile(e.get("Icon", "/x"))
+      and e.get("StartupWMClass") == "selfprivacy" and e.get("Terminal") == "false" and ONION in e.get("Comment", ""), e)
+check("…a valid desktop entry (desktop-file-validate)", validates(entry))
+check("…the copy started, not the build's; nothing else run", seen.get("calls", [])[-1:] == [[os.path.join(inst, "selfprivacy")]]
+      and len(seen.get("calls", [])) == 2, seen.get("calls"))
+check("…says where both are, how to find it (the Super key, type SelfPrivacy) and the whole line that removes it",
+      "type SelfPrivacy" in o and any(x.strip() == f"rm -r {inst} {entry}" for x in o.splitlines()) and TOKEN not in o, o)
+open(os.path.join(inst, "from-the-first-install"), "w").write("x")
+o, code = app_run(tor=True, desktop=True, data_home=home)
+check("a second --desktop: the copy replaced whole (nothing of the first left, no half-made folder beside it)",
+      code in (0, None) and os.path.isfile(os.path.join(inst, "selfprivacy")) and not os.path.exists(os.path.join(inst, "from-the-first-install"))
+      and sorted(os.listdir(home)) == ["applications", "selfprivacy-app"] and os.listdir(os.path.join(home, "applications")) == ["org.selfprivacy.app.desktop"],
+      f"{code} {os.listdir(home)}")
+spaced = os.path.join(tempfile.mkdtemp(prefix="sp-xdg."), "my data")
+o, code = app_run(tor=True, desktop=True, data_home=spaced)
+se = os.path.join(spaced, "applications", "org.selfprivacy.app.desktop")
+check("…a folder with a space in its name: Exec in quotes, still a valid entry",
+      os.path.isfile(se) and desktop_entry(se).get("Exec") == '"%s"' % os.path.join(spaced, "selfprivacy-app", "selfprivacy") and validates(se),
+      desktop_entry(se) if os.path.isfile(se) else o)
+other = tempfile.mkdtemp(prefix="sp-xdg.")
+o, code = app_run(tor=True, data_home=other)
+o2, code2 = app_run(tor=True, desktop=False, data_home=other)
+check("without --desktop: nothing put among the programs; the build's own app started", os.listdir(other) == []
+      and seen.get("calls", [])[-1:] == [[BIN]] and "type SelfPrivacy" not in o + o2, os.listdir(other))
+o, code = app_run(tor=True, make_bin="stale", desktop=True, data_home=other)
+check("…--desktop with a build that wrote no app: refused, nothing put among the programs", "no app was built" in str(code) and os.listdir(other) == [])
+for t in (home, os.path.dirname(spaced), other):
+    shutil.rmtree(t, ignore_errors=True)
+spec_cmds = json.load(open(os.path.join(d.ENGINE_ROOT, "installer-spec.json")))["commands"]
+flags = {c: [f for a in spec_cmds[c] for f in a["flags"]] for c in ("app", "apk")}
+check("installer-spec.json: ./selfprivacy app has --desktop (./selfprivacy apk not: a phone installs its .apk itself)",
+      "--desktop" in flags["app"] and "--desktop" not in flags["apk"], flags)
+
 o, code = app_run(tor=False)
 check("…no Tor here that gets into the Tor network: refused before the app starts, and says why", "no Tor on this computer" in str(code)
       and not seen.get("argv"), str(code))

@@ -5368,6 +5368,70 @@ def app_binary(appdir, since=0):
     return max(got)[1] if got else None
 
 
+# req 237: `./selfprivacy app … --desktop` puts the app among this computer's programs. Its id is the app's GTK application id (the
+# app's linux/CMakeLists.txt, APPLICATION_ID): on Wayland the window says it, and GNOME finds the window's entry by it — so the dock
+# shows the app's icon on the window it started. On X11 the window class is the binary's name (StartupWMClass).
+DESKTOP_ID = "org.selfprivacy.app"
+DESKTOP_DIR = "selfprivacy-app"   # in XDG_DATA_HOME, beside the app's own data (selfprivacy/, org.selfprivacy.app/), never in them
+
+
+def _xdg_data_home():
+    return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+
+
+def _desktop_str(v):
+    """A value of a .desktop file's string keys (the Desktop Entry spec's escapes)."""
+    return v.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+
+
+def _desktop_exec(path):
+    """A program's path as the Exec= of a .desktop file: % doubled; in double quotes when it holds one of the spec's reserved
+    characters (a space …), with " ` $ \\ escaped inside them; then the string escapes over all of it (the spec: a backslash in a
+    quoted argument is written four times)."""
+    v = path.replace("%", "%%")
+    if re.search(r"[\s\"'\\<>~|&;$*?#()`]", v):
+        v = '"' + re.sub(r'(["`$\\])', r"\\\1", v) + '"'
+    return _desktop_str(v)
+
+
+def install_desktop(binary, appdir, server):
+    """req 237: the app `flutter build linux` made, put among this computer's programs like VLC or Calculator — the Super key, type
+    SelfPrivacy. The whole bundle (the binary needs its lib/ and data/ beside it) is copied to <XDG_DATA_HOME>/selfprivacy-app, a
+    folder only you can open (the build holds the server's API token), so a new build — which deletes its bundle first — or a fresh
+    clone leaves it as it is; a second --desktop replaces it whole. The entry: <XDG_DATA_HOME>/applications/org.selfprivacy.app.desktop
+    with the app's logo, copied beside it. Per user: no sudo. (the program's path, the entry's path, the folder)"""
+    share = _xdg_data_home()
+    dest = os.path.join(share, DESKTOP_DIR)
+    new, old = dest + ".new", dest + ".old"
+    for p in (new, old):
+        shutil.rmtree(p, ignore_errors=True)
+    shutil.copytree(os.path.dirname(binary), new, symlinks=True)
+    os.chmod(new, 0o700)
+    icon = None
+    for name in ("logo.svg", "logo_512.png"):   # (the app's own packages use these: its nfpm.yaml, flake-parts/packages)
+        src = os.path.join(appdir, "assets", "images", "icon", name)
+        if os.path.isfile(src):
+            icon = os.path.join(dest, "selfprivacy" + os.path.splitext(name)[1])
+            shutil.copyfile(src, os.path.join(new, os.path.basename(icon)))
+            break
+    if os.path.exists(dest):
+        os.rename(dest, old)
+    os.rename(new, dest)
+    shutil.rmtree(old, ignore_errors=True)
+    exe = os.path.join(dest, os.path.basename(binary))
+    apps = os.path.join(share, "applications")
+    os.makedirs(apps, exist_ok=True)
+    entry = os.path.join(apps, DESKTOP_ID + ".desktop")
+    lines = ["[Desktop Entry]", "Type=Application", "Name=SelfPrivacy", f"Comment={_desktop_str('Your SelfPrivacy server: ' + server)}",
+             f"Exec={_desktop_exec(exe)}", f"Path={_desktop_str(dest)}", f"Icon={_desktop_str(icon)}" if icon else None,
+             "Terminal=false", "Categories=Network;", "Keywords=selfprivacy;server;", "StartupNotify=true",
+             f"StartupWMClass={os.path.basename(binary)}"]
+    with open(entry + ".new", "w") as f:
+        f.write("\n".join(x for x in lines if x) + "\n")
+    os.replace(entry + ".new", entry)
+    return exe, entry, dest
+
+
 def cmd_app(args):
     """Build the SelfPrivacy Flutter app for this computer and start it, against the box's PUBLIC url — works FROM ANYWHERE (the app
     reaches the box over the public tunnel, not the LAN). Every argument is EXPLICIT and REQUIRED (--domain, the token — a secret, asked
@@ -5411,6 +5475,14 @@ def cmd_app(args):
         sys.exit(f"{RED}no app was built{OFF} — flutter build linux ended without an error, but this build wrote no app in "
                  f"{os.path.join(appdir, 'build', 'linux', '*', 'debug', 'bundle')}")
     print(f"\n{GREEN}✓ the app has been built at:{OFF}\n   {link(binary)}")
+    if getattr(args, "desktop", False):   # req 237
+        server = f"{defines['ONION_DOMAIN']} (over Tor)" if onion else (args.domain if args.apex else f"api.{args.domain}")
+        binary, entry, dest = install_desktop(binary, appdir, server=server)
+        print(f"{GREEN}✓ among this computer's programs:{OFF} press the Super key (⊞ — Activities) and type SelfPrivacy\n"
+              f"   the program: {link(binary)}  {GREY}(a copy: a new build or a fresh clone leaves it as it is){OFF}\n"
+              f"   its entry:   {link(entry)}\n"
+              f"   {GREY}--desktop again replaces it. To remove it:{OFF}\n"
+              f"   rm -r {shlex.quote(dest)} {shlex.quote(entry)}")
     print(f"{GREEN}launching it …{OFF} {GREY}(it holds the server's API token: it is yours only){OFF}")
     sys.stdout.flush()
     subprocess.run([binary], cwd=os.path.dirname(binary))
@@ -5723,6 +5795,8 @@ def build_parser():
     apx = ap.add_mutually_exclusive_group(required=False)
     apx.add_argument("--apex", dest="apex", action="store_true", help="app talks to the apex host (single-hostname tunnel: tailscale/cloudflare-quick/ngrok/pinggy/localtunnel)")
     apx.add_argument("--no-apex", dest="apex", action="store_false", help="app talks to api.<domain> (full real-domain stack)")
+    ap.add_argument("--desktop", action="store_true", help="also put the app among this computer's programs, like VLC or Calculator: "
+                    "the Super key, type SelfPrivacy (a copy in ~/.local/share/selfprivacy-app; --desktop again replaces it; req 237)")
     ap.set_defaults(fn=cmd_app, apex=None)   # (--apex / --no-apex: required for an https address, none for an onion one — app_args)
 
     apkp = sub.add_parser("apk", help="build the app for an Android phone (.apk) that talks to the box's PUBLIC url (req 201); ALL args explicit+required")
