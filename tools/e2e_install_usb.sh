@@ -66,6 +66,7 @@ ISO_FLAKE=${ISO_FLAKE:-github:selfprivacy-over-alternative-nets/selfprivacy-inst
 FLAKE=${FLAKE:-${ISO_FLAKE%%#*}}                       # the stamp's pins: the image's own flake, from git
 ISO=${ISO:-}                                           # a prebuilt installer .iso; else built/fetched from ISO_FLAKE
 IP=${IP:-}; MAC=${MAC:-}                               # optional: IP is tried first; else the box is discovered by the key
+SEEN=""                                                # req 238: "installed" once the server is found only after the stick installed it
 USB_CONFIRMED=${USB_CONFIRMED:-}                       # = USB_DEV when selfprivacy already showed the drive and had it confirmed
 TARGET_DISK=${TARGET_DISK:-only}                       # only | ask | <the disk's serial number>
 WIFI_SSID=${WIFI_SSID:-}; WIFI_PSK=${WIFI_PSK:-}; CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN:-}; TAILSCALE_AUTHKEY=${TAILSCALE_AUTHKEY:-}
@@ -379,17 +380,38 @@ if [ -z "$SP_STICK_READY" ]; then   # (req 216: what you do, short; the rest in 
   sp_detail "    This computer watches when it is on the same network (the server is the one host that accepts this install's key)."
   echo
 fi
-echo "looking for the server started from the stick (up to 20 min) ..."
-if hit=$(sp_discover_by_key "$KEY" 1200 live "$IP"); then
-  IP=${hit%% *}; MAC=${hit##* }
-  good ">>> found: the installer runs on the server at root@$IP (MAC $MAC)"
+echo "looking for the server started from the stick (up to 30 min) ..."
+# req 238: the stick's installer — or the server it has already installed: a stick whose computer was where this computer does not look
+# (2026-12-18: its cable in another router than this computer's wifi) installs by itself, and the server it made joins the wifi the
+# stick carried. The run then goes on with that server, in orange: the install itself was not watched.
+# (the user, 2026-12-18: 30 minutes, not 20. With --wifi the stick joins that wifi before it installs — this computer's own, step 7
+# checked — so it is seen while it installs.) SP_FIND_WAIT: a test's own seconds.
+if hit=$(sp_discover_by_key "$KEY" "${SP_FIND_WAIT:-1800}" started "$IP"); then
+  read -r IP MAC SEEN <<< "$hit"
+  if [ "$SEEN" = installed ]; then
+    sp_late_tint
+    act ">>> found the server at root@$IP (MAC $MAC) — but only after the stick had installed it: this computer did not see the install."
+    act "    (While it installed it was on another network than this computer: a cable into another router, or another wifi.)"
+    act "    The run goes on with the installed server, in orange: what follows is checked as ever, but the stick's own lines of the"
+    act "    install are not in this run's log. Take the stick out of the server."
+  else
+    good ">>> found: the installer runs on the server at root@$IP (MAC $MAC)"
+  fi
 else
-  echo "the server did not show up on this network. The stick installs by itself wherever it is started — but this computer"
-  echo "can only watch, stamp and verify a server on its own network: is its cable in the same router? (its SSH accepts only $KEY)"
+  echo "the server did not show up on this computer's network (it looked on $(sp_lan_nets | sed 's/\([0-9]\)\( \|$\)/\1.x\2/g'))."
+  echo "The stick installs by itself wherever it is started — but this computer can only watch, stamp and verify a server on its own"
+  echo "network: is the server's cable in the router this computer is on? A cable into another router puts it on another network."
+  echo "(Its SSH accepts only $KEY.)"
   exit 1
 fi
 fi
 
+if [ "$SEEN" = installed ]; then   # req 238: the install is over — what steps 4 and 5 would have watched, read on the server
+  FW=$(box '[ -d /sys/firmware/efi ] && echo uefi || echo bios' 2>/dev/null || true)
+  DISK=$(box 'p=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -1); [ -z "$p" ] || echo "/dev/$p"' 2>/dev/null || true)
+  sp_detail "   the stick installed SelfPrivacy${DISK:+ on $DISK}${FW:+ ($FW)} before this computer saw the server: steps 4 and 5 not watched"
+  wiped=""; end=installed
+else
 say "4. the server's disk (ERASED)"
 s=""
 for _ in $(seq 1 90); do s=$(st state); case "$s" in countdown|choose|installing|wifi|remove-stick|installed|failed|pull-stick) break ;; esac; sleep 2; done
@@ -472,6 +494,7 @@ case "$end" in
   *) if [ -n "$out_now" ]; then [ -n "$greeted" ] || good "   >>> Great — the server restarts now."   # (the stick was pulled: the installer goes with it)
      else echo "   (the connection to the installer ended — the server is restarting, or it lost its network; looking for it)"; fi ;;
 esac
+fi   # (steps 4 and 5: not when the stick had installed the server before this computer saw it — req 238)
 
 if net; then   # the installer is done with this computer: the boot server ends (all it set here put back) — and the server's cable
   sp_netboot_stop   # goes where it stays
@@ -547,7 +570,7 @@ if [ -n "$WIFI_SSID" ]; then
     sp_good "the server answers on wifi alone at root@$IP"
   fi
 fi
-echo "[dash-found] IP=$IP MAC=${MAC:-?}${DISK:+ DISK=$DISK}${FW:+ BOOT=$FW}"
+echo "[dash-found] IP=$IP MAC=${MAC:-?}${DISK:+ DISK=$DISK}${FW:+ BOOT=$FW}$( [ "$SEEN" != installed ] || echo " SEEN=after-install")"
 
 quiet "7. stamp the box with its build identity"
 printf '%s' "$(stamp_json)" | ssh $SSHO "root@$IP" "cat > /etc/dev-test-build.json"

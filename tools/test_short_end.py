@@ -204,5 +204,70 @@ kp.get = lambda title: (title, "x/" + title)
 check("KeePass.newest: the newest dated title of that start, never one in the recycle bin",
       kp.newest("SelfPrivacy API token (install of ")[0] == "SelfPrivacy API token (install of 2026-12-16 14:05)", str(kp.newest("SelfPrivacy API token (install of ")))
 
+print("== 9. req 238: the server found only after the stick had installed it — the rest of the run's screen orange")
+
+
+class TtyOut(io.StringIO):
+    """A screen that says it is a terminal (colours on)."""
+    def isatty(self):
+        return True
+
+
+TINT_CMD = (r'printf "\033[1;32m✓\033[0m before\n"; echo "[sp-tint] orange"; printf "\033[1;32m✓\033[0m after\n"; '
+            r'printf "\033[1;31mbad\033[0m stays red\n"; echo a plain line')
+
+
+def tint_run(screen):
+    entry = {"id": "reach.test-tint", "name": "stand-in chain", "category": "reach", "needs_box": False, "cmd": TINT_CMD, "cwd": "."}
+    with contextlib.redirect_stdout(screen):
+        d.open_run_log()
+        try:
+            d.run_entry(entry, step=d.INSTALL_LAST_STEP + 1)
+        finally:
+            d.close_run_log()
+    return screen.getvalue(), newest_log()
+
+
+saved = {n: getattr(d, n) for n in ("DATA", "LOGS", "MEDIA", "repos_behind_upstream")}
+d.DATA, d.LOGS, d.MEDIA = os.path.join(tmp, "results.jsonl"), os.path.join(tmp, "logs"), os.path.join(tmp, "media")
+d.repos_behind_upstream = (lambda *a, **k: [])
+_nc = os.environ.pop("NO_COLOR", None)
+_cast = os.environ.get("SP_CLI_CAST")
+os.environ["SP_CLI_CAST"] = "0"   # (a terminal here: no recording of it)
+try:
+    scr, lg = tint_run(TtyOut())
+    before, _, after = scr.partition("before")
+    O, OB = d.ORANGE, "\033[1;38;5;208m"
+    check("the marker line itself is shown nowhere (the log has it only in the step's command, its '▶' line)",
+          "[sp-tint]" not in scr and not any(x.startswith("[sp-tint]") for x in lg.splitlines()), scr)
+    check("what came before it keeps its colours", "\033[1;32m✓" in before and O not in before, repr(before))
+    check("after it: a colour becomes orange (bold stays bold), a reset goes back to orange",
+          OB + "✓" in after and "\033[1;32m" not in after and d.OFF + O + " after" in after, repr(after))
+    check("…red stays red", "\033[1;31mbad" in after, repr(after))
+    check("…a plain line orange too", O + "a plain line" in after, repr(after))
+    check("the end of the run says why it was orange — in orange — and leaves the terminal as it was",
+          "found the server only after the stick had installed it" in after and scr.endswith(d.OFF + "\n") or scr.rstrip("\n").endswith(d.OFF), repr(scr[-200:]))
+    check("the run's log: plain text, the note where the orange began and the note at the end",
+          "\033" not in lg and "(from here on the screen is orange" in lg and "the install itself was not watched" in lg, lg[-600:])
+    scr2, _ = tint_run(TtyOut())
+    check("the next run is not orange (until its own marker)", O + "a plain line" in scr2 and "\033[1;32m✓\033[0m before" in scr2, repr(scr2[:200]))
+    scr3 = io.StringIO()
+    s3, lg3 = tint_run(scr3)
+    check("no terminal (a file, a pipe): no orange, the end note in plain words",
+          "\033[38;5;208m" not in s3 and "\033[1;38;5;208m" not in s3 and "the install itself was not watched" in s3, repr(s3[-300:]))
+    os.environ["NO_COLOR"] = "1"
+    s4, _ = tint_run(TtyOut())
+    check("…nor with NO_COLOR", "38;5;208m" not in s4 and "the install itself was not watched" in s4, repr(s4[-300:]))
+    check("tinted() with no tint: the text as it is", d.tinted("\033[1;32mx\033[0m") == "\033[1;32mx\033[0m")
+finally:
+    os.environ.pop("NO_COLOR", None)
+    os.environ.pop("SP_CLI_CAST", None)
+    if _cast is not None:
+        os.environ["SP_CLI_CAST"] = _cast
+    if _nc is not None:
+        os.environ["NO_COLOR"] = _nc
+    for n, v in saved.items():
+        setattr(d, n, v)
+
 print(f"\n{'all good' if not bad else str(bad) + ' problem(s)'}")
 sys.exit(1 if bad else 0)

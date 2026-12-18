@@ -36,8 +36,13 @@
 #   sp_good            <line>                       a step that went right: "   ✓ <line>", the ✓ green when colours are on
 #   sp_discover_by_key <key> [seconds] [want] [ip]  the one host on the LAN that accepts this install's key → "IP MAC" (req 190);
 #                                                want = any | live (the installer the stick started) | installed (the server it
-#                                                installed); ip = an address to try first
+#                                                installed) | started (either: "IP MAC live" or "IP MAC installed" — req 238);
+#                                                ip = an address to try first
 #   sp_sweep_by_key    <key> <want> [ip]            the same, one look instead of waiting
+#   sp_lan_nets                                     the networks those look on: this computer's own private /24s ("192.168.1" …)
+#   sp_late_tint                                    req 238: the server was found only after the stick had installed it — the rest of
+#                                                the run in orange (its colours; under selfprivacy a "[sp-tint] orange" line: the rest
+#                                                of the whole run)
 #   sp_pins_from_flake <flake url | dir>            {"flake","revision","pins":{…}} for the box's build stamp — from git, or a dir's lock
 # Sourced by tools/e2e_install_usb.sh. Every function prints what it did; none asks a question. SP_SUDO (default sudo) runs what
 # needs root; the test sets it empty and works on files.
@@ -379,27 +384,41 @@ sp_verify_written(){   # after dd: the first <image size> bytes of the stick are
   echo "VERIFY FAILED: $dev does not hold $iso — do not boot from it"; return 1
 }
 
+sp_lan_nets(){   # this computer's own private networks, as the sweep looks on them: "192.168.1" … (SP_SWEEP_NETS: the test names its own)
+  echo ${SP_SWEEP_NETS:-$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | awk -F/ '{print $1}' | awk -F. '/^10\.|^192\.168\.|^172\./{print $1"."$2"."$3}' | sort -u)}
+}
+
 sp_sweep_by_key(){   # one look: the host that accepts this install's key and is what is wanted → "IP MAC" (MAC "?" when unknown)
-  local key="$1" want="${2:-any}" first="${3:-}" remote p n hit pids   # live: the installer the stick started (it carries /iso/sp);
+  local key="$1" want="${2:-any}" first="${3:-}" remote p n hit pids k   # live: the installer the stick started (it carries /iso/sp);
   case "$want" in                                                  # installed: the server that installer made (/etc/sp-installed)
     live) remote='test -e /iso/sp/authorized_keys' ;;
     installed) remote='test -e /etc/sp-installed && ! test -e /iso/sp' ;;
+    # req 238: either one, and which ("IP MAC live|installed") — a stick that installed while this computer could not see it (its
+    # cable on another network) is found once the server it made is where this computer looks
+    started) remote='if test -e /iso/sp/authorized_keys; then echo live; elif test -e /etc/sp-installed; then echo installed; else exit 1; fi' ;;
     *) remote=true ;;
   esac
   # every try is cut off after 15 s: an installer whose stick was just pulled still takes the connection, and then answers nothing
-  if [ -n "$first" ] && timeout 15 ssh -n -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=3 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "root@$first" "$remote" >/dev/null 2>&1; then
-    echo "$first $(eval "${SP_NEIGH_CMD:-ip neigh}" 2>/dev/null | awk -v i="$first" '$1==i && $4=="lladdr"{print $5; f=1; exit} END{if(!f) print "?"}')"; return 0
+  if [ -n "$first" ] && k=$(timeout 15 ssh -n -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=3 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "root@$first" "$remote" 2>/dev/null); then
+    echo "$first $(eval "${SP_NEIGH_CMD:-ip neigh}" 2>/dev/null | awk -v i="$first" '$1==i && $4=="lladdr"{print $5; f=1; exit} END{if(!f) print "?"}')${k:+ $k}"; return 0
   fi
-  if [ "${SP_SWEEP:-1}" = 1 ]; then   # sweep every local /24 so the neighbours are known (SP_SWEEP_NETS: the test names its own, like "192.0.2")
-    for p in ${SP_SWEEP_NETS:-$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | awk -F/ '{print $1}' | awk -F. '/^10\.|^192\.168\.|^172\./{print $1"."$2"."$3}' | sort -u)}; do
+  if [ "${SP_SWEEP:-1}" = 1 ]; then   # sweep every local /24 so the neighbours are known
+    for p in $(sp_lan_nets); do
       pids=()   # (its own pings by number: a plain `wait` in $(…) spins while the script has a job of its own — sp_countdown)
       for n in $(seq 1 254); do ping -c1 -W1 "$p.$n" >/dev/null 2>&1 & pids+=($!); done; wait "${pids[@]}" 2>/dev/null || true
     done
   fi
   hit=$(eval "${SP_NEIGH_CMD:-ip neigh}" 2>/dev/null | awk '$4=="lladdr"{print $1" "$5}' | sort -u |
-    SP_REMOTE="$remote" xargs -r -P 32 -n 2 sh -c 'timeout 15 ssh -n -i "$0" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=3 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "root@$1" "$SP_REMOTE" >/dev/null 2>&1 && echo "$1 $2"' "$key" 2>/dev/null | head -1)
+    SP_REMOTE="$remote" xargs -r -P 32 -n 2 sh -c 'k=$(timeout 15 ssh -n -i "$0" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=3 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "root@$1" "$SP_REMOTE" 2>/dev/null) && echo "$1 $2${k:+ $k}"' "$key" 2>/dev/null | head -1)
   [ -n "$hit" ] && { echo "$hit"; return 0; }
   return 1
+}
+
+sp_late_tint(){   # req 238 (the user, 2026-12-18: "if it carries on without finding it, make the output orange to indicate the follow up
+  # answers were not perfect"): what this script shows from here on in orange (red stays red); under selfprivacy the marker line makes the
+  # rest of the whole run orange (its route, KeePass, the app's commands)
+  if [ -n "${C_0:-}" ]; then local o=$'\033[38;5;208m' ob=$'\033[1;38;5;208m'; C_STEP=$ob; C_SUB=$o; C_OK=$ob; C_WARN=$ob; C_B=$ob; C_DIM=$o; fi
+  [ -z "${SP_RUN_LOG:-}" ] || echo "[sp-tint] orange"
 }
 
 sp_discover_by_key(){   # the server is the ONE host on the LAN that accepts this install's key (nothing else has it): look until it

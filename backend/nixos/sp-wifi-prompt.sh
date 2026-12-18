@@ -5,7 +5,8 @@
 #   sp-wifi-prompt.sh prompt    the prompt on the screen (selfprivacy-wifi-prompt, on tty1)
 #   sp-wifi-prompt.sh online    exits 0 when this server is online (to look by hand, over SSH)
 # Environment: SP_WIFI_AFTER (seconds without internet before the prompt; 120), SP_WIFI_CHECK (host:port that must answer; the
-# place this server takes its software from, cache.nixos.org:443).
+# place this server takes its software from, cache.nixos.org:443), SP_WIFI_NEED=wifi (req 238: the stick's installer, whose install
+# line asked for a wifi — the prompt ends once a wifi is joined, not once there is internet: a cable is not enough there).
 #
 # A wifi picked here becomes a NetworkManager connection like the one the installer wrote for the stick's wifi: saved for root
 # only, joined by itself after every start. nmcli makes the connection (it writes the wifi's name the way NetworkManager reads it),
@@ -36,6 +37,10 @@ connects(){ timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "${CHECK##*:}" 2
 # must not hide a working IPv4 — one connection to the name would wait on IPv6 until it gave up.
 reaches(){ local a; for a in $(addresses); do connects "$a" && return 0; done; return 1; }
 online(){ has_route && reaches; }
+NEED=${SP_WIFI_NEED:-}
+# what ends the prompt: the internet — or, where a wifi is asked for (SP_WIFI_NEED=wifi), a wifi joined and the internet
+done_yet(){ if [ "$NEED" = wifi ]; then [ -n "$(device_of wifi)" ] && online; else online; fi; }
+headline(){ if [ "$NEED" = wifi ]; then printf '%sThe installer joins a wifi%s (the install line asked for one):' "$B" "$O"; else printf '%sSelfPrivacy has no internet.%s' "$B" "$O"; fi; }
 
 look(){   # <device>: what the server sees through it, in words — its address, the router, the check's name, IPv4, IPv6
   local dev=$1 a gw addrs v4 v6 out
@@ -193,7 +198,7 @@ read_password(){   # the password, key by key, into PW; 1 = no more keys (stdin 
 
 draw(){   # the screen: the state, the wifis in range (into LIST), the question
   local line sig sec name bars i=0 names joined known="" k dev looks=""
-  printf '\e[H\e[2J\e[3J%sSelfPrivacy has no internet.%s Looking for wifis ...\n' "$B" "$O"
+  printf '\e[H\e[2J\e[3J%s Looking for wifis ...\n' "$(headline)"
   LIST=()
   [ "$(wifi_devices)" -eq 0 ] || mapfile -t LIST < <(scan)
   names=$(for line in "${LIST[@]}"; do printf '%s\n' "${line#*"$TAB"*"$TAB"}"; done)
@@ -208,11 +213,12 @@ draw(){   # the screen: the state, the wifis in range (into LIST), the question
   # a cable or a wifi that is connected, but without internet: what the server sees through it (photograph it for whoever helps)
   for dev in $(device_of ethernet); do looks+="  Cable ($dev): $(look "$dev")"$'\n'; done
   for dev in $(device_of wifi); do looks+="  Wifi \"$joined\" ($dev): $(look "$dev")"$'\n'; done
-  printf '\e[H\e[2J\e[3J%sSelfPrivacy has no internet.%s  Cable: %s%s\n%s' "$B" "$O" "$(cable)" "$known" "$looks"
+  printf '\e[H\e[2J\e[3J%s  Cable: %s%s\n%s' "$(headline)" "$(cable)" "$known" "$looks"
   if [ "$(wifi_devices)" -eq 0 ]; then
     printf 'This computer shows no wifi (or has no driver for it): plug in a cable.\nStill trying by itself every minute.\n\n'
   else
-    printf 'Still trying by itself every minute. Plug in a cable, or pick a wifi:\n\n'
+    if [ "$NEED" = wifi ]; then printf 'Still trying by itself every minute. Pick a wifi (a cable is not enough here):\n\n'
+    else printf 'Still trying by itself every minute. Plug in a cable, or pick a wifi:\n\n'; fi
     for line in "${LIST[@]}"; do
       i=$((i + 1)); sig=${line%%"$TAB"*}; sec=${line#*"$TAB"}; sec=${sec%%"$TAB"*}; name=${line#*"$TAB"*"$TAB"}
       bars="█   "; [ "$sig" -lt 30 ] || bars="██  "; [ "$sig" -lt 55 ] || bars="███ "; [ "$sig" -lt 80 ] || bars="████"
@@ -328,7 +334,7 @@ join_wifi(){   # <name> <security as nmcli shows it; "?" = not known (a wifi not
   log "joined \"$name\"; saved"
   printf '%sConnected to "%s".%s It is saved: this server joins it by itself after every start.\nIs the internet there? ' "$G" "$name" "$O"
   for _ in 1 2 3 4 5 6; do
-    if online; then finish "Online by wifi \"$name\"."; return; fi
+    if done_yet; then finish "Online by wifi \"$name\"."; return; fi
     printf '.'; sleep 5
   done
   MSG="${Y}Connected to \"$name\", but no internet through it yet.${O} Still trying every minute; or pick another wifi, or plug in a cable."
@@ -342,15 +348,15 @@ prompt(){
   trap 'tty_back; trap - TERM EXIT; kill -TERM $$' TERM
   trap 'tty_back; trap - HUP EXIT; kill -HUP $$' HUP
   chvt 1 2>/dev/null || true
-  if online; then log "online already: no wifi prompt"; return 0; fi
-  log "no internet: the wifi prompt is on the screen (tty1)"
+  if done_yet; then log "online already$( [ "$NEED" != wifi ] || echo ", on a wifi"): no wifi prompt"; return 0; fi
+  log "no internet$( [ "$NEED" != wifi ] || echo " by wifi (one is asked for)"): the wifi prompt is on the screen (tty1)"
   while [ "$DONE" = 0 ]; do
     draw
     while :; do
       IFS= read -r -t 5 ans && break
       rc=$?
       [ "$rc" -gt 128 ] || sleep 5   # nothing to read from (no keyboard): just keep waiting for the internet
-      if online; then finish "Online $(how)."; return 0; fi
+      if done_yet; then if [ "$NEED" = wifi ]; then finish "On the wifi \"$(joined_wifi)\"."; else finish "Online $(how)."; fi; return 0; fi
     done
     ans=${ans//[[:space:]]/}
     case $ans in

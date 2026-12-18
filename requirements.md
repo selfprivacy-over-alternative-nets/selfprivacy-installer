@@ -2582,3 +2582,55 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       with a space, a second `--desktop` replaces, none without it or after a failed build, the copy started). The real build of
       2026-12-18 installed into a scratch folder and started off-screen (Xvfb): it runs from the copy; its window says
       `WM_CLASS "selfprivacy"` and `_GTK_APPLICATION_ID "org.selfprivacy.app"`. Not tried: a real `--desktop` run on the desktop.
+
+## A server on another network than this computer (2026-12-18)
+
+238. **With `--wifi` the stick joins that wifi before it installs, a cable or not; the computer looks 30 minutes for the server, and
+     a server it finds only after the stick installed it is taken up, the rest of the run in orange.**
+    - Asked 2026-12-18, during a real install with `--wifi` that never found the server: *"I specified wifi however I also plugged
+      in an ethernet cable … Could it be that my installer cannot find it because it is over ethernet connected even though wifi
+      was specified, and that the target does not say I don't have wifi internet … because it has ethernet?"* — to the two
+      proposals (the stick joins the wifi beside a cable; the computer also takes up a server that has already installed): *"yes
+      to both (But if it carries on without finding it, make the output orange to indicate the follow up answers were not
+      perfect)."* — and then: *"Basically I want you to enforce it asks /connects with wifi if wifi is specified, even if it may
+      already have lan access. Also make the waiit of 20 minutes to 30 minutes in the installer."*
+    - **What happened**: the cable went into another router than the one making the wifi, so the server got an address on another
+      network than this computer's. The stick took the internet from the cable (a cable first, req 216), never joined the wifi, and
+      installed by itself in 8 minutes. This computer looks only on its own networks, so it never saw the stick's installer. The
+      installed server joined the wifi at its first start, but the line's step 11 looked only for the stick's installer and gave up
+      after 20 minutes. The install itself was fine; the run's later steps (checks, KeePass, the app's commands) never ran.
+    - **On the stick** (`backend/installer/sp-install.sh`): with a wifi on the stick (`--wifi`) and a wifi device, that wifi is
+      joined right after the stick's credentials are read, before the disk's countdown (`wifi_early`), and the install goes on only
+      once a wifi is joined: a cable that gives the internet is not enough (`ready`). The install line checked that this wifi is
+      this computer's own (step 7), so this computer finds the server there while it installs, and can answer the disk question.
+      The wifi is tried for 3 minutes (*Joining the wifi '…'*, counted down); not joined by then, the screen shows the wifi menu,
+      as without any internet: *the wifi '…' was not joined: pick a wifi on this computer's screen (a cable is not enough: the
+      install line asked for a wifi)*. The menu (`nixos/sp-wifi-prompt.sh`, `SP_WIFI_NEED=wifi`, set by the screen when the run
+      asked for a wifi) then ends once a wifi is joined, not once there is internet; it says *Pick a wifi (a cable is not enough
+      here)*. No wifi joined after an hour: the install stops before anything is erased. A cable stays the way to the internet
+      (NetworkManager prefers it); the internet line says both (`✓ online by cable (and on the wifi '…')`). Without `--wifi`,
+      without a wifi device, or over the network (req 231) nothing changes. The installed server's own menu (req 213) is unchanged:
+      there the internet by cable is enough.
+    - **On this computer** (`tools/e2e_install_usb.sh`, `tools/install_lib.sh`): step 11 looks 30 minutes (it was 20), for the
+      stick's installer **or** the server it has installed (`sp_sweep_by_key … started` answers `IP MAC live|installed`). A server
+      found already installed: it says so (found only after the stick had installed it; it was on another network than this
+      computer while it installed; take the stick out), leaves out steps 4 and 5 (they need the stick's installer), reads the disk
+      and the firmware on the server, records `SEEN=after-install` with the run, and goes on with the installed server (the
+      chain's step 6 on) as after a watched install. Never found: it names the networks it looked on (`192.0.2.x …`) and that a
+      cable into another router puts the server on another network.
+    - **Orange** (`sp_late_tint`; `selfprivacy`, `tinted`): from that line on, the rest of the whole run is orange on the screen:
+      the chain's steps, the route, KeePass, the app's commands. Every colour becomes orange (bold stays bold) except red: a failure
+      stays red. The run's end says why it was orange. The run's log stays plain text and notes where the orange began. No orange
+      without colours (not a terminal, `NO_COLOR`).
+    - Checked: `tools/test_sp_install.sh` (the wifi joined early beside a cable that answers at once, and tried on after a late
+      cable — a stick that stops trying once the cable answers fails it; not joined twice; the internet by cable but the wifi not
+      joined: it waits, the menu with its words, then on once joined; the screen told a wifi is needed; the menu with
+      `SP_WIFI_NEED=wifi` stays until a wifi is joined, without it a cable is enough; none of it over the network, without a wifi
+      device or without a wifi on the stick; joined before the countdown), `tools/test_install_lib.sh` (`started`: live,
+      installed, neither, an address to try first; `live` / `installed` answer as before; the chain's colours),
+      `tools/test_late_find.sh` (new: the real chain, a stand-in image written to a file, a fake ssh as the server — found already
+      installed: orange, steps 4–5 left out, the server not asked for the stick's installer, `SEEN=after-install`, stamped; never
+      found: the networks named; the stick's installer found: step 4 as before), `tools/test_short_end.py` section 9 (the orange
+      screen, red kept, the end note, the plain log, the next run not orange, none without a terminal or with `NO_COLOR`). Not
+      tried yet: a VirtualBox run (`test_usb_vm.sh` needs about 18 GB free; the laptop had 17 — its VMs have no wifi either) and a
+      real computer with a cable on another network.

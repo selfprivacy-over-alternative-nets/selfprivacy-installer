@@ -467,15 +467,17 @@ online(){ curl -sfI --max-time 8 https://cache.nixos.org/nix-cache-info >/dev/nu
 has_wifi(){ local w; for w in "$SYS"/class/net/*/wireless; do [ ! -e "$w" ] || return 0; done; return 1; }   # a wifi device with a driver
 
 online_how(){   # how this computer is online now, in words
-  local t n
+  local t n cable="" wifi=""
   command -v nmcli >/dev/null 2>&1 || { echo "online"; return 0; }
-  while IFS=: read -r t n; do [ "$t" != 802-3-ethernet ] || { echo "online by cable"; return 0; }; done < <(nmcli -t -f TYPE,NAME connection show --active 2>/dev/null)
   while IFS=: read -r t n; do
-    [ "$t" = 802-11-wireless ] || continue
-    [ "$n" != selfprivacy-wifi ] || n=${SECRET_WIFI_SSID:-$n}
-    printf "joined '%s'\n" "${n//\\:/:}"; return 0
+    case "$t" in
+      802-3-ethernet) cable=1 ;;
+      802-11-wireless) [ -z "$wifi" ] || continue; [ "$n" != selfprivacy-wifi ] || n=${SECRET_WIFI_SSID:-$n}; wifi=${n//\\:/:} ;;
+    esac
   done < <(nmcli -t -f TYPE,NAME connection show --active 2>/dev/null)
-  echo "online"
+  if [ -n "$cable" ]; then echo "online by cable${wifi:+ (and on the wifi '$wifi')}"
+  elif [ -n "$wifi" ]; then echo "joined '$wifi'"
+  else echo "online"; fi
 }
 
 WIFI_PID=""
@@ -488,40 +490,65 @@ wifi_try(){   # the stick's wifi, tried again and again in the background until 
 }
 wifi_stop(){ [ -z "$WIFI_PID" ] || kill "$WIFI_PID" 2>/dev/null || true; WIFI_PID=""; }
 
+# req 238: the stick's wifi is joined as soon as the stick is read — beside a cable too. The computer that wrote the stick looks for
+# this one on its own network, and its install line checked that the wifi is that computer's own; a cable may be in another router
+# (2026-12-18: the server took the internet from a cable on another network, installed by itself, and was never seen). A cable stays
+# the way to the internet (NetworkManager prefers it); the wifi is tried on until it is joined. Not over the network: there the
+# computer that started the installer knows where it is.
+WIFI_EARLY=""
+# req 238 (the user, 2026-12-18: "enforce it asks /connects with wifi if wifi is specified, even if it may already have lan access"):
+# with a wifi on the stick (the install line's --wifi) and a wifi device, the install goes on only once a wifi is joined — a cable
+# that gives the internet is not enough; not joined in time: the wifi menu, as without any internet. Not over the network.
+need_wifi(){ [ -n "${SECRET_WIFI_SSID:-}" ] && ! on_net && has_wifi; }
+wifi_joined(){ nmcli -t -f TYPE,NAME connection show --active 2>/dev/null | grep -q '^802-11-wireless:'; }
+ready(){ online && { ! need_wifi || wifi_joined; }; }   # (online: the cable or the wifi; with a wifi asked for, that wifi joined too)
+wifi_early(){
+  need_wifi || return 0
+  log "   joining the wifi '$SECRET_WIFI_SSID' — the computer that wrote this stick looks for this one there"
+  : > "$RUN/need-wifi"   # (the screen's wifi menu then ends once a wifi is joined, not once there is internet)
+  WIFI_EARLY=1; wifi_try
+}
+
 # The install downloads the system: first the internet. A cable answers at once; else the stick's wifi is joined (tried for
 # SP_WIFI_WAIT seconds, counted down); after that, on a computer with wifi, its screen shows a menu of the wifis in range (the
 # installed server's own, nixos/sp-wifi-prompt.sh) — a wifi picked there goes onto the server's disk too (secrets_apply).
+# req 238: with a wifi on the stick, joined from the start, and waited for even when a cable answers (ready).
 wait_online(){
   local t0=$SECONDS el wait=${SP_WIFI_WAIT:-180} limit=600 asked="" tried="" what
   log "## Getting internet access"
-  if online; then log "   ✓ $(online_how)"; return 0; fi
-  if [ -n "${SECRET_WIFI_SSID:-}" ] && has_wifi; then log "   waiting for the internet — a network cable, or the wifi '$SECRET_WIFI_SSID'"
+  if ready; then log "   ✓ $(online_how)"; return 0; fi
+  if need_wifi; then log "   waiting for the wifi '$SECRET_WIFI_SSID' — the install line asked for it: a cable alone is not enough"
+  elif [ -n "${SECRET_WIFI_SSID:-}" ] && has_wifi; then log "   waiting for the internet — a network cable, or the wifi '$SECRET_WIFI_SSID'"
   else log "   waiting for the internet — through this computer's network cable into your router"; fi
   [ -z "${SECRET_WIFI_SSID:-}" ] || has_wifi || log "   (this computer shows no wifi device, or the installer has no driver for it: the wifi '$SECRET_WIFI_SSID' cannot be joined)"
   ! has_wifi || limit=3600
   while :; do
     el=$((SECONDS - t0))
-    if online; then
-      wifi_stop; log "   ✓ $(online_how)"
+    if ready; then
+      [ -n "$WIFI_EARLY" ] || wifi_stop   # (req 238: the stick's own wifi is tried on beside a cable, until it is joined)
+      log "   ✓ $(online_how)"
       [ -z "$asked" ] || set_state installing "erasing $DISK and installing SelfPrivacy for $DOMAIN on it" quiet
       return 0
     fi
-    if [ -z "$tried$asked" ] && [ "$el" -ge $(( wait < 30 ? wait / 2 : 15 )) ] && [ -n "${SECRET_WIFI_SSID:-}" ] && has_wifi; then   # (a cable first)
+    if [ -z "$tried$asked$WIFI_EARLY" ] && [ "$el" -ge $(( wait < 30 ? wait / 2 : 15 )) ] && [ -n "${SECRET_WIFI_SSID:-}" ] && has_wifi; then   # (a cable first)
       tried=1; log "   no internet over a cable — joining the wifi '$SECRET_WIFI_SSID' (then a wifi menu on this computer's screen)"; wifi_try
     fi
     if [ -z "$asked" ]; then
       if [ "$el" -ge "$wait" ] && has_wifi; then
         asked=1; wifi_stop
-        set_state wifi "no internet: pick a wifi on this computer's screen, or plug in a network cable"
+        if need_wifi && online; then set_state wifi "the wifi '$SECRET_WIFI_SSID' was not joined: pick a wifi on this computer's screen (a cable is not enough: the install line asked for a wifi)"
+        else set_state wifi "no internet: pick a wifi on this computer's screen$(need_wifi || echo ", or plug in a network cable")"; fi
       else
         # (the user, 2026-12-12: "Connecting through a network cable or wifi (whichever is quicker) (170s remaining)" — one line
         # for the whole wait, the cable and the stick's wifi alike; without a wifi to join, the cable alone)
-        if [ -n "${SECRET_WIFI_SSID:-}" ] && has_wifi; then what="Connecting through a network cable or wifi (whichever is quicker)"
+        if need_wifi; then what="Joining the wifi '$SECRET_WIFI_SSID'"
+        elif [ -n "${SECRET_WIFI_SSID:-}" ] && has_wifi; then what="Connecting through a network cable or wifi (whichever is quicker)"
         else what="Connecting through a network cable"; fi
         if has_wifi; then log "[sp-progress] $(( el * 100 / wait )) $el $wait $what ($(( wait - el ))s remaining)"
         else log "[sp-progress] $(( el * 100 / limit )) $el $limit $what ($(( limit - el ))s remaining)"; fi
       fi
     fi
+    if [ "$el" -ge "$limit" ] && need_wifi && online; then wifi_stop; fail "no wifi joined after $((limit / 60)) minutes — the install line asked for the wifi '$SECRET_WIFI_SSID' (pick one on this computer's screen); nothing is erased"; fi
     [ "$el" -lt "$limit" ] || { wifi_stop; fail "no internet after $((limit / 60)) minutes — the install downloads the system: plug this computer's network cable into your router$( ! has_wifi || echo ", or pick a wifi on its screen")"; }
     sleep 5
   done
@@ -931,7 +958,7 @@ cmd_run(){
     echo "sp-install run: this is not the live installer (from the stick or over the network) — nothing done" >&2; exit 1
   fi
   mkdir -p "$RUN"; chmod 700 "$RUN"
-  rm -f "$RUN/choice" "$RUN/choice-row" "$RUN/stick" "$RUN/state" "$RUN/detail"; : > "$RUN/log"
+  rm -f "$RUN/choice" "$RUN/choice-row" "$RUN/stick" "$RUN/state" "$RUN/detail" "$RUN/need-wifi"; : > "$RUN/log"
   trap 'rc=$?; trap - EXIT; if [ "$rc" != 0 ] && [ "$(state)" != failed ]; then set_state failed "the install stopped (exit $rc) — the lines above say why"; fi; swapoff -a 2>/dev/null || true; exit "$rc"' EXIT
   set_state starting "reading what $(it) was given" quiet
   DOMAIN=$(read_domain) || fail "$(its) domain file ($SP/domain) holds no domain name"
@@ -951,6 +978,7 @@ cmd_run(){
        fail "this stick was not written completely (what dev-dashboard writes after the image is missing): nothing is erased. Write the stick again" ;;
   esac
   secrets_load
+  wifi_early
 
   sed 's/^/~ /' "$RUN/disks" >> "$RUN/log"
   [ -n "$(offered)" ] || fail "this computer has no disk SelfPrivacy can go on (sp-install disks shows why)"
@@ -1061,7 +1089,8 @@ wifi_menu(){   # the state is wifi: the installed server's own wifi menu, on thi
     echo; printf '%s%s%s\n' "$K_BAD" "$(scr < "$RUN/detail")" "$K_0"
     while [ "$(state)" = wifi ]; do nap 2; done; return 0
   fi
-  bash "$menu" prompt 2>/dev/null <&0 & wp=$!
+  if [ -e "$RUN/need-wifi" ]; then SP_WIFI_NEED=wifi bash "$menu" prompt 2>/dev/null <&0 & wp=$!   # (req 238: a wifi, not just the internet)
+  else bash "$menu" prompt 2>/dev/null <&0 & wp=$!; fi
   while kill -0 "$wp" 2>/dev/null; do
     [ "$(state)" = wifi ] || { nap 12; kill "$wp" 2>/dev/null || true; break; }   # (online: the menu says so for 10 s, then ends)
     nap 2

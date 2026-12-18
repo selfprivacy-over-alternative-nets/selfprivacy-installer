@@ -71,6 +71,7 @@ REL_ROOT = os.path.dirname(RESULTS_ROOT) if RESULTS_ROOT == _TR else ROOT
 GREEN, AMBER, RED, GREY, BOLD, OFF = "\033[32m", "\033[33m", "\033[31m", "\033[90m", "\033[1m", "\033[0m"
 CYAN = "\033[36m"
 STEP = "\033[1;36m"   # a section's heading, as the chain draws its steps (tools/install_lib.sh C_STEP)
+ORANGE = "\033[38;5;208m"   # req 238: the rest of a run whose server was found only after the stick had installed it
 
 
 # ── req 216: what an install line shows, and what it keeps ────────────────────────────────────────────────────────────────────
@@ -122,7 +123,8 @@ class _ScreenAndLog:
             self._screen.write("\r\033[K")
             _DOING = False
         self._log.feed(s)
-        return self._screen.write(s)
+        self._screen.write(tinted(s))
+        return len(s)
 
     def screen_only(self, s):
         """A line for the screen alone (a tool that keeps its own lines in the log: call_shown)."""
@@ -130,7 +132,7 @@ class _ScreenAndLog:
         if _DOING and s:
             self._screen.write("\r\033[K")
             _DOING = False
-        self._screen.write(s)
+        self._screen.write(tinted(s))
         self._screen.flush()
 
     def flush(self):
@@ -161,9 +163,48 @@ def open_run_log(when=None):
     return path
 
 
+# req 238 (the user, 2026-12-18: "if it carries on without finding it, make the output orange to indicate the follow up answers were not
+# perfect"): the chain found the server only after the stick had installed it — its "[sp-tint] orange" line (tools/install_lib.sh
+# sp_late_tint) turns the rest of the run's screen orange: every colour but red (what failed stays red), and the plain text too. The
+# run's log stays plain; the run's end says why it was orange.
+LATE_FIND = False
+TINT = None
+_SGR = re.compile(r"\x1b\[([0-9;]*)m")
+
+
+def late_tint():
+    """The rest of this run's screen in orange (only where it has colours: a terminal, no NO_COLOR)."""
+    global LATE_FIND, TINT
+    LATE_FIND = True
+    scr = sys.stdout._screen if isinstance(sys.stdout, _ScreenAndLog) else sys.stdout
+    TINT = ORANGE if scr.isatty() and not os.environ.get("NO_COLOR") else None
+    if RUNLOG:
+        RUNLOG.add("   (from here on the screen is orange: the server was found only after the stick had installed it — req 238)")
+
+
+def tinted(s):
+    """What goes onto the screen, in orange while TINT is set: a colour code becomes orange (bold stays bold), red stays red, a reset
+    goes back to orange; it ends with a reset, so nothing after the run is orange."""
+    if not TINT or not s:
+        return s
+
+    def one(m):
+        ps = m.group(1).split(";")
+        if ps in ([""], ["0"]):
+            return OFF + TINT
+        if any(p in ("31", "91") for p in ps):
+            return m.group(0)
+        return "\033[1;38;5;208m" if "1" in ps else TINT
+    return TINT + _SGR.sub(one, s) + OFF
+
+
 def close_run_log():
     """The run has ended: the screen is the screen again (a test runs cmd_run more than once)."""
-    global RUNLOG
+    global RUNLOG, LATE_FIND, TINT
+    if LATE_FIND:   # req 238: why the end of the run was orange
+        print("\n   ⚠ This run found the server only after the stick had installed it (its cable on another network than this computer,"
+              "\n     most likely): the orange part was checked as ever, but the install itself was not watched.")
+    LATE_FIND, TINT = False, None
     if isinstance(sys.stdout, _ScreenAndLog):
         sys.stdout.flush()
         sys.stdout = sys.stdout._screen
@@ -4471,6 +4512,10 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
             for line in proc.stdout:
                 line = _redact(line)
                 out_lines += 1
+                if line.startswith("[sp-tint] "):   # req 238: the rest of the run in orange
+                    log.write(line)
+                    late_tint()
+                    continue
                 _pm = progress_mark(line)
                 if _pm:   # a long step's progress: a bar on the screen, a line at every tenth in the log
                     _bar.show(_pm)

@@ -399,11 +399,72 @@ out=$(on 0 no no 180)
 out=$(on 2 no no 180)
 case "$out" in "## Getting internet access"$'\n'"   waiting for the internet — through this computer's network cable into your router"$'\n'"[sp-progress] 0 0 600 Connecting through a network cable (600s remaining)"*"   ✓ online by cable"$'\n'"rc=0 state=starting") ok "internet: no wifi here — it waits for the cable, counting down its 10 minutes" ;; *) fail "internet by a late cable: $out" ;; esac
 out=$(on 30 yes yes 4)
-case "$out" in *"waiting for the internet — a network cable, or the wifi 'Home Wifi'"*"no internet over a cable — joining the wifi 'Home Wifi'"*"[sp-progress] "*" Connecting through a network cable or wifi (whichever is quicker) ("*"s remaining)"*"== wifi: no internet: pick a wifi on this computer's screen, or plug in a network cable"*"   ✓ joined 'Home Wifi'"$'\n'"~ == installing: erasing /dev/sdz"*"rc=0 state=installing")
+case "$out" in *"waiting for the wifi 'Home Wifi' — the install line asked for it: a cable alone is not enough"*"no internet over a cable — joining the wifi 'Home Wifi'"*"[sp-progress] "*" Joining the wifi 'Home Wifi' ("*"s remaining)"*"== wifi: no internet: pick a wifi on this computer's screen"$'\n'*"   ✓ joined 'Home Wifi'"$'\n'"~ == installing: erasing /dev/sdz"*"rc=0 state=installing")
   ok "internet: the stick's wifi tried, then the wifi menu (state wifi), then back to installing once online — saying how" ;; *) fail "internet by wifi after the menu: $out" ;; esac
 [ -f "$T/nm-n/selfprivacy-wifi.nmconnection" ] && [ "$(stat -c %a "$T/nm-n/selfprivacy-wifi.nmconnection")" = 600 ] && ok "internet: the stick's wifi is a connection only root reads" || fail "internet: the stick's wifi connection"
 out=$(on 30 yes no 4)
 case "$out" in *"   waiting for the internet — through this computer's network cable"*"== wifi: no internet: pick a wifi"*"rc=0 state=installing") case "$out" in *"joining the wifi"*) fail "internet: it joined a wifi the stick does not have" ;; *) ok "internet: a stick without a wifi, on a computer with one — the menu too, after the wait" ;; esac ;; *) fail "internet, no stick wifi: $out" ;; esac
+
+# req 238: the stick's wifi is joined as soon as the stick is read — beside a cable too (the computer that wrote it looks for the server
+# on that wifi; a cable may be in another router) — and tried on while the cable gives the internet; never over the network
+if grep -q '^wifi_early()' "$SPI"; then
+  early(){   # <wifi device?> <stick wifi?> <over the network?> <how many looks fail> [<looks before the wifi is joined>]: wifi_early, then
+             # wait_online; nmcli's calls → $T/nm-calls
+    rm -rf "$RN"; echo 0 > "$T/looks"; : > "$T/nm-calls"; rm -f "$T/a/netboot"
+    if [ "$1" = yes ]; then : > "$T/sys/class/net/wlan0/wireless"; else rm -f "$T/sys/class/net/wlan0/wireless"; fi
+    [ "$3" = no ] || : > "$T/a/netboot"
+    SP_NM_CONNS="$T/nm-n" SP_WIFI_WAIT=4 spi "$T/a/sp" "$RN" "$T/a/stick" '
+      curl(){ local n; n=$(( $(cat '"$T"'/looks) + 1 )); echo $n > '"$T"'/looks; [ "$n" -gt '"$4"' ]; }
+      nmcli(){ echo "$*" >> '"$T"'/nm-calls; case "$*" in *"--active"*) echo "802-3-ethernet:Wired connection 1"; [ -z "${SECRET_WIFI_SSID:-}" ] || ! has_wifi || [ "$(cat '"$T"'/looks)" -lt '"${5:-0}"' ] || echo "802-11-wireless:selfprivacy-wifi" ;; *"connection up"*) command sleep 3 ;; esac; return 0; }
+      sleep(){ command sleep 0.3; }
+      '"$( [ "$2" = yes ] && echo 'SECRET_WIFI_SSID="Home Wifi"; SECRET_WIFI_PSK=12345678' )"'
+      DISK=/dev/sdz; DOMAIN=example.org; wifi_early; wait_online; echo "rc=$? state=$(state) early=${WIFI_EARLY:-} loop=$( [ -n "$WIFI_PID" ] && kill -0 "$WIFI_PID" 2>/dev/null && echo on || echo off)"'
+    rm -f "$T/a/netboot"
+  }
+  out=$(early yes yes no 0)
+  [ "$out" = "   joining the wifi 'Home Wifi' — the computer that wrote this stick looks for this one there"$'\n'"## Getting internet access"$'\n'"   ✓ online by cable (and on the wifi 'Home Wifi')"$'\n'"rc=0 state=starting early=1 loop=on" ] \
+    && grep -q "connection up selfprivacy-wifi" "$T/nm-calls" \
+    && ok "req 238: a cable that answers at once — the stick's wifi is joined all the same, from the start, and tried on beside the cable" || fail "req 238: wifi beside a cable: $out / $(tr '\n' '|' < "$T/nm-calls")"
+  [ "$(stat -c %a "$T/nm-n/selfprivacy-wifi.nmconnection" 2>/dev/null)" = 600 ] && ok "req 238: … as a connection only root reads" || fail "req 238: the early wifi's connection file"
+  out=$(early yes yes no 2)
+  case "$out" in "   joining the wifi 'Home Wifi'"*"waiting for the wifi 'Home Wifi' — the install line asked for it: a cable alone is not enough"*"   ✓ online by cable (and on the wifi 'Home Wifi')"$'\n'"rc=0 state=starting early=1 loop=on")
+    case "$out" in *"no internet over a cable — joining"*) fail "req 238: the wifi joined twice: $out" ;; *) ok "req 238: no internet at once, then the cable — the wifi is not joined a second time, and still tried beside the cable" ;; esac ;;
+    *) fail "req 238: late internet with the early wifi: $out" ;; esac
+  out=$(early yes yes no 0 20)
+  case "$out" in "   joining the wifi 'Home Wifi'"*"waiting for the wifi 'Home Wifi' — the install line asked for it: a cable alone is not enough"*"[sp-progress] "*" Joining the wifi 'Home Wifi' ("*"== wifi: the wifi 'Home Wifi' was not joined: pick a wifi on this computer's screen (a cable is not enough: the install line asked for a wifi)"*"   ✓ online by cable (and on the wifi 'Home Wifi')"$'\n'"~ == installing: erasing /dev/sdz"*"rc=0 state=installing"*)
+    ok "req 238: the internet by cable but the wifi not joined — it waits, then the wifi menu (a cable is not enough), then goes on once joined" ;;
+    *) fail "req 238: cable without the wifi: $out" ;; esac
+  [ -e "$RN/need-wifi" ] && ok "req 238: … and tells the screen's menu that a wifi is needed (not just the internet)" || fail "req 238: no need-wifi mark for the screen"
+  body=$(sed -n '/^wifi_menu(){/,/^}/p' "$SPI")
+  grep -q 'need-wifi' <<< "$body" && grep -q 'SP_WIFI_NEED=wifi bash "$menu" prompt' <<< "$body" && ok "req 238: the screen starts its menu with SP_WIFI_NEED=wifi when the run asked for a wifi" || fail "req 238: wifi_menu does not pass SP_WIFI_NEED"
+  # the menu itself (nixos/sp-wifi-prompt.sh): with SP_WIFI_NEED=wifi it ends once a wifi is joined, not once there is internet
+  WP="$(dirname "$SPI")/../nixos/sp-wifi-prompt.sh"; sed '/^case "\${1:-}" in$/,$d' "$WP" > "$T/wp-lib.sh"
+  menu(){   # <SP_WIFI_NEED> <sleeps before a wifi is joined>: the prompt with the internet by cable all along, no keyboard
+    local wp_after=$2 wp_n="$T/wp-n"
+    echo 0 > "$wp_n"
+    ( export SP_WIFI_NEED="$1"; . "$T/wp-lib.sh"
+      online(){ return 0; }; wifi_devices(){ echo 1; }; scan(){ :; }; saved_wifis(){ :; }; cable(){ echo "plugged in"; }; look(){ echo "-"; }; chvt(){ :; }
+      joined_wifi(){ echo "Home Wifi"; }; device_of(){ [ "$1" = wifi ] && [ "$(cat "$wp_n")" -ge "$wp_after" ] && echo wlan0; return 0; }
+      sleep(){ local c; c=$(cat "$wp_n"); [ "$c" -lt 50 ] || exit 3; echo $(( c + 1 )) > "$wp_n"; }   # (50 looks: given up — never for ever; wp_*: the menu's own functions have their n, …)
+      prompt; echo "rc=$?" ) < /dev/null 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g'
+  }
+  out=$(menu wifi 3)
+  case "$out" in *"The installer joins a wifi (the install line asked for one):"*"Pick a wifi (a cable is not enough here)"*"On the wifi \"Home Wifi\"."*"rc=0") ok "req 238: the menu with a wifi asked for — on the screen although the cable gives the internet, until a wifi is joined" ;;
+    *) fail "req 238: the menu (wifi asked for): $out" ;; esac
+  out=$(menu "" 3)
+  case "$out" in *"online already: no wifi prompt"*"rc=0") case "$out" in *"Pick a wifi"*) fail "req 238: the installed server's menu showed with a cable" ;; *) ok "req 238: … without it (the installed server's own): the internet by cable is enough, as before" ;; esac ;;
+    *) fail "req 238: the menu (no wifi asked): $out" ;; esac
+  out=$(early yes yes yes 0)
+  case "$out" in *"joining the wifi"*) fail "req 238: over the network the wifi is not joined early: $out" ;; *"rc=0 state=starting early= loop=off") ok "req 238: started over the network — no early wifi (the computer that started it knows where it is)" ;; *) fail "req 238: over the network: $out" ;; esac
+  out=$(early no yes no 0)
+  [ "$out" = "## Getting internet access"$'\n'"   ✓ online by cable"$'\n'"rc=0 state=starting early= loop=off" ] && ok "req 238: no wifi device — nothing joined early, as before" || fail "req 238: no wifi device: $out"
+  out=$(early yes no no 0)
+  case "$out" in *"joining the wifi"*) fail "req 238: a stick without a wifi joined one: $out" ;; *"rc=0 state=starting early= loop=off") ok "req 238: a stick without a wifi — nothing joined early" ;; *) fail "req 238: no stick wifi: $out" ;; esac
+  # in cmd_run: right after the stick's credentials are read, before the disk is chosen (so the computer that wrote it can answer)
+  body=$(sed -n '/^cmd_run(){/,/^}/p' "$SPI")
+  a=$(grep -n '^  secrets_load$' <<< "$body" | head -1 | cut -d: -f1); b=$(grep -n '^  wifi_early$' <<< "$body" | head -1 | cut -d: -f1); c=$(grep -n 'set_state countdown' <<< "$body" | head -1 | cut -d: -f1)
+  [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && ok "req 238: the wifi is joined right after the credentials are read, before the countdown" || fail "req 238: cmd_run's order: secrets_load $a, wifi_early $b, countdown $c"
+else echo "skip  req 238 (this sp-install.sh joins its wifi only without a cable: a backend before it)"; fi
 
 # the stick comes out (req 216): restart only once it is out — in bash alone; not out in time: it restarts anyway
 RS="$T/run-s"; rm -rf "$RS" "$T/sys/block/sdz"; mkdir -p "$T/sys/block/sdz"; : > "$T/sysrq"

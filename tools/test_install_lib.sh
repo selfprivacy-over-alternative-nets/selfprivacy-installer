@@ -43,6 +43,34 @@ hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$NB" sp_sweep_by_key "$T/key"
 [ "$hit" = "10.9.9.9 aa:aa:aa:aa:aa:09" ] && ok "discovery: an address to try first is only taken when it is what is looked for" || fail "discovery first-ip got '$hit'"
 hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$NB" sp_sweep_by_key "$T/key" live 10.9.9.8)
 [ "$hit" = "10.9.9.8 aa:aa:aa:aa:aa:08" ] && ok "discovery: … and taken at once when it is" || fail "discovery first-ip (hit) got '$hit'"
+# 3c. req 238: "started" — the installer the stick started OR the server it installed, and which one ("IP MAC live|installed"): a fake
+# ssh that runs the command on a folder per host; the other looks still answer "IP MAC" alone
+mkdir -p "$T/fs/10.9.9.8/iso/sp" "$T/fs/10.9.9.9/etc" "$T/fs/10.9.9.7"; : > "$T/fs/10.9.9.8/iso/sp/authorized_keys"; : > "$T/fs/10.9.9.9/etc/sp-installed"
+cat > "$T/bin/ssh" <<EOF
+#!/usr/bin/env bash
+host=""; for a in "\$@"; do case "\$a" in root@*) host=\${a#root@} ;; esac; done; cmd="\${*: -1}"
+[ -d "$T/fs/\$host" ] || exit 255
+cmd=\${cmd//\/iso\//$T/fs/\$host/iso/}; cmd=\${cmd//\/etc\//$T/fs/\$host/etc/}
+exec bash -c "\$cmd"
+EOF
+chmod +x "$T/bin/ssh"
+n8="printf '10.9.9.7 dev eth0 lladdr aa:aa:aa:aa:aa:07 STALE\n10.9.9.8 dev eth0 lladdr aa:aa:aa:aa:aa:08 STALE\n'"
+n9="printf '10.9.9.7 dev eth0 lladdr aa:aa:aa:aa:aa:07 STALE\n10.9.9.9 dev eth0 lladdr aa:aa:aa:aa:aa:09 REACHABLE\n'"
+hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$n8" sp_sweep_by_key "$T/key" started)
+[ "$hit" = "10.9.9.8 aa:aa:aa:aa:aa:08 live" ] && ok "req 238: discovery (started): the installer the stick started, said as live" || fail "req 238: started, live got '$hit'"
+hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$n9" sp_sweep_by_key "$T/key" started)
+[ "$hit" = "10.9.9.9 aa:aa:aa:aa:aa:09 installed" ] && ok "req 238: discovery (started): a server the stick has already installed, said as installed" || fail "req 238: started, installed got '$hit'"
+hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$n9" sp_sweep_by_key "$T/key" started 10.9.9.9)
+[ "$hit" = "10.9.9.9 aa:aa:aa:aa:aa:09 installed" ] && ok "req 238: … an address to try first too" || fail "req 238: started, first ip got '$hit'"
+hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="printf '10.9.9.7 dev eth0 lladdr aa:aa:aa:aa:aa:07 STALE\n'" sp_sweep_by_key "$T/key" started) \
+  && fail "req 238: a host that takes the key but is neither was taken: '$hit'" || ok "req 238: a host that takes the key but is neither installer nor installed server is not taken"
+hit=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$n8" sp_sweep_by_key "$T/key" live); h2=$(PATH="$T/bin:$PATH" SP_SWEEP=0 SP_NEIGH_CMD="$n9" sp_sweep_by_key "$T/key" installed 10.9.9.9)
+[ "$hit" = "10.9.9.8 aa:aa:aa:aa:aa:08" ] && [ "$h2" = "10.9.9.9 aa:aa:aa:aa:aa:09" ] && ok "req 238: live and installed still answer 'IP MAC' alone" || fail "req 238: live '$hit', installed '$h2'"
+[ "$(SP_SWEEP_NETS="192.0.2 198.51.100" sp_lan_nets)" = "192.0.2 198.51.100" ] && ok "req 238: the networks looked on, as the failure names them" || fail "req 238: sp_lan_nets"
+# … and the rest of the run in orange: the chain's colours (red stays), and the marker line for selfprivacy only under it
+o=$( C_0=$'\033[0m' C_BAD=$'\033[1;31m'; C_OK=$'\033[1;32m'; sp_late_tint; printf '%s|%s' "$C_OK" "$C_BAD" )
+[ "$o" = $'\033[1;38;5;208m|\033[1;31m' ] && ok "req 238: sp_late_tint — the chain's colours orange, red stays red, no marker without selfprivacy" || fail "req 238: sp_late_tint (colours) '$(printf '%q' "$o")'"
+o=$( SP_RUN_LOG=/dev/null; C_0=""; sp_late_tint ); [ "$o" = "[sp-tint] orange" ] && ok "req 238: … under selfprivacy the '[sp-tint] orange' line (no colours of its own: selfprivacy colours)" || fail "req 238: sp_late_tint marker '$o'"
 # 4. the pins for the stamp
 p=$(sp_pins_from_flake "$HERE/../backend")
 if echo "$p" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert set(d["pins"])=={"selfprivacy-api","nixpkgs"} and all(len(v)>=12 for v in d["pins"].values())' 2>/dev/null; then ok "pins from a directory's flake.lock"; else fail "pins dir: $p"; fi
