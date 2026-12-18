@@ -41,9 +41,14 @@ import argparse, datetime, json, os, re, sys, urllib.error, urllib.request
 
 API = "https://api.tailscale.com/api/v2"
 MACHINE = "selfprivacy"                    # the name the server asks Tailscale for (tools/add-cloudflare.sh)
-# req 234: the machines of the server's web addresses at the install (backend nixos/sp-tailscale.nix: one per nginx virtual host
-# <label>.<tailnet>.ts.net) — the API, the logins (Kanidm), Nextcloud; a service switched on later adds its own
-ADDRESS_MACHINES = ("api", "auth", "cloud")
+# req 234: the machines of the server's web addresses (backend nixos/sp-tailscale.nix: one per nginx virtual host
+# <label>.<tailnet>.ts.net) — at the install the API, the logins (Kanidm), Nextcloud; then each service switched on in the app.
+# A server of req 234 made them WITHOUT the tag (req 235 tags them), so a fresh install knows them by name: upstream's default
+# subdomains (our selfprivacy-nixos-config fork's sp-modules/*/module.nix, subdomainOption, read 2026-12-18) — a name changed
+# in the app is found only by the tag
+ADDRESS_MACHINES = ("api", "auth", "cloud")      # (at the install)
+LATER_MACHINES = ("actual", "element", "git", "gts", "hedgedoc", "mas", "meet", "mumble", "password", "roundcube", "social",
+                  "synapse", "vikunja", "writefreely")
 KEY_HOURS = 6                              # the server's key: a stick install takes 20-50 minutes, plus your walk to the server
 MIN_TOKEN_HOURS = 2                        # a token that runs out sooner cannot see a stick install through
 # Tailscale's admin console, its pages as Tailscale's docs name them (read 2026-12-09). A change at the site is a change here.
@@ -286,7 +291,7 @@ def look(token, machine=MACHINE):
     else:
         f["policy_why"] = _why(st, text)
     st, text, _ = call(token, "GET", "/tailnet/-/devices")
-    like = re.compile("(" + "|".join(re.escape(m) for m in (machine,) + ADDRESS_MACHINES) + r")(-\d+)?")
+    like = re.compile("(" + "|".join(re.escape(m) for m in (machine,) + ADDRESS_MACHINES + LATER_MACHINES) + r")(-\d+)?")
     f["machines"] = None
     if st == 200:
         devs = (_json(text) or {}).get("devices") or []
@@ -434,7 +439,7 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
     elif (named or makers) and fresh:
         if named:
             print(f"\n   Your tailnet already holds {'a machine' if len(named) == 1 else str(len(named)) + ' machines'} of an earlier install — "
-                  f"named like the server or its web addresses ({', '.join((machine,) + ADDRESS_MACHINES)} …) or with its tag {TAG}: "
+                  f"named like the server or its web addresses ({', '.join((machine,) + ADDRESS_MACHINES)}, git, synapse …) or with its tag {TAG}: "
                   + ", ".join(say(m) for m in named) + ".")
             print(f"   Left in, Tailscale would give the new ones other names ({machine}-1, auth-1 …), and their addresses would not reach them.")
             if any(m["online"] for m in named):
@@ -470,7 +475,7 @@ def setup(token, fresh=False, machine=MACHINE, confirm=None, now=None):
     elif named:
         add("note", f"in your tailnet: {', '.join(say(m) for m in named)} — this server, if it joined before; the step says so")
     else:
-        add("ok", f"no machine named {machine} (or {', '.join(ADDRESS_MACHINES)}) among the {f.get('count', 0)} in your tailnet: the names are free")
+        add("ok", f"no machine named {machine} (or {', '.join(ADDRESS_MACHINES)}, git, synapse … — a web address's name) among the {f.get('count', 0)} in your tailnet: the names are free")
     return out
 
 

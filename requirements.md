@@ -2493,6 +2493,10 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       addresses, or with the tag — and its key-makers (OAuth clients described *selfprivacy server*); your own OAuth clients and
       machines are not touched. A run that stops before the installed server was found deletes the key-maker it made; once the chain
       found the server (`ts_taken`), the key-maker is the server's and is kept.
+      The addresses' names are upstream's default subdomains — at the install api, auth, cloud; later git, synapse, element, mas,
+      meet, password, social, gts … (`LATER_MACHINES` in `tools/ts_api.py`, read in our nixos-config fork 2026-12-18): a req 234
+      server made the later ones without the tag, and left in they would take the new server's names (`git-1`). A name changed in
+      the app is found only by the tag.
     - **An installed server's Tailscale step** (not an install line) makes an auth key as before (req 202).
     - Checked: `tools/test_ts_api.py` (the stand-in API: the tag's lines, the key-maker — refused while the tag is not in the policy
       —, an earlier install's tagged machines and key-maker deleted on yes, yours kept, the key-maker deleted or kept at the run's end),

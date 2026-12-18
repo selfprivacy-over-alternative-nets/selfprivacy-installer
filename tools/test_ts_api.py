@@ -246,6 +246,17 @@ check("the tagged git and the old selfprivacy deleted, the old key-maker deleted
 check("… one question, naming the machines and the key-maker (when it was made)", len(asked) == 1 and "the machines and the key-maker" in asked[0]
       and "git (offline" in out and "made 2026-12-01" in out, out)
 
+print("== 2d. req 235: a req 234 server's machines of later services, made WITHOUT the tag (git, element, mas, synapse), are offered by name")
+fresh_tailnet()
+S["devices"] += [{"nodeId": f"n{h.upper()}CNTRL", "name": f"{h}.{TAILNET}", "hostname": h, "connectedToControl": False, "lastSeen": "2026-12-17T10:00:00Z"}
+                 for h in ("git", "element", "mas", "synapse", "meet-1")]
+S["devices"] += [{"nodeId": "nGITHUBCNTRL", "name": f"github-runner.{TAILNET}", "hostname": "github-runner", "connectedToControl": True},
+                 {"nodeId": "nMASTERCNTRL", "name": f"master.{TAILNET}", "hostname": "master", "connectedToControl": True}]
+fs, v, out, asked = run_setup(answer=True)
+check("untagged git, element, mas, synapse and meet-1 deleted with the old selfprivacy; the laptop and names that only start like one kept",
+      v == 0 and sorted(d["hostname"] for d in S["devices"]) == ["github-runner", "laptop", "master"], f"{[d['hostname'] for d in S['devices']]}")
+check("… in one question, each named", len(asked) == 1 and all(f"{h} (offline" in out for h in ("git", "element", "mas", "synapse", "meet-1")), out)
+
 print("== 3. … and you say no")
 fresh_tailnet()
 fs, v, out, asked = run_setup(answer=False)
