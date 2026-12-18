@@ -2516,6 +2516,43 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       CLI (1.104.5, `cmd/tailscale/cli/up.go`, `feature/oauthkey`): `--auth-key=file:` read first, a `tskey-client-` secret turned into
       a key with the tags given. Not tried yet: a real tailnet.
 
+## A reinstall keeps the HTTPS certificates (2026-12-18)
+
+236. **A reinstall on the Tailscale route keeps the earlier install's HTTPS certificates: Let's Encrypt is not asked again.**
+    - Asked 2026-12-18 (step 21 of a reinstall waited 10 minutes for `https://selfprivacy.<tailnet>.ts.net`; the server's log said
+      `429 … rateLimited: too many certificates (5) … retry after …`): *"I am developing so I like to simulate the actual
+      installation process the client goes through, however I expect I will need another 5 reinstalls of tailscale upcoming
+      week."* — chosen: keep the certificates on the server's own disk across reinstalls, and say Let's Encrypt's refusal plainly.
+    - **Why it happened**: Let's Encrypt gives one name at most 5 certificates a week. Each install is a new machine in the tailnet
+      with the same names (the old one deleted, req 235), and each new machine asked for a new certificate for each name.
+    - **On the stick** (`backend/installer/sp-install.sh`), the Tailscale route only: right before the erase, after the disk is
+      looked at once more, the partition labelled `selfprivacy` on the chosen disk is opened read-only (`ro,noload`: not even its
+      journal replayed). From the earlier system it copies each folder's certificate, key and ACME account key —
+      `/var/lib/tailscale/certs` and `/var/lib/tailscale-machines/<label>/certs` — into the stick's memory: files only (no links),
+      at most 64 KiB each, named `<name>.<tailnet>.ts.net.crt|key` or `acme-account.key.pem`, no folder outside the earlier system.
+      Nothing else of the earlier system is read; its machine state is not (the new install is a new machine). An earlier system
+      that cannot be opened is said, and the install goes on.
+    - **Onto the new disk**, once the live installer joined the tailnet (its domain known): the certificates of THIS tailnet's
+      names, each only with its key, in the same folders (keys root only, the folders 700, `/var/lib/tailscale-machines` 755 as
+      systemd makes it), and the log names them. Another tailnet's are left behind; not joined on the stick (the server joins at
+      its first start) → none kept. The copy in memory is dropped either way. Whatever fails here leaves that certificate out:
+      Tailscale then asks Let's Encrypt for it.
+    - **Tailscale uses them**: `tailscaled` (1.104.5, `feature/acme/certstore.go`) reads `<statedir>/certs/<name>.crt|key`, checks
+      the key pair, the chain, the expiry and the DNS name — not which machine asked — and renews it there, ahead of its end.
+    - **The run says Let's Encrypt's refusal** (`tools/add-cloudflare.sh`): while step 21 waits for an address it reads the
+      server's Tailscale log (`journalctl -u selfprivacy-tailscaled[@<label>]`, the last 12 hours); a `rateLimited … retry after`
+      for that name still ahead stops the wait at once (*no use waiting*) and says: Let's Encrypt refused its certificate — 5 a week
+      for one name, each install was a new machine that asked again —, when it gives one again (your time and UTC), that the address
+      then comes live by itself and that a reinstall would only ask again. The same for each later address (`api.`, `auth.` …).
+      When only the server's own name is refused and `api.<tailnet>` is live, the app's command uses that (`--no-apex`): the same
+      API. A refusal whose time is over is not blamed.
+    - Checked: `tools/test_sp_install.sh` (what is read and what not — state, a stray file, a bad name, a link out, a link, a file
+      too big, a certificate without its key, another tailnet's —, where it goes with which modes, nothing without the tailnet's
+      domain, read-only and only on the Tailscale route, an unopenable partition, before the erase), `tools/test_ts_reach.sh` (the
+      refusal stops the wait and is said with its time; the app's command on `api.`; an expired refusal not blamed),
+      `tools/test_usb_vm.sh --used-disk --creds` (the earlier system on a real disk holds made-up certificates: read before the
+      erase, none put without the tailnet). Not tried yet: a reinstall in a real tailnet.
+
 ## The app among this computer's programs (2026-12-18)
 
 237. **`./selfprivacy app … --desktop`: the app among this computer's programs, like VLC or Calculator.**

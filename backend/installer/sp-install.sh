@@ -360,6 +360,7 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
       install -d -m 700 "$MNT/var/lib/tailscale"
       must "putting Tailscale's state on the server's disk" install -m 600 "$TS_DIR/tailscaled.state" "$MNT/var/lib/tailscale/tailscaled.state"
       rm -rf "$TS_DIR"
+      ts_certs_put
       ms=$(chroot "$MNT" /nix/var/nix/profiles/system/sw/bin/cat /nix/var/nix/profiles/system/etc/selfprivacy/tailscale-machines 2>/dev/null | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')
       log "   ✓ the server is $TS_NAME in your tailnet (Tailscale's state on its disk, only root reads it); the key is on its disk"
       case "$SECRET_TAILSCALE_AUTHKEY" in
@@ -369,6 +370,7 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
         *) log "     too, for its web addresses' machines (${ms:-none named}) — the server joins them at its first start, then deletes the key" ;;
       esac
     else
+      ts_certs_put   # (not joined here: the tailnet's domain is not known — nothing kept, the copy in memory dropped)
       log "   ✓ the server's Tailscale key is on the server's disk (only root reads it): at its first start the server joins your"
       log "     tailnet with it and switches Funnel on, then the key is deleted"
     fi
@@ -645,6 +647,69 @@ tailscale_join_here(){
   fi
 }
 
+# req 236 (asked 2026-12-18, after Let's Encrypt refused the server's name: "I expect I will need another 5 reinstalls of tailscale
+# upcoming week"): the HTTPS certificates of the earlier install on this disk go onto the new one. Each machine of the Tailscale
+# route (the server, api, auth, cloud, git …) gets its certificate from Let's Encrypt, which gives one name at most 5 in a week — a
+# new install is a new machine under the same name, which asked for a new one every time. Tailscale takes a certificate it finds
+# in its state folder (certs/<name>.crt + .key) when it is valid for that name, whichever machine asked for it (feature/acme,
+# certFileStore.Read: the pair, its chain, its expiry, the name); it renews it there by itself. Only the certificates (and
+# each folder's ACME account key) — the machines, their keys and the key-maker are new, as on any install. Read-only, before
+# the erase; nothing found, or anything that does not work: the install goes on as before, and says so in the log.
+TS_CERTS_OLD="old-system"
+ts_certs_take(){   # <the earlier system's root, mounted> → $RUN/ts-certs/<its folder under /var/lib>/<file>; prints how many files
+  local old="$1" dst="$RUN/ts-certs" dir rel f n=0 root
+  root=$(realpath -e "$old") || { echo 0; return 0; }
+  for dir in "$old/var/lib/tailscale/certs" "$old"/var/lib/tailscale-machines/*/certs; do
+    [ -d "$dir" ] || continue
+    [[ "$(realpath -e "$dir")" == "$root/var/lib/${dir#"$old/var/lib/"}" ]] || continue   # (no link out of the earlier system)
+    rel=${dir#"$old/var/lib/"}
+    [[ "$rel" =~ ^(tailscale|tailscale-machines/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)/certs$ ]] || continue
+    for f in "$dir"/*.ts.net.crt "$dir"/*.ts.net.key "$dir/acme-account.key.pem"; do
+      [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -le 65536 ] || continue
+      [[ "${f##*/}" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net\.(crt|key)$|^acme-account\.key\.pem$ ]] || continue
+      install -d -m 700 "$dst/$rel" && install -m 600 "$f" "$dst/$rel/" && n=$((n + 1))
+    done
+  done
+  echo "$n"
+}
+
+ts_certs_from_disk(){   # right before the erase: the earlier SelfPrivacy system on $DISK (its partition labelled selfprivacy), read-only
+  [ -n "${SECRET_TAILSCALE_AUTHKEY:-}" ] || return 0   # (the Tailscale route only)
+  local p m="$RUN/$TS_CERTS_OLD" n=0 _
+  rm -rf "$RUN/ts-certs"
+  while read -r _ p; do
+    [ "$(blkid -p -s LABEL -o value "$p" 2>/dev/null)" = selfprivacy ] || continue
+    mkdir -p "$m"
+    mount -o ro,noload "$p" "$m" 2>/dev/null || { note "   (the earlier system on $p could not be opened: its HTTPS certificates are not kept)"; continue; }
+    n=$(ts_certs_take "$m")
+    umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
+    if [ "${n:-0}" -gt 0 ]; then note "   the earlier install's HTTPS certificates read from $p ($n files): they go onto the new system"; return 0; fi
+  done < <(part_devs "$DISK")
+  note "   (no earlier install's HTTPS certificates on $DISK: Tailscale asks Let's Encrypt for them)"
+}
+
+ts_certs_put(){   # onto the new disk, in the same folders: the certificates of THIS tailnet's names, each with its key, and their folder's account key
+  local src="$RUN/ts-certs" dir rel f name kept=() pairs
+  if [ -d "$src" ] && [ -n "$TS_DOMAIN" ]; then
+    for dir in "$src/tailscale/certs" "$src"/tailscale-machines/*/certs; do
+      [ -d "$dir" ] || continue
+      rel=${dir#"$src/"}; pairs=()
+      for f in "$dir"/*."$TS_DOMAIN".crt; do [ -f "$f" ] && [ -f "${f%.crt}.key" ] && pairs+=("${f##*/}"); done
+      [ "${#pairs[@]}" -gt 0 ] || continue   # (another tailnet's, or a certificate without its key: left behind)
+      # (whatever does not work here leaves that certificate out — Tailscale then asks for it — and never stops the install)
+      case "$rel" in tailscale-machines/*) install -d -m 755 "$MNT/var/lib/tailscale-machines" || continue ;; esac   # (as systemd makes it)
+      install -d -m 700 "$MNT/var/lib/${rel%/certs}" "$MNT/var/lib/$rel" || continue
+      [ ! -f "$dir/acme-account.key.pem" ] || install -m 600 "$dir/acme-account.key.pem" "$MNT/var/lib/$rel/" || true
+      for name in "${pairs[@]}"; do
+        if install -m 600 "$dir/${name%.crt}.key" "$MNT/var/lib/$rel/" && install -m 644 "$dir/$name" "$MNT/var/lib/$rel/"; then
+          kept+=("${name%."$TS_DOMAIN".crt}"); fi
+      done
+    done
+  fi
+  rm -rf "$src"
+  [ "${#kept[@]}" -eq 0 ] || log "   ✓ the earlier install's HTTPS certificates are kept: ${kept[*]} — no new ones from Let's Encrypt, which gives a name 5 a week"
+}
+
 # $MNT/etc/nixos in upstream SelfPrivacy's layout (req 207): its flake template with our pins (the stick's server/), deployment.nix,
 # our modules in altnet/, this install's key, userdata.json. $1: the disk GRUB goes on (BIOS only). (Backend tests/server_layout.sh
 # lays it out with this function too, for a made-up domain, and evaluates it.)
@@ -776,6 +841,7 @@ do_install(){
   same_disk
   log "## Installing SelfPrivacy for $DOMAIN on $DISK"
 
+  ts_certs_from_disk   # (req 236: before the erase, read-only)
   log "-- 1/6  erasing $DISK ($(human "$size")) — $FW layout"
   swapoff -a 2>/dev/null || true
   umount -R "$MNT" 2>/dev/null || true

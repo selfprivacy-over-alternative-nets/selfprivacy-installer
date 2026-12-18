@@ -361,7 +361,7 @@ install_service(){ local unit="$1" exec="$2"
 _appdir(){ local root d; root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd) || return
   for d in "$root"/*/flutter-app/selfprivacy.org.app "$root"/*/selfprivacy.org.app "$root"/selfprivacy.org.app; do
     [ -f "$d/pubspec.yaml" ] && { echo "$d"; return; }; done; }
-print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
+print_app_cmd(){ local host="$1" apex="${2:-1}" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)   # (apex 0: the app talks to api.<host>)
   # The token is printed as a command that READS it over SSH, never as its value (it would land in the
   # terminal transcript and in a selfprivacy run log, which ./dash publish commits).
   tok=$(token_cmd "$k" "$IP")
@@ -375,15 +375,15 @@ print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
       reach_l3_wired "$METHOD" "$cfn0" && l3=run || l3=report
       set -- $(reach_args "$METHOD" "$cfn0" "$DOMAIN"); while [ $# -gt 1 ]; do r="$r ${1#--}=$2"; shift 2; done
     fi
-    printf '[dash-app] host=%s apex=1 ip=%s key=%s setup=%s l3=%s%s\n' "$host" "$IP" "$k" "$SETUP" "$l3" "$r"
+    printf '[dash-app] host=%s apex=%s ip=%s key=%s setup=%s l3=%s%s\n' "$host" "$apex" "$IP" "$k" "$SETUP" "$l3" "$r"
     return 0
   else
     # Lead with the `./selfprivacy app` command (works from anywhere; all args explicit) — that's the launcher.
     msg ""; msg "${GR}Open the app from anywhere (run from your installer's checkout, selfprivacy-installer; the token is read from the box over SSH on its LAN — elsewhere paste it from your password manager):${X}"
-    msg "   ${B}./selfprivacy app --domain $host --apex --token $tok${X}"
+    msg "   ${B}./selfprivacy app --domain $host $([ "$apex" = 1 ] && echo --apex || echo --no-apex) --token $tok${X}"
     if [ -n "$app" ]; then
       msg "${GR}   …or directly, without ./selfprivacy (from the Flutter app dir):${X}"
-      msg "   ${B}cd $app && flutter run -d linux --dart-define=HTTPS_DOMAIN=$host --dart-define=HTTPS_APEX=1 --dart-define=API_TOKEN=$tok${X}"
+      msg "   ${B}cd $app && flutter run -d linux --dart-define=HTTPS_DOMAIN=$host$([ "$apex" = 1 ] && echo " --dart-define=HTTPS_APEX=1") --dart-define=API_TOKEN=$tok${X}"
     fi
     msg "${GR}Build the app for an Android phone (an .apk that talks to the same server; it says how to put it on the phone):${X}"
     msg "   ${B}./selfprivacy apk --domain $host --apex --token $tok${X}"
@@ -410,7 +410,23 @@ print_app_cmd(){ local host="$1" app tok k="${KEY/#$HOME/\~}"; app=$(_appdir)
 # A machine that needs a key (a service switched on after the install; the key refused) gets this step's: put on the server's
 # disk for root only, the server's service started again (it joins them, then deletes the key). Then each address is looked at
 # from the internet: a line each, no heading of its own (any answer of the web server counts: not every address answers at /).
-funnel_machines_live(){ local jr want on l st n code k
+# req 236 (2026-12-18: a reinstall's address timed out — "can you see why?"): Funnel on, the machine in the tailnet, and still no
+# answer, when Let's Encrypt refused the name's HTTPS certificate: it gives one name at most 5 in a week, and each install was a new
+# machine that asked for a new one (from req 236 on a reinstall keeps the earlier install's, on the same disk). Read in the
+# server's log of that machine's Tailscale (the server's: selfprivacy-tailscaled; a web address's: selfprivacy-tailscaled@<label>).
+# Prints when Let's Encrypt gives one again ("2026-12-19 02:35:51 UTC") while that is still to come, else nothing.
+ts_cert_refused(){ local host="$1" line when
+  [[ "$host" =~ ^[a-z0-9.-]+$ ]] || return 0
+  line=$(box "journalctl -u selfprivacy-tailscaled -u 'selfprivacy-tailscaled@${host%%.*}' --since -12h --no-pager -o cat 2>/dev/null | grep -F 'cert(\"$host\")' | grep -F rateLimited | tail -1" 2>/dev/null)
+  when=$(sed -n 's/.*retry after \([0-9]\{4\}-[0-9-]* [0-9:]* UTC\).*/\1/p' <<< "$line" | head -1)
+  [ -n "$when" ] && [ "$(date -d "$when" +%s 2>/dev/null || echo 0)" -gt "$(date +%s)" ] && printf '%s\n' "$when"; return 0; }
+ts_cert_say(){   # <host> <when, UTC> [colour]: why, in words — and that it comes live by itself
+  local t c="${3:-$R}"; t=$(date -d "$2" '+%A %-d %B, %H:%M' 2>/dev/null) || t=$2
+  msg "${c}   https://$1: Let's Encrypt refused its HTTPS certificate${X} ${GR}— it gives one name at most 5 a week, and each install was a new machine that asked for a new one${X}"
+  msg "${GR}     It gives one again after ${X}${B}$t${X}${GR} ($2): the address then comes live by itself. Nothing to do — a reinstall would only ask again.${X}"; }
+TS_LIVE=""   # (funnel_machines_live: the labels of the web addresses that answered from the internet)
+funnel_machines_live(){ local jr want on l st n code k why
+  TS_LIVE=""
   jr=$(box "cat /var/lib/selfprivacy/tailscale-join 2>/dev/null" 2>/dev/null)
   want=$(sed -n 's/^want=//p' <<< "$jr" | head -1); BOX_TS_DOMAIN=$(sed -n 's/^domain=//p' <<< "$jr" | head -1)
   if [ -z "$want" ] || [ -z "$BOX_TS_DOMAIN" ]; then
@@ -442,12 +458,16 @@ funnel_machines_live(){ local jr want on l st n code k
       esac
       continue ;;
     esac
-    code=000
+    code=000; why=""
     for n in $(seq 1 18); do   # (10 s apart: 3 minutes — a brand-new name's certificate takes a moment)
       code=$(curl -sS -m 12 -o /dev/null -w '%{http_code}' "https://$l.$BOX_TS_DOMAIN/" 2>/dev/null) || code=000
-      [ "$code" != 000 ] && break; sleep 10
+      [ "$code" != 000 ] && break
+      why=$(ts_cert_refused "$l.$BOX_TS_DOMAIN"); [ -n "$why" ] && break   # (req 236: no use waiting)
+      sleep 10
     done
-    if [ "$code" != 000 ]; then msg "${G}   ✓ https://$l.$BOX_TS_DOMAIN is live${X} ${GR}($(what_at "$l"))${X}"
+    if [ "$code" != 000 ]; then msg "${G}   ✓ https://$l.$BOX_TS_DOMAIN is live${X} ${GR}($(what_at "$l"))${X}"; TS_LIVE="$TS_LIVE $l"
+    elif [ -n "$why" ]; then fail_later "https://$l.$BOX_TS_DOMAIN: no HTTPS certificate until $why (Let's Encrypt: 5 a week for one name)"
+         ts_cert_say "$l.$BOX_TS_DOMAIN" "$why"
     else fail_later "https://$l.$BOX_TS_DOMAIN not reachable from the internet"
          msg "${R}   https://$l.$BOX_TS_DOMAIN is not reachable from the internet yet${X} ${GR}(leave it a few minutes, then open it in a browser)${X}"; fi
   done
@@ -456,7 +476,9 @@ what_at(){ case "$1" in api) echo "the API, and its web login at /login" ;; auth
   cloud) echo "Nextcloud" ;; git) echo "Git (Forgejo)" ;; synapse) echo "Matrix's server" ;; element) echo "Element, Matrix's web app" ;;
   mas) echo "Matrix's logins" ;; meet) echo "Jitsi Meet: its page; a call's sound and picture do not go through Funnel" ;;
   password) echo "Bitwarden" ;; *) echo "a service of the server" ;; esac; }
-wait_reachable(){ local host="$1" path="${2:-/}" t0=$SECONDS ceil=$(( SECONDS + ${SP_REACH_TIMEOUT:-600} )) n=0 code reason wait=10 most
+wait_reachable(){ local host="$1" path="${2:-/}" t0=$SECONDS ceil=$(( SECONDS + ${SP_REACH_TIMEOUT:-600} )) n=0 code reason wait=10 most why
+  # (REACH_WHY: a function the caller names, given the host after each look that failed; when it prints a reason the wait is
+  #  over — that reason in REACH_REFUSED, exit 2. req 236: Tailscale's ts_cert_refused.)
   # req 217: under a heading of its own (numbered on from the install's steps when selfprivacy gives SP_STEP), one line a look
   most=$(( ${SP_REACH_TIMEOUT:-600} >= 120 ? ${SP_REACH_TIMEOUT:-600} / 60 : 0 )); [ "$most" -gt 0 ] && most="$most minutes" || most="${SP_REACH_TIMEOUT:-600} s"
   say "${SP_STEP:+$SP_STEP. }Verify ${host#api.} is reachable from the internet (max $most)"
@@ -474,6 +496,9 @@ wait_reachable(){ local host="$1" path="${2:-/}" t0=$SECONDS ceil=$(( SECONDS + 
       22)     reason="responds, but with an HTTP error";;
       *)      reason="not reachable yet (curl $code)";;
     esac
+    if [ -n "${REACH_WHY:-}" ] && why=$("$REACH_WHY" "$host") && [ -n "$why" ]; then
+      msg "${Y}   ⚠ check #$n (${B}$((SECONDS-t0))s${X}${Y}): $reason — no use waiting (why: below)${X}"
+      REACH_REFUSED=$why; return 2; fi
     if [ "$SECONDS" -ge "$ceil" ]; then
       msg "${Y}   ⚠ check #$n (~$(((SECONDS-t0)/60)) min): still $reason — not waiting longer now.${X}"
       msg "${Y}     The box IS serving correctly; only the PUBLIC address hasn't gone live.${X}"; return 1; fi
@@ -787,14 +812,23 @@ case "$METHOD" in
     URL=""; for _ in $(seq 1 15); do URL=$(box "$TS --socket=$SOCK funnel status 2>/dev/null" | grep -oE 'https://[a-zA-Z0-9.-]+\.ts\.net' | head -1 | sed 's#https://##'); [ -n "$URL" ] && break; sleep 3; done
     if [ -n "$URL" ]; then
       msg "${G}✓ Tailscale Funnel configured on the box:${X} ${B}https://$URL${X}  (valid cert, no port-forward, CGNAT-proof)"
-      if ! wait_reachable "$URL"; then
+      REACH_WHY=ts_cert_refused; wait_reachable "$URL"; _rc=$?; REACH_WHY=""
+      if [ "$_rc" = 2 ]; then ts_cert_say "$URL" "$REACH_REFUSED" "$Y"   # (amber: whether the step passes over it, below)
+      elif [ "$_rc" != 0 ]; then
         fail_later "https://$URL not reachable from the internet yet"
-        msg "  ${GR}Leave it a few more minutes and open ${X}${C}https://$URL${X}${GR} in a browser. If it NEVER comes${X}"
-        msg "  ${GR}live, this box has leftover duplicate identities from earlier re-installs — a one-per-install${X}"
-        msg "  ${GR}artifact a real single setup won't hit. (Fix: persist the tailscale identity across installs.)${X}"
+        msg "  ${GR}Leave it a few more minutes and open ${X}${C}https://$URL${X}${GR} in a browser. What the server's Tailscale says of it:${X}"
+        msg "  ${GR}ssh -i $KEY root@$IP journalctl -u selfprivacy-tailscaled -n 30${X}"
       fi
       funnel_machines_live
-      print_app_cmd "$URL"
+      # req 236: the server's own name refused by Let's Encrypt — on your tailnet's domain the app can talk to the API's own
+      # address, api.<tailnet>.ts.net (the same server): when that one is live, the app goes there and nothing waits
+      if [ "$_rc" = 2 ] && [ -n "${BOX_TS_DOMAIN:-}" ] && [[ " $TS_LIVE " == *" api "* ]]; then
+        msg "${G}   ✓ the app talks to https://api.$BOX_TS_DOMAIN instead${X} ${GR}— the same server's API, live; nothing else uses $URL${X}"
+        print_app_cmd "$BOX_TS_DOMAIN" 0
+      else
+        [ "$_rc" != 2 ] || fail_later "https://$URL: no HTTPS certificate until $REACH_REFUSED (Let's Encrypt: 5 a week for one name)"
+        print_app_cmd "$URL"
+      fi
     else
       fail_later "Funnel not serving"
       msg "${Y}Funnel isn't serving publicly yet.${X} Confirm it's enabled at ${C}https://login.tailscale.com/admin/dns${X} ${GR}(HTTPS Certificates = on)${X},"

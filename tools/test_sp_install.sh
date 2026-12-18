@@ -105,7 +105,7 @@ SP_BACKUP_SECRET=$ENCKEY
 600"
   [ "$out" = "$want" ] && ok "$l: … onto the server's disk for root only: secrets.json with the stick's token, the route's file and the key, the backups' settings" || fail "$l: secrets_apply, the new ones: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -8)"
   out=$(spi "$d/sp-all" "$d/run1g" "$d/stick" 'BLOCK=$(block_find); secrets_load >/dev/null; MNT='"$d"'/mnt5; secrets_apply')
-  case "$out" in *"API token, made on your computer, is on the server's disk"*"one-time Tailscale key is on the server's disk"*"Backblaze key and the backups' encryption key are on the server's disk"*) ok "$l: … each said on the screen, never its value" ;; *) fail "$l: secrets_apply's lines: $out" ;; esac
+  case "$out" in *"API token, made on your computer, is on the server's disk"*"Tailscale key is on the server's disk"*"Backblaze key and the backups' encryption key are on the server's disk"*) ok "$l: … each said on the screen, never its value" ;; *) fail "$l: secrets_apply's lines: $out" ;; esac
   case "$out" in *"$APITOK"*|*"$TSKEY"*|*"$ENCKEY"*|*"K005made"*) fail "$l: secrets_apply shows a secret" ;; *) ok "$l: … none of them shown" ;; esac
   # … and the DuckDNS token (Direct IPv6 + DuckDNS, verify item 60): the server's own updater (sp-duckdns.nix) reads it at its first start
   printf 'API_TOKEN DUCKDNS_TOKEN\n' > "$d/sp-all/secrets"
@@ -512,4 +512,75 @@ W:== countdown: ERASING sda - in 30 seconds. B:SWITCH THIS COMPUTER OFF NOW to s
   [ "$out" = "$want" ] && ok "the server's screen (req 216): details dim, headings, ✓ as ok, the count on one line, what to stop red; the wifi and the stick left to the screen itself" \
     || fail "the screen's painter, req 216: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -12)"
 else echo "skip  the screen's colours (this sp-install.sh has no painter yet: a backend before req 194)"; fi
+
+# ── req 236: a reinstall keeps the earlier install's HTTPS certificates (Let's Encrypt gives a name 5 a week) ──────────────────
+if grep -q '^ts_certs_take()' "$SPI"; then
+  C=$T/certs; TN=example-tailnet.ts.net; O=$C/old
+  pem(){ printf -- '-----BEGIN %s-----\n%s\n-----END %s-----\n' "$1" "$2" "$1"; }   # (made-up contents: only their place is tested)
+  for m in tailscale/certs tailscale-machines/api/certs tailscale-machines/auth/certs tailscale-machines/git/certs; do
+    mkdir -p "$O/var/lib/$m"; l=${m#tailscale-machines/}; l=${l%%/*}; [ "$l" = tailscale ] && l=selfprivacy
+    pem CERTIFICATE "made-up $l" > "$O/var/lib/$m/$l.$TN.crt"; pem "PRIVATE KEY" "made-up key $l" > "$O/var/lib/$m/$l.$TN.key"
+    pem "EC PRIVATE KEY" "made-up account $l" > "$O/var/lib/$m/acme-account.key.pem"
+  done
+  printf 'state\n' > "$O/var/lib/tailscale/tailscaled.state"; printf 'x\n' > "$O/var/lib/tailscale/certs/notes.txt"
+  mkdir -p "$O/var/lib/tailscale-machines/cloud/certs" "$O/var/lib/tailscale-machines/Bad_Name/certs" "$O/var/lib/tailscale-machines/old/certs" "$C/elsewhere"
+  pem CERTIFICATE "other tailnet" > "$O/var/lib/tailscale-machines/old/certs/old.other-tailnet.ts.net.crt"
+  pem "PRIVATE KEY" "other tailnet" > "$O/var/lib/tailscale-machines/old/certs/old.other-tailnet.ts.net.key"
+  pem CERTIFICATE "bad name" > "$O/var/lib/tailscale-machines/Bad_Name/certs/bad.$TN.crt"
+  mkdir -p "$O/var/lib/tailscale-machines/matrix/certs"; pem CERTIFICATE "no key" > "$O/var/lib/tailscale-machines/matrix/certs/matrix.$TN.crt"   # (its key lost)
+  pem CERTIFICATE "outside" > "$C/elsewhere/link.$TN.crt"; ln -s "$C/elsewhere" "$O/var/lib/tailscale-machines/link/certs" 2>/dev/null || { mkdir -p "$O/var/lib/tailscale-machines/link"; ln -s "$C/elsewhere" "$O/var/lib/tailscale-machines/link/certs"; }
+  ln -s "$C/elsewhere/link.$TN.crt" "$O/var/lib/tailscale-machines/cloud/certs/cloud.$TN.crt"   # a link, not a file
+  head -c 70000 /dev/zero | tr '\0' x > "$O/var/lib/tailscale-machines/cloud/certs/cloud.$TN.key"   # too big for a key
+  out=$(spi "$C/sp" "$C/run" "$C/stick" "ts_certs_take '$O'; cd \"\$RUN/ts-certs\" && find . -type f | LC_ALL=C sort | tr '\n' ' '; stat -c %a tailscale/certs/acme-account.key.pem")
+  want="15 ./tailscale-machines/api/certs/acme-account.key.pem ./tailscale-machines/api/certs/api.$TN.crt ./tailscale-machines/api/certs/api.$TN.key ./tailscale-machines/auth/certs/acme-account.key.pem ./tailscale-machines/auth/certs/auth.$TN.crt ./tailscale-machines/auth/certs/auth.$TN.key ./tailscale-machines/git/certs/acme-account.key.pem ./tailscale-machines/git/certs/git.$TN.crt ./tailscale-machines/git/certs/git.$TN.key ./tailscale-machines/matrix/certs/matrix.$TN.crt ./tailscale-machines/old/certs/old.other-tailnet.ts.net.crt ./tailscale-machines/old/certs/old.other-tailnet.ts.net.key ./tailscale/certs/acme-account.key.pem ./tailscale/certs/selfprivacy.$TN.crt ./tailscale/certs/selfprivacy.$TN.key 600"
+  out=$(tr -s ' \n' '  ' <<< "$out" | sed 's/ $//')
+  n=$(awk '{print $1}' <<< "$out"); files=$(( $(wc -w <<< "$out") - 2 ))   # (the count it prints = the files it took)
+  [ "$n" = "$files" ] && [ "$out" = "$want" ] && ok "req 236: from the earlier system, each machine's certificate, key and account key — not its state, a stray file, a bad name, a link out, a link, a file too big" \
+    || fail "req 236: ts_certs_take → $(diff <(tr ' ' '\n' <<< "$want") <(tr ' ' '\n' <<< "$out") | head -10 | tr '\n' ' ')"
+  out=$(spi "$C/sp" "$C/run" "$C/stick" "TS_DOMAIN=$TN; MNT='$C/mnt'; mkdir -p \"\$MNT/var/lib/tailscale\"; chmod 755 \"\$MNT/var/lib\"; chmod 700 \"\$MNT/var/lib/tailscale\"; ts_certs_put
+    cd \"\$MNT/var/lib\" && find . | LC_ALL=C sort | while read -r f; do printf '%s %s\n' \"\$(stat -c %a \"\$f\")\" \"\$f\"; done; [ -e \"\$RUN/ts-certs\" ] && echo 'copy left in memory'")
+  want="   ✓ the earlier install's HTTPS certificates are kept: selfprivacy api auth git — no new ones from Let's Encrypt, which gives a name 5 a week
+755 .
+700 ./tailscale
+755 ./tailscale-machines
+700 ./tailscale-machines/api
+700 ./tailscale-machines/api/certs
+600 ./tailscale-machines/api/certs/acme-account.key.pem
+644 ./tailscale-machines/api/certs/api.$TN.crt
+600 ./tailscale-machines/api/certs/api.$TN.key
+700 ./tailscale-machines/auth
+700 ./tailscale-machines/auth/certs
+600 ./tailscale-machines/auth/certs/acme-account.key.pem
+644 ./tailscale-machines/auth/certs/auth.$TN.crt
+600 ./tailscale-machines/auth/certs/auth.$TN.key
+700 ./tailscale-machines/git
+700 ./tailscale-machines/git/certs
+600 ./tailscale-machines/git/certs/acme-account.key.pem
+644 ./tailscale-machines/git/certs/git.$TN.crt
+600 ./tailscale-machines/git/certs/git.$TN.key
+700 ./tailscale/certs
+600 ./tailscale/certs/acme-account.key.pem
+644 ./tailscale/certs/selfprivacy.$TN.crt
+600 ./tailscale/certs/selfprivacy.$TN.key"
+  [ "$out" = "$want" ] && ok "req 236: onto the new disk in the same folders — this tailnet's names only (another tailnet's left behind), a certificate only with its key, keys for root only, the main folder still root's alone; said by name; no copy left in memory" \
+    || fail "req 236: ts_certs_put → $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -12 | tr '\n' ' ')"
+  out=$(spi "$C/sp" "$C/run" "$C/stick" "ts_certs_take '$O' >/dev/null; TS_DOMAIN=''; MNT='$C/mnt2'; ts_certs_put; ls -A \"\$MNT\" 2>/dev/null; [ -e \"\$RUN/ts-certs\" ] && echo 'copy left in memory'; true")
+  [ -z "$out" ] && ok "req 236: the installer did not join (the tailnet's domain unknown): nothing put, nothing said, the copy in memory dropped" || fail "req 236: ts_certs_put without the domain → $out"
+  # ts_certs_from_disk: the disk's partitions, the one labelled selfprivacy opened read-only, closed again — only on the Tailscale route
+  fake='part_devs(){ printf "1 /dev/fake1\n2 /dev/fake2\n"; }; blkid(){ [ "${@: -1}" = /dev/fake2 ] && echo selfprivacy; true; }
+        mount(){ echo "mount $*" >> "$RUN/calls"; cp -a '"'$O'"'/. "${@: -1}/"; }; umount(){ echo "umount $*" >> "$RUN/calls"; rm -rf "$1"/var; }'
+  out=$(spi "$C/sp" "$C/run3" "$C/stick" "$fake; DISK=/dev/fake; SECRET_TAILSCALE_AUTHKEY=x; ts_certs_from_disk; cat \"\$RUN/calls\"; find \"\$RUN/ts-certs\" -type f | wc -l")
+  case "$out" in "~    the earlier install's HTTPS certificates read from /dev/fake2 (15 files): they go onto the new system"*"mount -o ro,noload /dev/fake2 $C/run3/old-system"*"umount $C/run3/old-system"*15)
+      ok "req 236: before the erase, the partition labelled selfprivacy opened read-only (ro,noload: not even its journal replayed), read, closed — said in the log" ;;
+    *) fail "req 236: ts_certs_from_disk → $out" ;; esac
+  out=$(spi "$C/sp" "$C/run4" "$C/stick" "$fake; DISK=/dev/fake; unset SECRET_TAILSCALE_AUTHKEY; ts_certs_from_disk; cat \"\$RUN/calls\" 2>/dev/null; true")
+  [ -z "$out" ] && ok "req 236: not the Tailscale route: the earlier system is not even opened" || fail "req 236: ts_certs_from_disk without Tailscale → $out"
+  out=$(spi "$C/sp" "$C/run5" "$C/stick" 'part_devs(){ printf "1 /dev/fake1\n"; }; blkid(){ echo selfprivacy; }; mount(){ return 32; }; DISK=/dev/fake; SECRET_TAILSCALE_AUTHKEY=x; ts_certs_from_disk; echo "rc=$?"')
+  case "$out" in *"could not be opened: its HTTPS certificates are not kept"*"no earlier install's HTTPS certificates on /dev/fake"*"rc=0") ok "req 236: an earlier system that cannot be opened: said, and the install goes on" ;; *) fail "req 236: an unopenable partition → $out" ;; esac
+  body=$(awk '/^do_install\(\)\{/,/^}/' "$SPI")
+  a=$(grep -n 'ts_certs_from_disk' <<< "$body" | head -1 | cut -d: -f1); b=$(grep -n '1/6  erasing' <<< "$body" | head -1 | cut -d: -f1); c=$(grep -n 'wipefs' <<< "$body" | head -1 | cut -d: -f1)
+  d=$(grep -n 'same_disk' <<< "$body" | head -1 | cut -d: -f1)
+  [ -n "$a" ] && [ "$d" -lt "$a" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && ok "req 236: the certificates are read after the disk is looked at once more, before anything on it is erased" \
+    || fail "req 236: do_install's order: same_disk $d, ts_certs_from_disk $a, erasing $b, wipefs $c"
+else echo "skip  req 236 (this sp-install.sh keeps no certificates: a backend before it)"; fi
 echo; if [ "$bad" = 0 ]; then echo "all good"; else echo "$bad problem(s)"; fi; exit $(( bad > 0 ))

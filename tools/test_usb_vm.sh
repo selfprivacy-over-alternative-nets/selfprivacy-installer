@@ -25,7 +25,9 @@
 #                                             kernel hands out the partitions' device numbers as they are free, in any order
 #                                             (2026-12-08: partition 2 came first, the system went onto the EFI partition)
 #                             [--used-disk]   that disk holds an earlier SelfPrivacy install already (its two partitions, with their
-#                                             file systems): the second install on a computer
+#                                             file systems): the second install on a computer. Its system holds (made-up) Tailscale
+#                                             HTTPS certificates: with --creds the stick reads them before the erase (req 236) — and,
+#                                             not in a tailnet itself (the key is made up), puts none on the new system
 #                             [--left-over-id]  while the stick counts down, the live installer's list of IDs (/dev/disk/by-uuid) gets a
 #                                             left-over name that points at the EFI partition — as the system itself left one there
 #                                             on 2026-12-08 (the file system of the install before): nixos-generate-config took it
@@ -118,7 +120,13 @@ if [ -n "$USED" ]; then   # what an earlier install left: GPT, a 512 MiB EFI par
   raw="$WORK/target.raw"; truncate -s 40000M "$raw"
   printf 'label: gpt\nstart=2048, size=1048576, type=U, name=ESP\nstart=1050624, type=L, name=selfprivacy\n' | /usr/sbin/sfdisk -q "$raw" >/dev/null || { echo "could not partition $raw (sfdisk)"; exit 2; }
   /usr/sbin/mkfs.vfat -F 32 -n SPBOOT --offset 2048 "$raw" $((512 * 1024)) >/dev/null 2>&1 || { echo "could not make the earlier install's EFI file system (mkfs.vfat --offset)"; exit 2; }
-  /usr/sbin/mkfs.ext4 -q -F -L selfprivacy -E offset=$((1050624 * 512)) "$raw" $((40000 - 513 - 1))M || { echo "could not make the earlier install's ext4 file system"; exit 2; }
+  e="$WORK/earlier"; rm -rf "$e"   # req 236: its Tailscale HTTPS certificates (made up), where tailscaled keeps them
+  for m in tailscale:selfprivacy tailscale-machines/api:api; do d="$e/var/lib/${m%%:*}/certs"; mkdir -p "$d"
+    pem(){ printf -- '-----BEGIN %s-----\nmade-up %s\n-----END %s-----\n' "$1" "$2" "$1"; }   # (only their place matters)
+    pem CERTIFICATE "${m##*:}" > "$d/${m##*:}.example-tailnet.ts.net.crt"; pem "PRIVATE KEY" "${m##*:}" > "$d/${m##*:}.example-tailnet.ts.net.key"
+    pem "EC PRIVATE KEY" account > "$d/acme-account.key.pem"; chmod 600 "$d"/*.key*; done
+  /usr/sbin/mkfs.ext4 -q -F -L selfprivacy -d "$e" -E offset=$((1050624 * 512)) "$raw" $((40000 - 513 - 1))M || { echo "could not make the earlier install's ext4 file system"; exit 2; }
+  rm -rf "$e"
   vb convertfromraw "$raw" "$WORK/target.vdi" --format VDI >/dev/null || exit 1; rm -f "$raw"
 else vb createmedium disk --filename "$WORK/target.vdi" --size 40000 --format VDI >/dev/null || exit 1; fi
 [ -z "$TWO" ] || vb createmedium disk --filename "$WORK/target2.vdi" --size 20000 --format VDI >/dev/null || exit 1
@@ -196,6 +204,14 @@ if [ -n "$SCREEN" ]; then
 elif [ -n "$TWO" ]; then grep -q "ERASING $DN (.*) — the disk this stick was written for, serial number $SER1 — in 30 seconds" "$log" && ! grep -q "of the disk to ERASE and put SelfPrivacy on" "$log" && ok "chain: two internal disks — the stick took the one whose serial number it was written for, by itself (shown for 30 seconds, no question)" || fail "chain: the stick did not take the disk by its serial number"
 else grep -q "ERASING $DN (.*) — this computer's only internal disk — in 30 seconds" "$log" && ok "chain: one internal disk — shown for 30 seconds, then used without a question" || fail "chain: no countdown for the one disk"; fi
 [ -z "$USED" ] || { grep -q 'holds now: vfat "SPBOOT", ext4 "selfprivacy"' "$WORK"/cache/install-logs/*.log 2>/dev/null && ok "stick: it found the earlier install on the disk (and erased it after the countdown)" || fail "stick: the earlier install on the disk was not shown"; }
+if [ -n "$USED" ] && [ -n "$CREDS" ]; then   # req 236: the Tailscale route reads the earlier system's certificates before the erase
+  grep -qE "the earlier install's HTTPS certificates read from /dev/$DN[0-9p]+ \(6 files\)" "$WORK"/cache/install-logs/*.log 2>/dev/null \
+    && ok "stick: before the erase it read the earlier system's 6 certificate files (the partition labelled selfprivacy, opened read-only)" \
+    || fail "stick: the earlier install's certificates were not read → $(grep -h "HTTPS certificates" "$WORK"/cache/install-logs/*.log 2>/dev/null | head -3 | tr '\n' ' ')"
+  ! grep -q "HTTPS certificates are kept" "$WORK"/cache/install-logs/*.log 2>/dev/null && ok "stick: not in a tailnet itself (the key is made up), it put none on the new system" || fail "stick: it kept certificates without knowing the tailnet"
+elif [ -n "$USED" ]; then
+  ! grep -q "HTTPS certificates" "$WORK"/cache/install-logs/*.log 2>/dev/null && ok "stick: not the Tailscale route — the earlier system's certificates not even looked for (req 236)" || fail "stick: it looked for certificates without Tailscale"
+fi
 if [ "$FW" = efi ] && [ -s "$WORK/ids-at-install.txt" ]; then   # (looked at while nixos-install ran)
   one=$(awk '$1 == "on-esp" { print $2 }' "$WORK/ids-at-install.txt"); two=$(awk '$1 == "on-root" { print $2 }' "$WORK/ids-at-install.txt")
   [ -n "$one" ] && [ -n "$two" ] && grep -qx "in-file /dev/disk/by-uuid/$one" "$WORK/ids-at-install.txt" && grep -qx "in-file /dev/disk/by-uuid/$two" "$WORK/ids-at-install.txt" && [ "$(grep -c '^in-file ' "$WORK/ids-at-install.txt")" = 2 ] \
@@ -273,6 +289,8 @@ if [ -n "$IP" ]; then
     case "$j" in *state=rejected*) ok "server: at its first start it tried to join the tailnet BY ITSELF with the stick's auth key — Tailscale refused the made-up key: state=rejected" ;;
       *) fail "server: the Tailscale join → $(echo "${j:-nothing}" | tr '\n' ' ') ($(box 'systemctl is-active selfprivacy-tailscale-join'))" ;; esac
     box 'test ! -e /etc/selfprivacy/tailscale-authkey && test -e /etc/selfprivacy/tailscale' && ok "server: the auth key's file is gone (the marker that Tailscale is this server's way in stays)" || fail "server: the auth key is still on its disk (or no marker)"
+    [ -z "$USED" ] || { [ -z "$(box 'find /var/lib/tailscale /var/lib/tailscale-machines -name "*.example-tailnet.ts.net.*" 2>/dev/null')" ] \
+      && ok "server: none of the earlier install's certificates on its disk (req 236: the stick did not know the tailnet)" || fail "server: the earlier install's certificates are on its disk"; }
     b=""; for _ in $(seq 1 60); do b=$(box 'cat /var/lib/selfprivacy/backup-setup 2>/dev/null'); case "$b" in *state=ok*|*state=failed*) break ;; esac; sleep 5; done
     case "$b" in *state=failed*"refuses the server's key"*) ok "server: at its first start it tried to switch its backups on BY ITSELF with the stick's keys — Backblaze refused the made-up key, said at once (not tried for 30 minutes)" ;;
       *) fail "server: the backups' switch-on → $(echo "${b:-nothing}" | tr '\n' ' ') ($(box 'systemctl is-active selfprivacy-backup-setup'))" ;; esac

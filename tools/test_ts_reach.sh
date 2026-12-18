@@ -27,6 +27,9 @@ PATH="$SRV/bin:$PATH" exec bash -c "$cmd"
 EOF
 cat > "$T/local/curl" <<'EOF'
 #!/usr/bin/env bash
+# (req 236: an address of its own answer — $SRV/curl-rc.<host> — else every address the same, $SRV/curl-rc)
+h=""; for a; do case "$a" in https://*) h=${a#https://}; h=${h%%/*} ;; esac; done
+[ -n "$h" ] && [ -f "$SRV/curl-rc.$h" ] && exit "$(cat "$SRV/curl-rc.$h")"
 exit "$(cat "$SRV/curl-rc" 2>/dev/null || echo 0)"
 EOF
 # ── the server: systemctl says yes; tailscale answers from the files a case wrote ─────────────────────────────────────────
@@ -36,6 +39,10 @@ printf '%s\n' "$*" >> "$SRV/systemctl-argv"
 # `cat <unit>`: the system's own units are there — but a server installed from an image older than req 203 has no Tailscale service
 if [ "$1" = cat ] && [ "$(cat "$SRV/ts/image" 2>/dev/null)" = old ]; then exit 1; fi
 exit 0
+EOF
+cat > "$T/srv/bin/journalctl" <<'EOF'
+#!/usr/bin/env bash
+cat "$SRV/journal" 2>/dev/null; exit 0
 EOF
 cat > "$T/srv/bin/nix" <<'EOF'
 #!/usr/bin/env bash
@@ -64,11 +71,11 @@ case " $* " in
   *" logout "*) echo NeedsLogin > "$S/state";;
 esac
 EOF
-chmod +x "$T/local/ssh" "$T/local/curl" "$T/srv/bin/systemctl" "$T/srv/bin/nix" "$T/srv/tailscale"
+chmod +x "$T/local/ssh" "$T/local/curl" "$T/srv/bin/systemctl" "$T/srv/bin/journalctl" "$T/srv/bin/nix" "$T/srv/tailscale"
 export SRV="$T/srv"
 
 server(){   # a freshly installed server; then the case's own settings: name=value …
-  rm -rf "$SRV/fs" "$SRV/ts" "$SRV/ssh-argv" "$SRV/ts-argv" "$SRV/systemctl-argv"
+  rm -rf "$SRV/fs" "$SRV/ts" "$SRV/ssh-argv" "$SRV/ts-argv" "$SRV/systemctl-argv" "$SRV/journal" "$SRV"/curl-rc.*
   mkdir -p "$SRV/fs/run/current-system/sw/bin" "$SRV/fs/etc/selfprivacy" "$SRV/fs/etc/nixos" "$SRV/fs/run/systemd/system" "$SRV/fs/var/lib" "$SRV/ts"
   cp "$SRV/tailscale" "$SRV/fs/run/current-system/sw/bin/tailscale"   # the system's (req 203: the image has Tailscale)
   echo '{"api": {"token": "not-a-real-token"}}' > "$SRV/fs/etc/selfprivacy/secrets.json"; echo '{"domain": "selfprivacy.box"}' > "$SRV/fs/etc/nixos/userdata.json"
@@ -165,7 +172,7 @@ grep -qx "== Verify $H is reachable from the internet (max 1 s) ==" <<< "$OUT" &
 check "… on its own: everything shown, the heading without a number" $? "$(head -20 <<< "$OUT")"
 
 echo "== 6. req 193: the stick carried the key — the server joined by itself at its first start; the step only looks"
-stick_step(){ OUT=$(SP_TS_ON_STICK=1 SP_TS_JOIN_WAIT=2 SP_NONINTERACTIVE=1 SP_TS_POLL=0 SP_REACH_TIMEOUT=1 SP_SETUP=usb-0d PATH="$T/local:$PATH" \
+stick_step(){ OUT=$(SP_TS_ON_STICK=1 SP_TS_JOIN_WAIT=2 SP_NONINTERACTIVE=1 SP_TS_POLL=0 SP_REACH_TIMEOUT="${SP_REACH_TIMEOUT:-1}" SP_APP_AT_END="${APP_END:-}" SP_SETUP=usb-0d PATH="$T/local:$PATH" \
         bash "$HERE/add-cloudflare.sh" --key "$T/no-such-key" --ip 192.0.2.10 --setup usb-0d --method tailscale 2>&1); RC=$?; }
 joined(){ mkdir -p "$SRV/fs/var/lib/selfprivacy"; printf '%s\n' "$@" > "$SRV/fs/var/lib/selfprivacy/tailscale-join"; }
 server state=Running funnel=on; joined state=joined name=selfprivacy.tail0000.ts.net funnel=on; stick_step
@@ -184,6 +191,32 @@ check "the server could not join (the key refused): said why, and the line that 
 server; joined state=joining; echo "$KEY_GOOD" > "$SRV/fs/etc/selfprivacy/tailscale-authkey"; stick_step
 [ "$RC" != 0 ] && grep -q "key is still on the server's disk" <<< "$OUT" && nowhere "$KEY_GOOD"
 check "still joining when the wait is over, the key on its disk: said (never the key), the step does not pass" $? "rc=$RC $(tail -3 <<< "$OUT")"
+
+echo "== 7. req 236: Funnel on, and still no answer — Let's Encrypt refused the name's certificate (5 a week for one name): said, not waited for"
+limited(){ printf 'cert("%s"): getCertPEM: 429 urn:ietf:params:acme:error:rateLimited: too many certificates (5) already issued for this exact set of identifiers in the last 168h0m0s, retry after %s: see https://letsencrypt.org/docs/rate-limits/\n' "$1" "$2"; }
+LATER=$(date -u -d '+20 hours' '+%Y-%m-%d %H:%M:%S UTC'); LATER2=$(date -u -d '+30 hours' '+%Y-%m-%d %H:%M:%S UTC'); BEFORE=$(date -u -d '-2 hours' '+%Y-%m-%d %H:%M:%S UTC')
+server state=Running funnel=on; joined state=joined name=selfprivacy.tail0000.ts.net funnel=on domain=tail0000.ts.net want=api machines=api machine.api=on
+{ limited selfprivacy.tail0000.ts.net "$LATER"; limited api.tail0000.ts.net "$LATER2"; limited cloud.tail0000.ts.net "$LATER"; } > "$SRV/journal"
+echo 28 > "$SRV/curl-rc"; t0=$SECONDS; SP_REACH_TIMEOUT=600 stick_step; took=$((SECONDS - t0)); OUT=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$OUT")
+W1=$(date -d "$LATER" '+%A %-d %B, %H:%M'); W2=$(date -d "$LATER2" '+%A %-d %B, %H:%M')
+[ "$RC" = 1 ] && grep -q "https://selfprivacy.tail0000.ts.net: Let's Encrypt refused its HTTPS certificate" <<< "$OUT" && grep -q "It gives one again after $W1 ($LATER)" <<< "$OUT" \
+  && grep -q "https://api.tail0000.ts.net: Let's Encrypt refused its HTTPS certificate" <<< "$OUT" && grep -q "It gives one again after $W2 ($LATER2)" <<< "$OUT" \
+  && ! grep -q "cloud.tail0000" <<< "$OUT" && ! grep -qi 'duplicate identit' <<< "$OUT" && [ "$took" -lt 60 ]
+check "the server's address and api.: why (from the server's log, each its own name's time — not another name's), when it comes live by itself; the 10-minute wait and api.'s 3 minutes not waited out; the step does not pass" $? "rc=$RC took=${took}s $(grep -i "encrypt\|check #" <<< "$OUT" | head -4)"
+grep -q "nothing to do\|Nothing to do" <<< "$OUT" && grep -q "a reinstall would only ask again" <<< "$OUT"; check "… and that a reinstall would not help" $?
+server state=Running funnel=on; joined state=joined name=selfprivacy.tail0000.ts.net funnel=on domain=tail0000.ts.net want=api machines=api machine.api=on
+limited selfprivacy.tail0000.ts.net "$LATER" > "$SRV/journal"; echo 28 > "$SRV/curl-rc.selfprivacy.tail0000.ts.net"
+APP_END=1; SP_REACH_TIMEOUT=600 stick_step; APP_END=; OUT=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$OUT")
+[ "$RC" = 0 ] && grep -q "https://selfprivacy.tail0000.ts.net: Let's Encrypt refused" <<< "$OUT" && grep -q "✓ https://api.tail0000.ts.net is live" <<< "$OUT" \
+  && grep -q "✓ the app talks to https://api.tail0000.ts.net instead" <<< "$OUT" && grep -qE '^\[dash-app\] host=tail0000.ts.net apex=0 ' <<< "$OUT"
+check "only the server's own name refused, api. live: the step passes, the app goes to api.<tailnet>.ts.net (apex=0: selfprivacy's commands say --no-apex) — said why" $? "rc=$RC $(grep -E 'dash-app|instead|refused' <<< "$OUT" | head -3)"
+server; step "$KEY_GOOD"; OUT=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$OUT")
+grep -q -- "./selfprivacy app --domain selfprivacy.tail0000.ts.net --apex --token" <<< "$OUT" && grep -q -- "--dart-define=HTTPS_APEX=1" <<< "$OUT" 2>/dev/null || grep -q -- "--apex --token" <<< "$OUT"
+check "… and when it is not refused, the app's commands as before (the server's own name, --apex)" $?
+server state=Running funnel=on; joined state=joined name=selfprivacy.tail0000.ts.net funnel=on; limited selfprivacy.tail0000.ts.net "$BEFORE" > "$SRV/journal"
+echo 28 > "$SRV/curl-rc"; stick_step; OUT=$(sed 's/\x1b\[[0-9;]*m//g' <<< "$OUT")
+[ "$RC" = 1 ] && ! grep -q "Let's Encrypt refused" <<< "$OUT" && grep -q "not reachable from the internet yet" <<< "$OUT" && grep -q "journalctl -u selfprivacy-tailscaled" <<< "$OUT" && ! grep -qi 'duplicate identit' <<< "$OUT"
+check "a refusal whose time is over: not blamed; the address simply not reachable yet, with where the server's Tailscale says why (no talk of duplicate identities)" $? "rc=$RC $(tail -4 <<< "$OUT")"
 
 echo
 if [ "$FAILS" = 0 ]; then echo "all good"; else echo "PROBLEMS: $FAILS"; fi
