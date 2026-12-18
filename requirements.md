@@ -2467,6 +2467,16 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       And the key for `git.`: the app's rebuild had made the server other than what was installed on it, so the Tailscale step
       is refused without `--allow-dirty` (req 212) — the line above says so now.
       Not tried yet: a login in a browser to the end (a user's password), Matrix switched on.
+    - **The first login to Git, on the reinstalled server (2026-12-18)**: Kanidm's account worked, the callback answered 500, a
+      reload was logged in. Forgejo makes the first account it sees an admin, and upstream's module takes admin from Kanidm's
+      `groups` claim (`admins` for members of `sp.gitea.admins`, which holds `sp.admins`); the user was a Full user — a Git
+      user, not a Git admin —, so Forgejo tried to take admin from its only admin and refused (*can not delete the last admin
+      user*). Not a bug of ours: the app's Users ▸ the user ▸ Git's admin permission (or the Admin group) makes both agree. Asked
+      the same day: *"Can't the git forejo just use the selfprivacy account (with pwd and 2fa) like nextcloud?"* — it does; no
+      separate admin user is made at the install. Found on the way: upstream's module logged at Trace unless debug was on
+      (`LEVEL = if cfg.debug then "Warn" else "Trace"`) — every request and Kanidm's login tokens in the journal. Our
+      selfprivacy-nixos-config fork has it the right way round (`765a120`, `flakes`), pinned here; a service switched on later
+      takes the fork's head anyway. `server-tailnet` checks that Forgejo's journal holds no request or token line.
 
 ## The server makes the keys for its own machines (2026-12-18)
 

@@ -161,6 +161,10 @@ with subtest("Git (Forgejo) at git.: it starts, its login goes to Kanidm at auth
     assert q.get("client_id") == ["forgejo"] and (q.get("redirect_uri") or [""])[0].startswith(f"https://git.{DOMAIN}/user/oauth2/"), q
     assert kanidm_takes(where), f"Kanidm refused Forgejo's login request: {where}"
     assert "git" in machine.succeed("cat /etc/selfprivacy/tailscale-machines").split()
+    # 2026-12-18: upstream's module logged at Trace unless debug was on — every request and Kanidm's login tokens (the ID
+    # token, the callback's code) in the journal; our fork's fixes it the right way round: Warn, Trace only with debug
+    trace = machine.succeed("journalctl -u forgejo --no-pager | grep -cE 'router: started|IDToken|gothUser' || true").strip()
+    assert trace == "0", f"Forgejo logs at Trace: {trace} request/token lines in its journal"
 
 with subtest("Tor beside it: Nextcloud's onion still answers"):
     status = json.loads(onion_answers("nextcloud", "/status.php"))
