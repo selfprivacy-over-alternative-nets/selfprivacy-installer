@@ -627,15 +627,17 @@ tailscale_join_here(){
                     ( umask 077; printf '%s?ephemeral=false&preauthorized=true\n' "$SECRET_TAILSCALE_AUTHKEY" > "$d/authkey" ) ;;
     *) ( umask 077; printf '%s\n' "$SECRET_TAILSCALE_AUTHKEY" > "$d/authkey" ) ;;
   esac
+  # (each "|| true": a join that fails — a key Tailscale refuses, no answer — must not stop the install under set -e: it would
+  # stop after the erase, with nothing on the disk. 2026-12-18, the VM test with a made-up key: it did, since req 234)
   for i in 1 2 3; do
-    out=$(timeout 75 tailscale --socket="$sock" up --auth-key="file:$d/authkey" "${tags[@]}" --hostname=selfprivacy --accept-dns=false --timeout=60s 2>&1)
-    st=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)
+    out=$(timeout 75 tailscale --socket="$sock" up --auth-key="file:$d/authkey" "${tags[@]}" --hostname=selfprivacy --accept-dns=false --timeout=60s 2>&1) || true
+    st=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null) || st=""
     [ "$st" = Running ] && break
     grep -qiE 'invalid key|not valid|expired|already been used|unauthori[sz]ed|revoked|not permitted' <<< "$out" && break
   done
   rm -f "$d/authkey"
-  [ "$st" = Running ] && name=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')
-  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null   # (stopped, not logged out: the server takes over as this machine)
+  if [ "$st" = Running ]; then name=$(tailscale --socket="$sock" status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//') || name=""; fi
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true   # (stopped, not logged out: the server takes over as this machine)
   if [ "$st" = Running ] && [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$ ]] && [ -s "$d/tailscaled.state" ]; then
     TS_NAME=$name; TS_DOMAIN=${name#*.}; TS_DIR=$d
     log "   ✓ in your tailnet as $TS_NAME — the server is that machine, on your tailnet's domain $TS_DOMAIN: the app at"

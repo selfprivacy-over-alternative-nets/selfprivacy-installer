@@ -192,6 +192,12 @@ box(){ timeout 60 ssh -n -i "$WORK/key" $SSHO "root@$IP" "$@" 2>/dev/null; }
 if [ -n "$TOKEN" ]; then
   if [ "$rc" = 1 ] && grep -q "the tunnel did not connect to Cloudflare" "$log" && grep -q "== 9. the Cloudflare tunnel" "$log"; then ok "chain: everything passed up to the tunnel, and the fake token is reported as not connecting (exit 1)"
   else fail "chain with a fake token: exit $rc (expected 1, at the tunnel step)"; fi
+elif [ -n "$CREDS" ]; then   # req 234: the made-up Tailscale key — the stick cannot join, so the server is built for example.org, not
+  # for a tailnet's domain; the chain's checks are for that domain: it stops there and says so (its only failure), before VERIFY
+  CH_TS_STOP=1
+  if [ "$rc" = 1 ] && grep -q "on the Tailscale route the server is built for your tailnet's domain (….ts.net) — its userdata.json says 'example.org'" "$log"; then
+    ok "chain: the stick could not join with the made-up key — the chain stops at the tailnet's domain and says the server is built for example.org (exit 1)"
+  else fail "chain with a made-up Tailscale key: exit $rc (expected 1, at the tailnet's domain)"; fi
 else
   [ "$rc" = 0 ] && ok "chain: exit 0" || fail "chain: exit $rc"
 fi
@@ -233,6 +239,7 @@ else fail "install: could not look at the partitions while it installed"; fi
 grep -q "the stick can come out of the server: it holds no credential any more and never installs again" "$log" && ok "chain: told by the stick that it wiped itself" || fail "chain: no word that the stick was wiped"
 grep -q -- "-- 4/6  nixos-install" "$log" && grep -q "installed; the server restarts from its own disk\|== installed:\|>>> Great — the stick is out\|>>> Great — the server restarts now" "$log" && ok "chain: the install's own output was followed to its end" || fail "chain: the install was not followed to the end"
 [ -n "$IP" ] && ok "chain: the installed server found by the key at $IP" || fail "chain: no [dash-found] IP"
+if [ -n "${CH_TS_STOP:-}" ]; then echo "skip  chain: verify and the second way in (it stops before them with a made-up Tailscale key)"; else
 grep -q "== 8. VERIFY https works for: " "$log" && ok "chain: stamped, and verified on the home network (the certificate is for example.org, the token is accepted)" || fail "chain: verify not reached"
 # req 209: the second way in — the VM's Tor is on the real Tor network (its first card is NAT), and so is this computer's
 if [ -n "$NOTOR" ]; then   # req 214: --no-tor — the stick said Tor off, and the chain's last step looked that none runs
@@ -244,6 +251,7 @@ grep -q "== 10. Verify second way in: Tor" "$log" && grep -q "✓ Pass: .* reach
   && ok "chain: the second way in — the server's onion address answers through Tor from this computer, its token taken and a request without it refused" \
   || fail "chain: the second way in (Tor): $(sed -n '/== 10. Verify second way in/,$p' "$log" | grep -E 'NOT checked|did not|FAIL|no second way|does not run|made no' | head -2 | tr '\n' ' ')"
 fi
+fi   # (CH_TS_STOP)
 # req 216: the installer asks for the stick before it restarts — so the firmware cannot start the stick again (before: BIOS did, PULL THE STICK OUT)
 [ -n "$taken" ] && [ -z "$pulled" ] && grep -q "Great — the stick is out\|Great — the server restarts now" "$log" \
   && ok "the end: TAKE THE STICK OUT NOW, the stick taken out, 'Great', and the server restarted from its disk (the stick never started again)" \
@@ -283,7 +291,8 @@ if [ -n "$IP" ]; then
     && ok "server: no Tor SOCKS port, and the onions' web servers on 127.0.0.1:7443 (the API) and :7444 (Nextcloud) only" || fail "server: ports $(box "ss -Hltn | awk '{ print \$4 }'" | tr '\n' ' ')"
   fi
   [ "$(box 'stat -c %a:%U /etc/selfprivacy/secrets.json')" = 600:root ] && [ "$(box 'jq -r .api.token /etc/selfprivacy/secrets.json')" = "$APITOK" ] && ok "server: the app's API token is the one from the stick (made on this computer), root only (req 193)" || fail "server: secrets.json (not the stick's token, or not root-only)"
-  grep -q "the server holds the app.s API token the stick carried" "$log" && ok "chain: it checked the server holds the stick's API token" || fail "chain: no word on the stick's API token"
+  if [ -n "${CH_TS_STOP:-}" ]; then echo "skip  chain: the stick's API token (the chain stops before that check with a made-up Tailscale key — the line above looks itself)"
+  else grep -q "the server holds the app.s API token the stick carried" "$log" && ok "chain: it checked the server holds the stick's API token" || fail "chain: no word on the stick's API token"; fi
   if [ -n "$CREDS" ]; then   # req 193: the server does each by itself at its first start, from root-only files it deletes once used
     j=""; for _ in $(seq 1 60); do j=$(box 'cat /var/lib/selfprivacy/tailscale-join 2>/dev/null'); case "$j" in *state=rejected*|*state=joined*|*state=needs-approval*|*state=failed*) break ;; esac; sleep 5; done
     case "$j" in *state=rejected*) ok "server: at its first start it tried to join the tailnet BY ITSELF with the stick's auth key — Tailscale refused the made-up key: state=rejected" ;;

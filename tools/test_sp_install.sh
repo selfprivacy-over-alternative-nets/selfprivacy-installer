@@ -513,6 +513,38 @@ W:== countdown: ERASING sda - in 30 seconds. B:SWITCH THIS COMPUTER OFF NOW to s
     || fail "the screen's painter, req 216: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$out") | head -12)"
 else echo "skip  the screen's colours (this sp-install.sh has no painter yet: a backend before req 194)"; fi
 
+# ── the stick's own Tailscale join (req 234): a join that fails must not stop the install (set -e) — 2026-12-18 it did, after the erase
+if grep -q '^tailscale_join_here()' "$SPI"; then
+  TB=$T/ts-bin; mkdir -p "$TB"
+  cat > "$TB/tailscaled" <<'STUB'
+#!/usr/bin/env bash
+# stand-in: a socket where it is told, the state file next to it; SIGTERM ends it with 143 (as a killed program does)
+for a; do case "$a" in --socket=*) s=${a#--socket=} ;; --state=*) st=${a#--state=} ;; esac; done
+printf 'state\n' > "$st"
+exec python3 -c 'import socket, sys, time; x = socket.socket(socket.AF_UNIX); x.bind(sys.argv[1]); time.sleep(120)' "$s"
+STUB
+  cat > "$TB/tailscale" <<'STUB'
+#!/usr/bin/env bash
+# stand-in: $TS_STUB = refuse (a made-up key) | join (Running, as selfprivacy.example-tailnet.ts.net)
+for a; do case "$a" in up) cmd=up ;; status) cmd=status ;; esac; done
+case "$TS_STUB:$cmd" in
+  refuse:up) echo "backend error: invalid key: API key does not exist" >&2; exit 1 ;;
+  refuse:status) exit 1 ;;
+  join:up) exit 0 ;;
+  join:status) echo '{"BackendState":"Running","Self":{"DNSName":"selfprivacy.example-tailnet.ts.net."}}' ;;
+esac
+STUB
+  chmod +x "$TB/tailscaled" "$TB/tailscale"
+  out=$(TS_STUB=refuse PATH="$TB:$PATH" spi "$T/tj/sp" "$T/tj/run" "$T/tj/stick" 'SECRET_TAILSCALE_AUTHKEY=tskey-auth"-"kTEST0made-up; tailscale_join_here; echo "rc=$? domain=[$TS_DOMAIN]"; ls -A "$RUN/tailscale" 2>/dev/null; true')
+  case "$out" in *"could not join here"*"tailscale up said: backend error: invalid key"*"rc=0 domain=[]") ok "the stick's join with a key Tailscale refuses: said, and the install goes on (the server joins at its first start)" ;;
+    *) fail "the stick's join refused → $(tr '\n' ' ' <<< "$out" | cut -c1-400)" ;; esac
+  out=$(TS_STUB=join PATH="$TB:$PATH" spi "$T/tj/sp" "$T/tj/run2" "$T/tj/stick" 'SECRET_TAILSCALE_AUTHKEY=tskey-client"-"kTEST0made-up; tailscale_join_here; echo "rc=$? domain=[$TS_DOMAIN] name=[$TS_NAME]"; ls -A "$RUN/tailscale"; true')
+  case "$out" in *"✓ in your tailnet as selfprivacy.example-tailnet.ts.net"*"rc=0 domain=[example-tailnet.ts.net] name=[selfprivacy.example-tailnet.ts.net]"*tailscaled.state*)
+      grep -q authkey <<< "$out" && fail "the stick's join: the key's file was left in its folder" \
+        || ok "the stick's join that works: the name and the tailnet's domain learnt, its state kept for the server, the key's file gone — a stopped tailscaled (143) does not stop the install" ;;
+    *) fail "the stick's join → $(tr '\n' ' ' <<< "$out" | cut -c1-400)" ;; esac
+else echo "skip  the stick's join (this sp-install.sh has none)"; fi
+
 # ── req 236: a reinstall keeps the earlier install's HTTPS certificates (Let's Encrypt gives a name 5 a week) ──────────────────
 if grep -q '^ts_certs_take()' "$SPI"; then
   C=$T/certs; TN=example-tailnet.ts.net; O=$C/old

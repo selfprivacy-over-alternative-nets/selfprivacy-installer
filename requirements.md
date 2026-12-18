@@ -2552,6 +2552,13 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       refusal stops the wait and is said with its time; the app's command on `api.`; an expired refusal not blamed),
       `tools/test_usb_vm.sh --used-disk --creds` (the earlier system on a real disk holds made-up certificates: read before the
       erase, none put without the tailnet). Not tried yet: a reinstall in a real tailnet.
+    - **Found by that VM test (since req 234)**: the stick's own join (`tailscale_join_here`) stopped the install — after the erase,
+      nothing on the disk — whenever `tailscale up` failed (a key Tailscale refuses, no answer), and whenever the stopped
+      `tailscaled` ended with a non-zero status: `set -e` took the failed `$(…)` for the install's own failure. Now a join that fails
+      is said and the install goes on: the server joins at its first start with the key, as before req 234
+      (`tools/test_sp_install.sh`: a refused key, and a join that works with a `tailscaled` that ends with 143; both stopped the
+      install before the fix). With the made-up key the chain then stops, as it must, at the tailnet's domain (the server is built
+      for example.org, not a `.ts.net` name): `test_usb_vm.sh --creds` expects that stop, as `--token` expects the tunnel's.
 
 ## The app among this computer's programs (2026-12-18)
 
