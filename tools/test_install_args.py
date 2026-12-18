@@ -769,11 +769,12 @@ with tempfile.TemporaryDirectory() as g:      # github_side on a real checkout w
           and g2["pins"]["selfprivacy-api"] == A1[:12] and g2["local_pins"]["selfprivacy-api"] == A2[:12] and g2["ahead"] == 1
           and g3["dirty"] is True and d.github_side(os.path.join(g, "none.lock"))["why"], (g1, g2, g3))
 # ==== req 198 + req 202: the Tailscale route on a USB install — looked at first; your API ACCESS TOKEN asked before the stick is
-#      written; with it your tailnet is set up and the server's one-time auth key made (tools/ts_api.py); req 193: that key rides on
+#      written; with it your tailnet is set up and the server's key made (tools/ts_api.py: on an install line its key-maker, req 235;
+#      the step on its own a one-time auth key); req 193: that key rides on
 #      the stick (the server joins with it at its first start), the token never ====
 def tsk(kind):      # a made-up key of Tailscale's shape, put together here: no line of this file holds the shape of a real one
     return "tskey-" + (kind + "-" if kind else "") + "kTESTtest1" + "CNTRL-" + "a1B2c3D4e5F6g7H8" * 2
-TSK = tsk("auth")          # the server's one-time auth key — the one selfprivacy makes now
+TSK = tsk("auth")          # the server's one-time auth key — the one selfprivacy makes for the step on its own
 TOK = tsk("api")           # your API access token — the one selfprivacy asks
 TSE = d.entry_by_id(cat, "reach.tailscale")
 TSA = (TSE.get("asks") or [{}])[0]
@@ -781,7 +782,8 @@ check("the catalog's reach.tailscale asks for TAILSCALE_API_TOKEN — checked as
       [(x["env"], x["check"], x.get("stick"), x.get("keepass")) for x in TSE.get("asks") or []] == [("TAILSCALE_API_TOKEN", "ts_apitoken", False, "Tailscale API access token")], str(TSE.get("asks")))
 check("…and names the tool that sets your tailnet up with it (req 202)", TSE.get("api_setup") == "tools/ts_api.py" and os.path.isfile(os.path.join(d.ROOT, TSE["api_setup"])))
 check("…it says what the token does, where it is made, that it stays on this computer — and it may never be left blank",
-      "Generate access token" in TSA.get("why", "") and "stays on this computer" in TSA.get("why", "") and "auth key itself" in TSA.get("why", "")
+      "Generate access token" in TSA.get("why", "") and "stays on this computer" in TSA.get("why", "") and "server's key itself" in TSA.get("why", "")
+      and "key-maker the server keeps" in TSA.get("why", "")
       and not TSA.get("blank") and "run out" in TSA.get("once", ""))
 check("…and neither its command, its line in the matrix nor its how-to puts a key or the token on a command line",
       all(x not in TSE[k] for x in ("TAILSCALE_AUTHKEY", "TAILSCALE_API_TOKEN", "--auth", "tskey-api-k") for k in ("cmd", "cmd_template", "run")), TSE["cmd_template"])
@@ -856,19 +858,42 @@ def ts_run(rc):
 def ts_mint(rc, key):
     return lambda argv, env: TSMINT.append((argv, env.get("TAILSCALE_API_TOKEN"))) or types.SimpleNamespace(returncode=rc, stdout=key + "\n", stderr="" if rc == 0 else "Tailscale made no auth key (HTTP 403)")
 ua = types.SimpleNamespace(to_usb="/dev/sdz", reach="tailscale")
+MAKER = tsk("client")      # req 235: the server's key-maker (an OAuth client's secret) — what an install line makes now
 o = []
-env2 = d.tailscale_setup(ua, TSE, [f"KEY={kp}", "DOMAIN=selfprivacy.box", f"TAILSCALE_API_TOKEN={TOK}"], fresh=True, run=ts_run(0), mint=ts_mint(0, TSK), out=o.append)
-check("set up with the token (ts_api.py setup --fresh, the token in its environment only), then the key made (ts_api.py mint)",
+env2 = d.tailscale_setup(ua, TSE, [f"KEY={kp}", "DOMAIN=selfprivacy.box", f"TAILSCALE_API_TOKEN={TOK}"], fresh=True, run=ts_run(0), mint=ts_mint(0, MAKER), out=o.append)
+check("set up with the token (ts_api.py setup --fresh, the token in its environment only), then the server's key-maker made (ts_api.py client, req 235)",
       [a[1:] for a, _ in TSRUN] == [["/".join([d.ROOT, "tools/ts_api.py"]), "setup", "--fresh"]] and TSRUN[0][1] == TOK
-      and [a[2:] for a, _ in TSMINT] == [["mint"]] and TSMINT[0][1] == TOK and not any(TOK in x for a, _ in TSRUN + TSMINT for x in a), str((TSRUN, TSMINT)))
-check("…the key takes the token's place: the step after the install gets the key, never the token",
-      env2 == [f"KEY={kp}", "DOMAIN=selfprivacy.box", f"TAILSCALE_AUTHKEY={TSK}"], str(env2 and [kv.split("=")[0] for kv in env2]))
-check("…the key is kept to be withdrawn when the run ends (by its id, with the token), and said so — never the key itself",
-      d._TS_MINTED == [(TOK, "kTESTtest1CNTRL")] and "withdrawn when this run ends" in "\n".join(o) and TSK not in "\n".join(o), str((d._TS_MINTED, o)))
+      and [a[2:] for a, _ in TSMINT] == [["client"]] and TSMINT[0][1] == TOK and not any(TOK in x for a, _ in TSRUN + TSMINT for x in a), str((TSRUN, TSMINT)))
+check("…the key-maker takes the token's place: the stick gets it, never the token",
+      env2 == [f"KEY={kp}", "DOMAIN=selfprivacy.box", f"TAILSCALE_AUTHKEY={MAKER}"], str(env2 and [kv.split("=")[0] for kv in env2]))
+check("…it is kept to be deleted at the end if no server took it (by its id, with the token), and said so — never the key-maker itself",
+      d._TS_MINTED == [(TOK, "kTESTtest1CNTRL", "client")] and "if no server took it" in "\n".join(o) and "server keeps it" in "\n".join(o)
+      and MAKER not in "\n".join(o) and "a1B2c3D4" not in "\n".join(o), str((d._TS_MINTED, o)))
 DROPS = []
 o = []
+d._TS_TAKEN.clear()
 d.ts_drop_minted(run=lambda argv, env: DROPS.append((argv[2:], env.get("TAILSCALE_API_TOKEN"))) or 0, out=o.append)
-check("ts_drop_minted: ts_api.py drop <the key's id>, the token in its environment; then nothing is left to withdraw",
+check("ts_drop_minted, no server took it: ts_api.py drop <its id>, the token in its environment; then nothing is left to delete",
+      DROPS == [(["drop", "kTESTtest1CNTRL"], TOK)] and d._TS_MINTED == [] and "deleted ✓ (no server took it)" in d.strip_ansi("\n".join(o)), str((DROPS, o)))
+TSRUN.clear(); TSMINT.clear(); DROPS.clear(); o = []
+d.tailscale_setup(ua, TSE, [f"TAILSCALE_API_TOKEN={TOK}"], fresh=True, run=ts_run(0), mint=ts_mint(0, MAKER), out=lambda x: None)
+d.ts_taken()
+d.ts_drop_minted(run=lambda argv, env: DROPS.append((argv[2:], env.get("TAILSCALE_API_TOKEN"))) or 0, out=o.append)
+check("…the server took it (ts_taken): kept, nothing deleted, said so", DROPS == [] and d._TS_MINTED == []
+      and "kept by the server ✓" in d.strip_ansi("\n".join(o)), str((DROPS, o)))
+d._TS_TAKEN.clear()
+check("…a key-maker of another shape (an auth key where a key-maker was due) is refused: nothing kept, nothing written",
+      d.tailscale_setup(ua, TSE, [f"TAILSCALE_API_TOKEN={TOK}"], fresh=True, run=ts_run(0), mint=ts_mint(0, TSK), out=lambda x: None) is None
+      and d._TS_MINTED == [])
+# the step on its own (an installed server, not --fresh): a one-time auth key, withdrawn at the end, as before req 235
+TSRUN.clear(); TSMINT.clear(); DROPS.clear(); o = []
+env3 = d.tailscale_setup(types.SimpleNamespace(to_usb=None), TSE, [f"TAILSCALE_API_TOKEN={TOK}"], fresh=False, run=ts_run(0), mint=ts_mint(0, TSK), out=o.append)
+check("the step on its own: ts_api.py mint — an auth key in the token's place, valid 6 hours, withdrawn at the end — never the key itself",
+      [a[2:] for a, _ in TSMINT] == [["mint"]] and env3 == [f"TAILSCALE_AUTHKEY={TSK}"] and d._TS_MINTED == [(TOK, "kTESTtest1CNTRL", "auth")]
+      and "withdrawn when this run ends" in "\n".join(o) and TSK not in "\n".join(o), str((TSMINT, d._TS_MINTED, o)))
+o = []
+d.ts_drop_minted(run=lambda argv, env: DROPS.append((argv[2:], env.get("TAILSCALE_API_TOKEN"))) or 0, out=o.append)
+check("…ts_drop_minted withdraws it: ts_api.py drop <its id>, the token in its environment",
       DROPS == [(["drop", "kTESTtest1CNTRL"], TOK)] and d._TS_MINTED == [] and "withdrawn ✓" in d.strip_ansi("\n".join(o)), str((DROPS, o)))
 TSRUN.clear(); TSMINT.clear(); o = []
 r = d.tailscale_setup(ua, TSE, [f"TAILSCALE_API_TOKEN={TOK}"], fresh=True, run=ts_run(1), mint=ts_mint(0, TSK), out=o.append,
