@@ -156,8 +156,9 @@ plant_id(){   # --left-over-id: once the stick has chosen its disk (the countdow
   timeout 30 ssh -n -i "$WORK/key" $SSHO "root@$lip" "mkdir -p /dev/disk/by-uuid && ln -sfn ../../$d /dev/disk/by-uuid/$LEFT && ls -l /dev/disk/by-uuid/$LEFT" > "$WORK/left-over.txt" 2>&1 \
     && echo "   (test: a left-over name is in the live installer's list of IDs now: /dev/disk/by-uuid/$LEFT → $d)" || echo "   (test: could not put the left-over name there: $(cat "$WORK/left-over.txt"))"
 }
-look_parts(){   # once the new disk is opened (step 3): the disk as the live installer made it — which partition got which device number, and where the system goes
-  [ -z "$looked" ] && grep -q -- "-- 3/6  the configuration from the stick" "$WORK/chain.log" || return 0
+look_parts(){   # once nixos-install runs (step 4: the hardware file written, the new disk still open): the disk as the live installer made it — which partition got which device number, and where the system goes
+  # (not at step 3: since req 234 step 3 first joins the tailnet, and the hardware file comes after — 2026-12-18 a look there found none)
+  [ -z "$looked" ] && grep -q -- "-- 4/6  nixos-install" "$WORK/chain.log" || return 0
   looked=1; local lip
   lip=$(sed -n 's/.*found: the installer runs on the server at root@\([0-9.]*\).*/\1/p' "$WORK/chain.log" | tail -1)
   timeout 30 ssh -n -i "$WORK/key" $SSHO "root@$lip" 'd=$(lsblk -no PKNAME "$(findmnt -n -o SOURCE /mnt)" | head -1); lsblk -ln -b -o NAME,MAJ:MIN,SIZE,FSTYPE,MOUNTPOINT "/dev/$d"' > "$WORK/parts-at-install.txt" 2>/dev/null || true
@@ -358,17 +359,19 @@ if hit=$(sp_discover_by_key "$WORK/key" 300 installed "$IP"); then IP=${hit%% *}
     *) fail "server: Nextcloud's status.php → ${nc:-no answer} ($(box 'systemctl is-active nextcloud-setup phpfpm-nextcloud kanidm' | tr '\n' ' '))" ;; esac
   if [ -n "${ONION:-}" ]; then   # req 209: the same address after the power cycle, answering through Tor (the chain left a Tor running here)
     [ "$(box 'cat /var/lib/tor/onion/selfprivacy-api/hostname' | tr -d '[:space:]')" = "$ONION" ] && ok "server: the same onion address after the power cycle" || fail "server: another onion address after the power cycle"
+    if [ -n "${CH_TS_STOP:-}" ]; then echo "skip  server: over Tor after the power cycle (the chain stopped before its Tor step: no Tor on this computer)"; else
     code=""; for _ in $(seq 1 40); do code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 30 --socks5-hostname 127.0.0.1:9050 "https://$ONION/api/version" || true); [ "$code" = 200 ] && break; sleep 5; done
-    [ "$code" = 200 ] && ok "server: after the power cycle it answers over Tor again ($(sp_onion_short "$ONION")/api/version, from this computer through Tor)" || fail "server: over Tor after the power cycle → '$code'"
+    [ "$code" = 200 ] && ok "server: after the power cycle it answers over Tor again ($(sp_onion_short "$ONION")/api/version, from this computer through Tor)" || fail "server: over Tor after the power cycle → '$code'"; fi
   fi
   if [ -n "${NC_ONION:-}" ]; then   # req 214: Nextcloud at its own onion — on the server, then through the real Tor network from here
     nco=$(box "curl -sk --max-time 10 --connect-to ::127.0.0.1:7444 https://$NC_ONION/status.php")
     case "$nco" in *'"installed":true'*) ok "server: Nextcloud answers for its onion address on the server (127.0.0.1:7444, its own certificate)" ;; *) fail "server: Nextcloud's onion on the server → ${nco:-no answer}" ;; esac
+    if [ -n "${CH_TS_STOP:-}" ]; then echo "skip  server: Nextcloud's onion through Tor (the chain stopped before its Tor step: no Tor on this computer)"; else
     nco=""; for _ in $(seq 1 60); do nco=$(curl -sk --max-time 30 --socks5-hostname 127.0.0.1:9050 "https://$NC_ONION/status.php" || true); case "$nco" in *'"installed":true'*) break ;; esac; sleep 5; done
     case "$nco" in *'"installed":true'*) ok "server: Nextcloud answers at its own onion address through Tor, from this computer ($(sp_onion_short "$NC_ONION")/status.php)" ;;
       *) fail "server: Nextcloud's onion through Tor → ${nco:-no answer}" ;; esac
     code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 30 --socks5-hostname 127.0.0.1:9050 -H "Host: $ONION" "https://$NC_ONION/status.php" || true)
-    [ "$code" = 421 ] && ok "server: Nextcloud's onion answers for its own address only (another name: 421)" || fail "server: Nextcloud's onion for another name → '$code'"
+    [ "$code" = 421 ] && ok "server: Nextcloud's onion answers for its own address only (another name: 421)" || fail "server: Nextcloud's onion for another name → '$code'"; fi
   fi
   if [ -n "$NOTOR" ]; then box '! systemctl is-active --quiet tor && ! test -e /var/lib/tor/onion' && ok "server: after the power cycle still no Tor" || fail "server: Tor after the power cycle"; fi
   [ -z "$TOKEN" ] || { [ "$(box 'cat /etc/selfprivacy/cloudflared.env')" = "TUNNEL_TOKEN=$FAKE_TOKEN" ] && ok "server: the token is still there after the restart" || fail "server: the token is gone after the restart"; }
