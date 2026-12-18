@@ -7,7 +7,7 @@ afterwards, the token never printed). The step's own side (tools/add-cloudflare.
 tools/test_ts_reach.sh. Writes only in temporary folders of its own.
 req 209: the server's onion address (the second way in, Tor) in the same commands, and ./selfprivacy app / ./selfprivacy apk over Tor (section 6).
   python3 tools/test_app_at_end.py ./selfprivacy"""
-import contextlib, importlib.machinery, importlib.util, io, json, os, re, stat, subprocess, sys, tempfile, types
+import contextlib, importlib.machinery, importlib.util, io, json, os, re, shutil, stat, subprocess, sys, tempfile, time, types
 
 sys.dont_write_bytecode = True   # no __pycache__ next to selfprivacy
 path = sys.argv[1] if len(sys.argv) > 1 else "./selfprivacy"
@@ -317,11 +317,17 @@ def fake_app_run(argv, cwd=None, **k):
         dfile = next((a.split("=", 1)[1] for a in argv if a.startswith("--dart-define-from-file=")), "")
         seen.update(argv=argv, cwd=cwd, dfile=dfile, defines=json.load(open(dfile)) if dfile else None,
                     mode=stat.S_IMODE(os.stat(dfile).st_mode) if dfile else None)
-        if seen.get("make_bin", True):
-            os.makedirs(os.path.dirname(BIN), exist_ok=True)
+        if seen.get("make_bin", True) in (True, "old"):   # as Flutter's install step: the bundle removed and copied anew (linux/CMakeLists.txt) …
+            shutil.rmtree(os.path.dirname(BIN), ignore_errors=True)
+            os.makedirs(os.path.dirname(BIN))
             open(BIN, "w").write("#!/bin/sh\n")
             os.chmod(BIN, 0o755)
+            if seen["make_bin"] == "old":   # … but a copied file keeps its own time: the launcher, copied unchanged when only the Dart code changed
+                os.utime(BIN, (OLD, OLD))
     return types.SimpleNamespace(returncode=0)
+
+
+OLD = time.time() - 86400   # a day ago: a launcher last built then, or a whole bundle an earlier build left
 
 
 def app_run(tor, make_bin=True):
@@ -329,6 +335,12 @@ def app_run(tor, make_bin=True):
     seen["make_bin"] = make_bin
     if os.path.exists(BIN):
         os.remove(BIN)
+    if make_bin == "stale":   # an app an earlier build left, and this build writes nothing
+        os.makedirs(os.path.dirname(BIN), exist_ok=True)
+        open(BIN, "w").write("#!/bin/sh\n")
+        os.chmod(BIN, 0o755)
+        for f in (BIN, os.path.dirname(BIN)):
+            os.utime(f, (OLD, OLD))
     keep = (d._flutter_app_dir, d.subprocess.run, d._ensure_tor, d.clear_stale_linux_build, d.api_token_accepted, d._tor_port_open)
     d._flutter_app_dir, d._ensure_tor, d.clear_stale_linux_build = (lambda: app), (lambda *a, **k: tor), (lambda *a, **k: None)
     d.api_token_accepted, d._tor_port_open = (lambda *a, **k: True), (lambda *a, **k: True)
@@ -357,6 +369,12 @@ check("req 217: then its place said ('has been built at', the binary's path) and
       and seen.get("calls", [])[-1:] == [[BIN]] and len(seen.get("calls", [])) == 2, f"{seen.get('calls')} {o}")
 o, code = app_run(tor=True, make_bin=False)
 check("…a build that left no app: refused, nothing started", "no app was built" in str(code) and len(seen.get("calls", [])) == 1, str(code))
+o, code = app_run(tor=True, make_bin="old")
+check("2026-12-18: a build that changed only the Dart code (the bundle new, its launcher copied with the time it was last built): "
+      "built, said, started", "✓ the app has been built at:" in o and seen.get("calls", [])[-1:] == [[BIN]] and code in (0, None), f"{code} {o}")
+o, code = app_run(tor=True, make_bin="stale")
+check("…an app an earlier build left, this build writing none: refused, nothing started; says the build ended without an error",
+      "no app was built" in str(code) and "without an error" in str(code) and len(seen.get("calls", [])) == 1, str(code))
 o, code = app_run(tor=False)
 check("…no Tor here that gets into the Tor network: refused before the app starts, and says why", "no Tor on this computer" in str(code)
       and not seen.get("argv"), str(code))

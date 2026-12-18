@@ -5355,10 +5355,17 @@ def _tor_port_open(addr=("127.0.0.1", 9050)):
 
 
 def app_binary(appdir, since=0):
-    """The app `flutter build linux --debug` made: build/linux/<arch>/debug/bundle/<its binary> (the newest, made at `since` or later)."""
-    got = [f for f in glob.glob(os.path.join(appdir, "build", "linux", "*", "debug", "bundle", "*"))
-           if os.path.isfile(f) and os.access(f, os.X_OK) and os.path.getmtime(f) >= since]
-    return max(got, key=os.path.getmtime) if got else None
+    """The app `flutter build linux --debug` made: build/linux/<arch>/debug/bundle/<its binary>, in the bundle this build wrote (at
+    `since` or later). The bundle's folders tell, not the binary's own time: Flutter's install step removes the whole bundle and
+    copies it anew on every build (the app's linux/CMakeLists.txt), but a copied file keeps its own time — the binary (the C++
+    launcher) is copied unchanged when only the Dart code changed, with the time it was last built (2026-12-18: a good build refused)."""
+    got = []
+    for bundle in glob.glob(os.path.join(appdir, "build", "linux", "*", "debug", "bundle")):
+        made = max(os.path.getmtime(top) for top, _, _ in os.walk(bundle))
+        exe = [f for f in glob.glob(os.path.join(bundle, "*")) if os.path.isfile(f) and os.access(f, os.X_OK)]
+        if made >= since and exe:
+            got.append((made, max(exe, key=os.path.getmtime)))
+    return max(got)[1] if got else None
 
 
 def cmd_app(args):
@@ -5398,8 +5405,11 @@ def cmd_app(args):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     binary = app_binary(appdir, since=start)
-    if code != 0 or not binary:
+    if code != 0:
         sys.exit(f"{RED}no app was built{OFF} (flutter build linux: exit {code}) — the lines above say why.")
+    if not binary:
+        sys.exit(f"{RED}no app was built{OFF} — flutter build linux ended without an error, but this build wrote no app in "
+                 f"{os.path.join(appdir, 'build', 'linux', '*', 'debug', 'bundle')}")
     print(f"\n{GREEN}✓ the app has been built at:{OFF}\n   {link(binary)}")
     print(f"{GREEN}launching it …{OFF} {GREY}(it holds the server's API token: it is yours only){OFF}")
     sys.stdout.flush()
@@ -5442,7 +5452,7 @@ def cmd_apk(args):
           + ("over Tor (the phone's Orbot)" if onion else f"(apex={args.apex})") + OFF)
     print(f"{GREY}  cd {appdir} && {' '.join(cmd[:10])} --dart-define-from-file=<a file only you can read, removed afterwards>")
     print(f"  (the first build fetches Gradle's parts: ten minutes or more; later ones take a minute or two){OFF}")
-    start = time.time()
+    start = time.time() - 1   # a new file's time is the kernel's coarse clock, which can lag time.time() by a few ms (as cmd_app)
     sys.stdout.flush()   # these lines before Flutter's, also when the output goes to a file or a pipe
     try:
         code = subprocess.run(cmd, cwd=appdir, env={**os.environ, "TMPDIR": work, "FLUTTER_SUPPRESS_ANALYTICS": "true"}).returncode
