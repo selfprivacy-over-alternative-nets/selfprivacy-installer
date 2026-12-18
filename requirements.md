@@ -67,8 +67,11 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
    encrypted `state.age` (symmetric = post-quantum-adequate) that can go in a private repo.
    *Changed since:* reqs 190 / 192 / 193 / 210 / 220 — the USB-stick line writes nothing into `state/`: a fresh key in `~/.ssh` (and
    in KeePass with `--keepass`), the secrets asked or read from KeePass, the API token and the certificate made on the server;
-   `state/` is the cable / wifi route's (`tools/e2e_install_native_ethernet.sh`). **Not built:** the `age -p` lock of `state/` (no
-   `state.age`) and an encrypted backup of `~/selfprivacy-private/`. *Asked 2026-11-13:* *round0 R1 has got worse … Neither has been
+   `state/` is the cable / wifi route's (`tools/e2e_install_native_ethernet.sh`). **Built 2026-12-18:** the lock itself,
+   `selfprivacy-context/tools/lock_folder.sh lock --folder <FOLDER> --out <FILE.age>` (a tar through `age -p`; `list --in`, `unlock --in
+   --into <EMPTY_FOLDER>`; never overwrites; an `--out` inside a public git repo is refused; its test `tools/test_lock_folder.py` types a
+   made-up passphrase into a pseudo-terminal). **Not done yet (your passphrase):** running it, once for `state/` → `state.age` in the
+   deployer repo, once for `~/selfprivacy-private/` → a file that leaves this laptop. *Asked 2026-11-13:* *round0 R1 has got worse … Neither has been
    rotated. Can you rotate them now? Why was it not encrypted? I thought that was one of the requirements.* Rotated 2026-11-13: a
    new API token in the deployer's seed and a new console-recovery password (its hash in the deployer's `host.nix`, the password in
    KeePass); both take effect on the next fresh install. Out of the public record 2026-12-09 (req 200). A USB-stick server makes its
