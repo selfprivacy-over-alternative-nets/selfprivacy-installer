@@ -481,11 +481,24 @@ online_how(){   # how this computer is online now, in words
 }
 
 WIFI_PID=""
-wifi_try(){   # the stick's wifi, tried again and again in the background until it is joined (NetworkManager stops after a few tries)
+wifi_try(){   # the stick's wifi, watched in the background: joined again whenever it is down (NetworkManager stops after a few tries)
   local f="$NM_CONNS/selfprivacy-wifi.nmconnection"
   wifi_file "$f"
   nmcli connection load "$f" >/dev/null 2>&1 || nmcli connection reload >/dev/null 2>&1 || true
-  ( while [ -e "/proc/$$" ]; do nmcli --wait 30 connection up selfprivacy-wifi >/dev/null 2>&1 && exit 0; sleep 10; done ) &
+  # Joined only when it is neither joined nor being joined, and down at two looks in a row: `nmcli connection up` on a connection that
+  # is up (or coming up) drops it and starts again — 2026-12-18 a slow wifi took longer than nmcli waited, came up all the same, and
+  # every next try dropped it again (the computer that wrote the stick found the server once, then lost it for good). NetworkManager's
+  # own tries (autoconnect) are waited for, never cut short; a wifi that drops later (a flaky one) is joined again, as long as the
+  # install runs (wifi_stop: when the wifi menu takes over, or the wifi is not wanted any more).
+  ( down=0
+    while [ -e "/proc/$$" ]; do
+      case "$(nmcli -g GENERAL.STATE connection show selfprivacy-wifi 2>/dev/null)" in
+        activated|activating) down=0 ;;
+        *) down=$((down + 1))
+           if [ "$down" -ge 2 ]; then nmcli --wait 90 connection up selfprivacy-wifi >/dev/null 2>&1 || true; down=0; fi ;;
+      esac
+      sleep 10
+    done ) &
   WIFI_PID=$!
 }
 wifi_stop(){ [ -z "$WIFI_PID" ] || kill "$WIFI_PID" 2>/dev/null || true; WIFI_PID=""; }
@@ -525,7 +538,7 @@ wait_online(){
   while :; do
     el=$((SECONDS - t0))
     if ready; then
-      [ -n "$WIFI_EARLY" ] || wifi_stop   # (req 238: the stick's own wifi is tried on beside a cable, until it is joined)
+      [ -n "$WIFI_EARLY" ] || wifi_stop   # (req 238: a wifi asked for is watched on through the install: joined again if it drops)
       log "   ✓ $(online_how)"
       [ -z "$asked" ] || set_state installing "erasing $DISK and installing SelfPrivacy for $DOMAIN on it" quiet
       return 0

@@ -4,7 +4,9 @@
 # look: its cable in another router): the chain says so, goes on with it in orange (under selfprivacy the "[sp-tint] orange" line),
 # skips what only the stick's installer can tell (steps 4 and 5), reads the disk and the firmware on the server, records SEEN=after-install,
 # stamps it (TRANSPORT=none ends the run there). A server that never shows: the chain names the networks it looked on. The installer
-# the stick started (live) still goes on to step 4.
+# the stick started (live) still goes on to step 4. A connection to the installer that drops while it installs (a flaky wifi): the chain
+# looks for it again and goes on with its lines from where they stopped — within SP_LOST_WAIT (10 min) in step 5, after that in step 6;
+# an installer that finished meanwhile: the run goes on in orange ("[sp-tint] orange lost").
 #   bash tools/test_late_find.sh        (needs xorriso, or nix to fetch it)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/install_lib.sh"
@@ -28,14 +30,16 @@ cat > "$T/bin/ssh" <<EOF
 #!/usr/bin/env bash
 host=""; nin=""; for a in "\$@"; do case "\$a" in root@*) host=\${a#root@} ;; -n) nin=1 ;; esac; done; cmd="\${*: -1}"
 [ -d "$T/fs/\$host" ] || exit 255
+[ ! -s "$T/fs/\$host.down" ] || [ "\$(date +%s)" -ge "\$(cat "$T/fs/\$host.down")" ] || exit 255   # (its network gone for a while)
 echo "\$cmd" >> "$T/fs/\$host.calls"
+export SP_HOST_FS="$T/fs/\$host"
 cmd=\${cmd//\/iso\//$T/fs/\$host/iso/}; cmd=\${cmd//\/etc\//$T/fs/\$host/etc/}
 export PATH="$T/srv-bin:\$PATH"
 if [ -n "\$nin" ]; then exec bash -c "\$cmd" < /dev/null; else exec bash -c "\$cmd"; fi
 EOF
 chmod +x "$T/bin/ssh"
 server(){   # <ip> installed|live: what that host is
-  rm -rf "$T/fs/$1" "$T/fs/$1.calls"; mkdir -p "$T/fs/$1/etc" "$T/fs/$1/iso/sp"
+  rm -rf "$T/fs/$1" "$T/fs/$1.calls" "$T/fs/$1.down"; mkdir -p "$T/fs/$1/etc" "$T/fs/$1/iso/sp"
   case "$2" in installed) : > "$T/fs/$1/etc/sp-installed"; rmdir "$T/fs/$1/iso/sp" "$T/fs/$1/iso" ;; live) cp "$T/key.pub" "$T/fs/$1/iso/sp/authorized_keys" ;; esac
 }
 chain(){   # <neighbours (ip neigh lines)> [VAR=value …]: the chain as selfprivacy runs it (its run log, colours on), into $T/out
@@ -85,5 +89,64 @@ p=$(plain)
 case "$p" in *">>> found: the installer runs on the server at root@10.9.9.8 (MAC aa:aa:aa:aa:aa:08)"*"4. the server's disk (ERASED)"*"the installer stopped before the install: (test) stopped here"*)
   ok "the stick's installer found (live): as before — step 4 follows" ;; *) fail "live: $p" ;; esac
 grep -q '\[sp-tint\]' "$T/out" && fail "…orange for a watched install" || ok "…not orange"
+
+# 4–6. the connection to the installer drops while it installs (2026-12-18: a flaky wifi on the server — the chain gave up following an
+# install that went on). The stick's installer: lines from $T/st/lines; after line N (a file $T/st/drop-N) the connection ends and the
+# server is unreachable for $T/st/down seconds (and, with $T/st/done-while-down, the install ends meanwhile: the installed server)
+mkdir -p "$T/st"
+cat > "$T/srv-bin/sp-install" <<EOF
+#!/usr/bin/env bash
+F=\$SP_HOST_FS; S="$T/st"
+[ -d "\$F/iso/sp" ] || { echo "sp-install: command not found" >&2; exit 127; }   # (the installed server has no stick's installer)
+case "\$1" in
+  status) printf 'state=installing\ndetail=(test) installing\nfirmware=uefi\nchoice=/dev/vda\n' ;;
+  disks) echo "  /dev/vda (test disk)" ;;
+  follow) i=0
+    while IFS= read -r l; do i=\$((i + 1)); [ "\$i" -ge "\${2:-1}" ] || continue; echo "\$l"
+      if [ -f "\$S/drop-\$i" ]; then rm -f "\$S/drop-\$i"; echo \$(( \$(date +%s) + \$(cat "\$S/down") )) > "\$F.down"
+        [ ! -f "\$S/done-while-down" ] || { rm -rf "\$F/iso"; : > "\$F/etc/sp-installed"; }
+        exit 0; fi
+    done < "\$S/lines"
+    echo "[sp-install] state=installed line=\$((i + 1))"; rm -rf "\$F/iso"; : > "\$F/etc/sp-installed" ;;
+esac
+EOF
+chmod +x "$T/srv-bin/sp-install"
+lost(){   # <drop after line> <seconds down> [done-while-down] [VAR=value …]
+  rm -f "$T/st"/*; server 10.9.9.8 live
+  printf 'test line one\ntest line two\ntest line three\n' > "$T/st/lines"; : > "$T/st/drop-$1"; echo "$2" > "$T/st/down"
+  [ "${3:-}" != done-while-down ] || : > "$T/st/done-while-down"
+  shift 2; [ "${1:-}" != done-while-down ] || shift
+  chain '10.9.9.8 dev wlan0 lladdr aa:aa:aa:aa:aa:08 STALE\n' "$@"
+}
+once(){ [ "$(grep -c "$1" "$T/out")" = 1 ]; }
+disk(){ grep -q '^\[dash-found\] IP=10.9.9.8 MAC=aa:aa:aa:aa:aa:08 DISK=/dev/vda BOOT=uefi' "$T/out"; }
+order(){ awk -v a="$1" -v b="$2" 'index($0,a) && !x {x=NR} index($0,b) && x && !y {y=NR} END{exit !(x && y)}' "$T/out"; }
+
+rc=$(lost 2 4)
+p=$(plain)
+[ "$rc" = 0 ] && ok "dropped for a few seconds while it installs: the run goes on to its end (exit 0)" || fail "dropped: exit $rc — $(tail -5 "$T/out")"
+order 'test line two' 'the connection to the installer dropped' && order 'the connection to the installer dropped' 'the installer answers again' \
+  && order 'the installer answers again' 'test line three' && once 'test line one' && once 'test line three' && ! grep -q 'has not answered for' "$T/out" \
+  && disk \
+  && ok "…it says so, finds the installer again, and goes on with the lines from where they stopped (none twice)" || fail "…the follow: $p"
+grep -q '\[sp-tint\]' "$T/out" && fail "…orange although the whole install was watched" || ok "…not orange: the whole install was watched"
+
+rc=$(lost 2 9 SP_LOST_WAIT=2)
+p=$(plain)
+[ "$rc" = 0 ] && ok "dropped for longer than step 5 looks (SP_LOST_WAIT): the run goes on to its end (exit 0)" || fail "dropped long: exit $rc — $(tail -5 "$T/out")"
+order 'has not answered for' '== 6. the installed server' && order '== 6. the installed server' 'the installer answers again' \
+  && order 'the installer answers again' 'test line three' && once 'test line three' && once 'the installer answers again' \
+  && ! grep -q 'does not find its install' "$T/out" \
+  && disk \
+  && ok "…step 6 finds the installer still installing: followed on from where it stopped (not 'the stick does not find its install')" || fail "…step 6: $p"
+grep -q '\[sp-tint\]' "$T/out" && fail "…orange although the install's end was watched" || ok "…not orange: its end was watched"
+
+rc=$(lost 2 4 done-while-down)
+p=$(plain)
+[ "$rc" = 0 ] && ok "dropped, and the install ended meanwhile: the run goes on with the installed server (exit 0)" || fail "ended while lost: exit $rc — $(tail -5 "$T/out")"
+grep -qx '\[sp-tint\] orange lost' "$T/out" && grep -q 'the end of the install was not watched' "$T/out" && ! grep -q 'test line three' "$T/out" \
+  && grep -q 'the install ended while this computer could not reach it' "$T/out" \
+  && disk \
+  && ok "…in orange ('[sp-tint] orange lost'): the end of the install was not watched" || fail "…orange lost: $p"
 
 echo; if [ "$bad" = 0 ]; then echo "all good"; else echo "$bad problem(s)"; fi; exit $(( bad > 0 ))

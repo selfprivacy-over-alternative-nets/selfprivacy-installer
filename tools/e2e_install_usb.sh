@@ -67,6 +67,7 @@ FLAKE=${FLAKE:-${ISO_FLAKE%%#*}}                       # the stamp's pins: the i
 ISO=${ISO:-}                                           # a prebuilt installer .iso; else built/fetched from ISO_FLAKE
 IP=${IP:-}; MAC=${MAC:-}                               # optional: IP is tried first; else the box is discovered by the key
 SEEN=""                                                # req 238: "installed" once the server is found only after the stick installed it
+lost_t=""; lost_gone=""   # (req 238: step 5 lost the installer — since when; for good)
 USB_CONFIRMED=${USB_CONFIRMED:-}                       # = USB_DEV when selfprivacy already showed the drive and had it confirmed
 TARGET_DISK=${TARGET_DISK:-only}                       # only | ask | <the disk's serial number>
 WIFI_SSID=${WIFI_SSID:-}; WIFI_PSK=${WIFI_PSK:-}; CF_TUNNEL_TOKEN=${CF_TUNNEL_TOKEN:-}; TAILSCALE_AUTHKEY=${TAILSCALE_AUTHKEY:-}
@@ -97,6 +98,7 @@ act(){ printf '%s%s%s\n' "$C_WARN" "$*" "$C_0"; }    # something YOU do now
 ssh_ok(){ timeout 20 ssh -n $SSHO -o BatchMode=yes "root@$1" true 2>/dev/null; }
 box(){ timeout 60 ssh -n $SSHO -o BatchMode=yes "root@$IP" "$@"; }
 st(){ box 'sp-install status' 2>/dev/null | sed -n "s/^$1=//p" || true; }   # one value of the installer's state (empty when it does not answer)
+server_disk(){ box 'p=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -1); [ -z "$p" ] || echo "/dev/$p"' 2>/dev/null || true; }   # the installed server's own disk
 
 sp_detail "ran as (every value written out):"
 sp_detail "  DOMAIN=$DOMAIN TRANSPORT=$TRANSPORT KEY=$KEY $(net && echo "INSTALL_VIA=$VIA NETBOOT_PORT=$NETBOOT_PORT ")${USB_DEV:+USB_DEV=$USB_DEV }${SP_STICK_FILE:+SP_STICK_FILE=$SP_STICK_FILE }TARGET_DISK=$TARGET_DISK $(net && echo "NETBOOT_FLAKE=$NETBOOT_FLAKE${NETBOOT:+ NETBOOT=$NETBOOT}" || echo "ISO_FLAKE=$ISO_FLAKE") FLAKE=$FLAKE${IP:+ IP=$IP}${MAC:+ MAC=$MAC}${WIFI_SSID:+ WIFI_SSID=${WIFI_SSID@Q} WIFI_PSK=<hidden>}${CF_TUNNEL_TOKEN:+ CF_TUNNEL_TOKEN=<hidden>} bash tools/e2e_install_usb.sh"
@@ -408,7 +410,7 @@ fi
 
 if [ "$SEEN" = installed ]; then   # req 238: the install is over — what steps 4 and 5 would have watched, read on the server
   FW=$(box '[ -d /sys/firmware/efi ] && echo uefi || echo bios' 2>/dev/null || true)
-  DISK=$(box 'p=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -1); [ -z "$p" ] || echo "/dev/$p"' 2>/dev/null || true)
+  DISK=$(server_disk)
   sp_detail "   the stick installed SelfPrivacy${DISK:+ on $DISK}${FW:+ ($FW)} before this computer saw the server: steps 4 and 5 not watched"
   wiped=""; end=installed
 else
@@ -454,7 +456,7 @@ FW=$(st firmware)
 if net; then say "5. the installer installs SelfPrivacy for $DOMAIN (10 to 40 minutes)"
 else say "5. the stick installs SelfPrivacy for $DOMAIN (10 to 40 minutes)"; fi
 echo
-line=1; end=""; lost=0; wiped=""; t5=$(date +%s); out_now=""; greeted=""
+line=1; end=""; wiped=""; t5=$(date +%s); out_now=""; greeted=""
 # every line the stick prints is kept: in selfprivacy's run log (req 216: SP_RUN_LOG — the screen shows the short version), or on its own in
 # a file of this computer; on screen its fetching and building is one progress bar
 if [ -z "${SP_RUN_LOG:-}" ]; then
@@ -463,37 +465,68 @@ if [ -z "${SP_RUN_LOG:-}" ]; then
   echo "   (every line $THE prints: $SP_DETAIL)"
 else SP_DETAIL=""; fi
 sp_stick_reset
-while [ -z "$end" ]; do
-  while IFS= read -r l; do
-    case "$l" in
-      "[sp-install] state="*) end=${l#*state=}; end=${end%% *}; case "$l" in *" stick=used"*) wiped=yes ;; *" stick=kept"*) wiped=no ;; esac ;;
-      *) case "$l" in   # (req 216: the stick asks for itself to be taken out, then says it restarts — after that nothing more may come)
-           "== remove-stick:"*) out_now=1 ;; ">>> Great"*) greeted=1 ;;
-           *"the stick is marked as used"*|*"the credentials selfprivacy sent are erased"*) wiped=yes ;; *"the stick could not be written"*|*"the credentials selfprivacy sent could not be erased"*) wiped=no ;;
-         esac
-         sp_stick_line "$l"; line=$((line + 1))
-         [ -z "$greeted" ] || break ;;   # (the stick is out and the computer restarts: nothing more comes — not waiting a minute for
-    esac                                 #  the dead connection to time out)
-  done < <(ssh -n $SSHO -o BatchMode=yes "root@$IP" "sp-install follow $line" 2>/dev/null || true)   # (as long as the install takes)
-  sp_progress_end
-  [ -z "$end" ] || break
-  [ -z "$greeted" ] || break
-  # the connection dropped: a hiccup, the server restarting — or the INSTALLED server already answers at this address
-  rc=0; box 'test -d /iso/sp' 2>/dev/null || rc=$?
-  case "$rc" in 0) lost=0 ;; 1) break ;; *) lost=$((lost + 1)) ;; esac
-  [ "$lost" -lt 6 ] || break
-  [ $(( $(date +%s) - t5 )) -lt 14400 ] || { echo "the install has been running for four hours — something is stuck. Look at the server's screen; to try again: this same command."; exit 1; }
-  sleep 5
-done
-DISK=$(st choice 2>/dev/null || true)
-case "$end" in
-  failed) printf '%sthe install did NOT finish (the lines above say why%s). To try again: this same command — a complete fresh run.%s\n' "$C_BAD" "${F_LAST:+; it was $F_LAST}" "$C_0"
-          if [ -n "$SP_DETAIL" ]; then echo "(every line $THE printed: $SP_DETAIL)"; else echo "(every line $THE printed is in this run's log, named at its top)"; fi; exit 1 ;;
-  installed) sp_detail "   installed; the server restarts from its own disk." ;;
-  pull-stick) echo "   this stick has already installed this server." ;;
-  *) if [ -n "$out_now" ]; then [ -n "$greeted" ] || good "   >>> Great — the server restarts now."   # (the stick was pulled: the installer goes with it)
-     else echo "   (the connection to the installer ended — the server is restarting, or it lost its network; looking for it)"; fi ;;
-esac
+# req 238 (2026-12-18: the server's wifi dropped for a moment — "I think the wifi module on the target is flaky" — and this computer gave up
+# following an install that went on): a connection that drops is looked for again — at its address, and on every network of this
+# computer (the server may come back with another address) — for SP_LOST_WAIT seconds (10 min) at most; found again, the install's lines
+# go on from where they stopped. Not found by then: step 6 looks for the server, and follows the installer again where it shows up.
+sp_again(){   # the installer answers again after it was lost
+  [ -n "$lost_t" ] || return 0
+  echo "   (the installer answers again, after $(sp_dur $(( $(date +%s) - lost_t ))): its lines go on from where they stopped)"; lost_t=""
+}
+sp_follow(){
+  local rc hit
+  while [ -z "$end" ]; do
+    while IFS= read -r l; do
+      sp_again
+      case "$l" in
+        "[sp-install] state="*) end=${l#*state=}; end=${end%% *}; case "$l" in *" stick=used"*) wiped=yes ;; *" stick=kept"*) wiped=no ;; esac ;;
+        *) case "$l" in   # (req 216: the stick asks for itself to be taken out, then says it restarts — after that nothing more may come)
+             "== remove-stick:"*) out_now=1 ;; ">>> Great"*) greeted=1 ;;
+             *"the stick is marked as used"*|*"the credentials selfprivacy sent are erased"*) wiped=yes ;; *"the stick could not be written"*|*"the credentials selfprivacy sent could not be erased"*) wiped=no ;;
+           esac
+           sp_stick_line "$l"; line=$((line + 1))
+           [ -z "$greeted" ] || break ;;   # (the stick is out and the computer restarts: nothing more comes — not waiting a minute for
+      esac                                 #  the dead connection to time out)
+    done < <(ssh -n $SSHO -o BatchMode=yes "root@$IP" "sp-install follow $line" 2>/dev/null || true)   # (as long as the install takes)
+    sp_progress_end
+    [ -z "$end" ] || break
+    [ -z "$greeted" ] || break
+    [ -z "$out_now" ] || break   # (the stick was asked out: the server restarts from its own disk — step 6 looks for it there)
+    # the connection dropped: the server's network gone for a while, a hiccup — or the INSTALLED server already answers at this address
+    rc=0; box 'test -d /iso/sp' 2>/dev/null || rc=$?
+    if [ "$rc" = 1 ]; then break
+    elif [ "$rc" = 0 ]; then sp_again
+    else
+      [ -n "$lost_t" ] || { lost_t=$(date +%s)
+        echo "   (the connection to the installer dropped — the server's network gone for a while, or the server restarts; looking for it, $(( ${SP_LOST_WAIT:-600} / 60 )) min at most)"; }
+      if hit=$(sp_sweep_by_key "$KEY" started "$IP"); then
+        IP=${hit%% *}
+        case "${hit##* }" in installed) break ;; esac   # (the installed server: step 6 takes it from here)
+        sp_detail "   the installer answers at root@$IP"; sp_again
+        continue
+      fi
+      [ $(( $(date +%s) - lost_t )) -lt "${SP_LOST_WAIT:-600}" ] || { lost_gone=1; break; }
+    fi
+    [ $(( $(date +%s) - t5 )) -lt 14400 ] || { echo "the install has been running for four hours — something is stuck. Look at the server's screen; to try again: this same command."; exit 1; }
+    sleep 5
+  done
+}
+sp_follow_end(){   # what the end of the follow means
+  local d
+  d=$(st choice 2>/dev/null || true); DISK=${d:-${DISK:-}}
+  case "$end" in
+    failed) printf '%sthe install did NOT finish (the lines above say why%s). To try again: this same command — a complete fresh run.%s\n' "$C_BAD" "${F_LAST:+; it was $F_LAST}" "$C_0"
+            if [ -n "$SP_DETAIL" ]; then echo "(every line $THE printed: $SP_DETAIL)"; else echo "(every line $THE printed is in this run's log, named at its top)"; fi; exit 1 ;;
+    installed) sp_detail "   installed; the server restarts from its own disk." ;;
+    pull-stick) echo "   this stick has already installed this server." ;;
+    *) if [ -n "$out_now" ]; then [ -n "$greeted" ] || good "   >>> Great — the server restarts now."   # (the stick was pulled: the installer goes with it)
+       elif [ -n "$lost_t" ] && [ -z "$lost_gone" ]; then echo "   (the server it installed answers: the install ended while this computer could not reach it)"
+       elif [ -n "$lost_gone" ]; then echo "   (the installer has not answered for $(( ${SP_LOST_WAIT:-600} / 60 )) min — looking for the server it installs, and for the installer itself)"
+       else echo "   (the connection to the installer ended — the server is restarting, or it lost its network; looking for it)"; fi ;;
+  esac
+}
+sp_follow
+sp_follow_end
 fi   # (steps 4 and 5: not when the stick had installed the server before this computer saw it — req 238)
 
 if net; then   # the installer is done with this computer: the boot server ends (all it set here put back) — and the server's cable
@@ -513,10 +546,21 @@ while :; do
   if hit=$(sp_sweep_by_key "$KEY" installed "$IP"); then IP=${hit%% *}; [ "${hit##* }" = "?" ] || MAC=${hit##* }; break; fi
   if [ -z "$told" ] && live=$(sp_sweep_by_key "$KEY" live "$IP"); then
     lip=${live%% *}
-    case "$(timeout 30 ssh -n $SSHO -o BatchMode=yes "root@$lip" 'sp-install status' 2>/dev/null | sed -n 's/^state=//p')" in
+    lst=$(timeout 30 ssh -n $SSHO -o BatchMode=yes "root@$lip" 'sp-install status' 2>/dev/null | sed -n 's/^state=//p')
+    case "$lst" in
       pull-stick) told=1; act ">>> The server started from the stick again (its setup prefers the stick). PULL THE STICK OUT of the server —"
                   act "    it then restarts by itself, from its own disk." ;;
-      countdown|choose|installing) sp_countdown_end; echo "the server started from the stick again and the stick does not find its install — nothing more is done."; exit 1 ;;
+      starting|countdown|choose|installing|wifi|remove-stick|failed)
+        if [ -n "$lost_gone" ] && [ -z "$end${out_now:-}" ]; then   # (req 238: lost in step 5 — the same install, still going: followed on)
+          sp_countdown_end; IP=$lip; lost_gone=""
+          sp_detail "   the installer answers at root@$IP"
+          sp_follow; sp_follow_end   # (its first line says it answers again)
+          t0=$(date +%s); late=""
+          sp_countdown 300 "Waiting for the system to come online (5 min max). {t}"
+          continue
+        fi
+        case "$lst" in countdown|choose|installing)
+          sp_countdown_end; echo "the server started from the stick again and the stick does not find its install — nothing more is done."; exit 1 ;; esac ;;
     esac
   fi
   if [ -z "$late" ] && [ $(( $(date +%s) - t0 )) -ge 300 ]; then
@@ -531,6 +575,11 @@ while :; do
   sleep 5
 done
 sp_countdown_end
+if [ -z "$end${out_now:-}" ] && [ -n "$lost_t$lost_gone" ]; then   # req 238: the installer was lost and the server it installed found after
+  sp_late_tint lost
+  echo "   (the end of the install was not watched: this computer lost the installer — its network dropped out — and found the server it installed only after)"
+fi
+[ -n "${DISK:-}" ] || DISK=$(server_disk)   # (the installer was not there to say it)
 sp_good "online after $(sp_dur $(( $(date +%s) - t0 )))"
 sp_detail "   your server is up at root@$IP (MAC ${MAC:-?})"
 case "$wiped" in

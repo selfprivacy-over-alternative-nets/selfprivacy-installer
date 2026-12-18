@@ -392,7 +392,7 @@ on(){   # <how many looks fail> <wifi device?> <stick wifi?> <SP_WIFI_WAIT>: wai
     nmcli(){ case "$*" in *"--active"*) if [ -s '"$T"'/looks ] && [ -n "${SECRET_WIFI_SSID:-}" ] && [ "$(cat '"$T"'/looks)" -gt 3 ]; then echo "802-11-wireless:selfprivacy-wifi"; else echo "802-3-ethernet:Wired connection 1"; fi ;; esac; return 0; }
     sleep(){ command sleep 0.3; }
     '"$( [ "$3" = yes ] && echo 'SECRET_WIFI_SSID="Home Wifi"; SECRET_WIFI_PSK=12345678' )"'
-    DISK=/dev/sdz; DOMAIN=example.org; wait_online; echo "rc=$? state=$(state)"'
+    DISK=/dev/sdz; DOMAIN=example.org; wait_online; echo "rc=$? state=$(state)"; wifi_stop'
 }
 out=$(on 0 no no 180)
 [ "$out" = "## Getting internet access"$'\n'"   ✓ online by cable"$'\n'"rc=0 state=starting" ] && ok "internet: a cable that answers at once — one line" || fail "internet at once: $out"
@@ -418,12 +418,12 @@ if grep -q '^wifi_early()' "$SPI"; then
       nmcli(){ echo "$*" >> '"$T"'/nm-calls; case "$*" in *"--active"*) echo "802-3-ethernet:Wired connection 1"; [ -z "${SECRET_WIFI_SSID:-}" ] || ! has_wifi || [ "$(cat '"$T"'/looks)" -lt '"${5:-0}"' ] || echo "802-11-wireless:selfprivacy-wifi" ;; *"connection up"*) command sleep 3 ;; esac; return 0; }
       sleep(){ command sleep 0.3; }
       '"$( [ "$2" = yes ] && echo 'SECRET_WIFI_SSID="Home Wifi"; SECRET_WIFI_PSK=12345678' )"'
-      DISK=/dev/sdz; DOMAIN=example.org; wifi_early; wait_online; echo "rc=$? state=$(state) early=${WIFI_EARLY:-} loop=$( [ -n "$WIFI_PID" ] && kill -0 "$WIFI_PID" 2>/dev/null && echo on || echo off)"'
+      DISK=/dev/sdz; DOMAIN=example.org; wifi_early; wait_online; echo "rc=$? state=$(state) early=${WIFI_EARLY:-} loop=$( [ -n "$WIFI_PID" ] && kill -0 "$WIFI_PID" 2>/dev/null && echo on || echo off)"; wifi_stop'
     rm -f "$T/a/netboot"
   }
   out=$(early yes yes no 0)
   [ "$out" = "   joining the wifi 'Home Wifi' — the computer that wrote this stick looks for this one there"$'\n'"## Getting internet access"$'\n'"   ✓ online by cable (and on the wifi 'Home Wifi')"$'\n'"rc=0 state=starting early=1 loop=on" ] \
-    && grep -q "connection up selfprivacy-wifi" "$T/nm-calls" \
+    && grep -q "connection load .*selfprivacy-wifi.nmconnection" "$T/nm-calls" \
     && ok "req 238: a cable that answers at once — the stick's wifi is joined all the same, from the start, and tried on beside the cable" || fail "req 238: wifi beside a cable: $out / $(tr '\n' '|' < "$T/nm-calls")"
   [ "$(stat -c %a "$T/nm-n/selfprivacy-wifi.nmconnection" 2>/dev/null)" = 600 ] && ok "req 238: … as a connection only root reads" || fail "req 238: the early wifi's connection file"
   out=$(early yes yes no 2)
@@ -460,6 +460,22 @@ if grep -q '^wifi_early()' "$SPI"; then
   [ "$out" = "## Getting internet access"$'\n'"   ✓ online by cable"$'\n'"rc=0 state=starting early= loop=off" ] && ok "req 238: no wifi device — nothing joined early, as before" || fail "req 238: no wifi device: $out"
   out=$(early yes no no 0)
   case "$out" in *"joining the wifi"*) fail "req 238: a stick without a wifi joined one: $out" ;; *"rc=0 state=starting early= loop=off") ok "req 238: a stick without a wifi — nothing joined early" ;; *) fail "req 238: no stick wifi: $out" ;; esac
+  # the watcher (2026-12-18: a slow wifi came up after nmcli had given up waiting, and every next `connection up` dropped it again):
+  # `connection up` only when the wifi is neither joined nor being joined, at two looks in a row — never on one that is up or coming
+  # up, even when nmcli says it failed (it gave up waiting); a wifi that drops later is joined again
+  RW="$T/run-w"; rm -rf "$RW"; mkdir -p "$T/nm-w"; echo 0 > "$T/w-n"; : > "$T/w-ups"; : > "$T/w-states"
+  SP_NM_CONNS="$T/nm-w" spi "$T/a/sp" "$RW" "$T/a/stick" '
+    wstate(){ local c ups; c=$(cat '"$T"'/w-n); ups=$(wc -l < '"$T"'/w-ups)
+      if [ "$c" -lt 2 ]; then echo ""; elif [ "$c" -lt 4 ]; then [ "$ups" -ge 1 ] && echo activating || echo ""
+      elif [ "$c" -lt 8 ]; then echo activated; elif [ "$c" -lt 10 ]; then echo ""; else [ "$ups" -ge 2 ] && echo activated || echo ""; fi; }
+    nmcli(){ case "$*" in *"GENERAL.STATE connection show selfprivacy-wifi"*) wstate | tee -a '"$T"'/w-states ;;
+               *"connection up selfprivacy-wifi"*) echo "up at $(cat '"$T"'/w-n): was \"$(wstate)\"" >> '"$T"'/w-ups; return 3 ;; esac; return 0; }
+    sleep(){ local c; c=$(cat '"$T"'/w-n); [ "$c" -lt 14 ] || exit 0; echo $(( c + 1 )) > '"$T"'/w-n; }
+    SECRET_WIFI_SSID="Home Wifi"; SECRET_WIFI_PSK=12345678; wifi_try; wait "$WIFI_PID"' >/dev/null
+  ups=$(cat "$T/w-ups")
+  [ "$(wc -l < "$T/w-ups")" = 2 ] && ! grep -q 'was "activat' "$T/w-ups" && grep -q activated "$T/w-states" \
+    && ok "req 238: the stick's wifi watcher — joins a wifi that is down (twice in a row), never one that is up or coming up (even after nmcli gave up waiting), and again after it drops" \
+    || fail "req 238: the wifi watcher's 'connection up' calls: $(tr '\n' '|' <<< "$ups") (states: $(tr '\n' ' ' < "$T/w-states"))"
   # in cmd_run: right after the stick's credentials are read, before the disk is chosen (so the computer that wrote it can answer)
   body=$(sed -n '/^cmd_run(){/,/^}/p' "$SPI")
   a=$(grep -n '^  secrets_load$' <<< "$body" | head -1 | cut -d: -f1); b=$(grep -n '^  wifi_early$' <<< "$body" | head -1 | cut -d: -f1); c=$(grep -n 'set_state countdown' <<< "$body" | head -1 | cut -d: -f1)

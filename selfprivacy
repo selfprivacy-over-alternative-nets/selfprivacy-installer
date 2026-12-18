@@ -172,14 +172,16 @@ TINT = None
 _SGR = re.compile(r"\x1b\[([0-9;]*)m")
 
 
-def late_tint():
-    """The rest of this run's screen in orange (only where it has colours: a terminal, no NO_COLOR)."""
+def late_tint(why="late"):
+    """The rest of this run's screen in orange (only where it has colours: a terminal, no NO_COLOR). why: late (the server found only
+    after the stick had installed it) or lost (this computer lost the installer before the install ended)."""
     global LATE_FIND, TINT
-    LATE_FIND = True
+    LATE_FIND = why
     scr = sys.stdout._screen if isinstance(sys.stdout, _ScreenAndLog) else sys.stdout
     TINT = ORANGE if scr.isatty() and not os.environ.get("NO_COLOR") else None
     if RUNLOG:
-        RUNLOG.add("   (from here on the screen is orange: the server was found only after the stick had installed it — req 238)")
+        RUNLOG.add("   (from here on the screen is orange: " + ("this computer lost the installer before the install ended"
+                   if why == "lost" else "the server was found only after the stick had installed it") + " — req 238)")
 
 
 def tinted(s):
@@ -201,7 +203,10 @@ def tinted(s):
 def close_run_log():
     """The run has ended: the screen is the screen again (a test runs cmd_run more than once)."""
     global RUNLOG, LATE_FIND, TINT
-    if LATE_FIND:   # req 238: why the end of the run was orange
+    if LATE_FIND == "lost":   # req 238: why the end of the run was orange
+        print("\n   ⚠ This run lost the installer before the install ended (the server's network dropped out for a while) and found the"
+              "\n     server it installed only after: the orange part was checked as ever, but the end of the install was not watched.")
+    elif LATE_FIND:
         print("\n   ⚠ This run found the server only after the stick had installed it (its cable on another network than this computer,"
               "\n     most likely): the orange part was checked as ever, but the install itself was not watched.")
     LATE_FIND, TINT = False, None
@@ -4514,7 +4519,7 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
                 out_lines += 1
                 if line.startswith("[sp-tint] "):   # req 238: the rest of the run in orange
                     log.write(line)
-                    late_tint()
+                    late_tint("lost" if line.split()[2:3] == ["lost"] else "late")
                     continue
                 _pm = progress_mark(line)
                 if _pm:   # a long step's progress: a bar on the screen, a line at every tenth in the log

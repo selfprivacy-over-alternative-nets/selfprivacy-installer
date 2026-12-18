@@ -1243,7 +1243,7 @@ check("the chain's countdown: a '[sp-wait]' line a second under selfprivacy, dow
       _r.stdout + _r.stderr)
 check("…the stick says it restarts: the chain stops following it and counts down 5 minutes to the installed server",
       '[ -z "$greeted" ] || break ;;' in _e2e and 'sp_countdown 300 "Waiting for the system to come online (5 min max). {t}"' in _e2e
-      and "sp_countdown_end\nsp_good \"online after" in _e2e)
+      and re.search(r'\nsp_countdown_end\n(?:.*\n){0,6}sp_good "online after', _e2e))   # (req 238: the orange note may come between)
 _onion = open(os.path.join(d.ROOT, "tools/onion_lib.sh")).read()
 check("…step 10's two waits counted down on their own lines (10.a, 10.b)",
       'sp_countdown $(( 30 + ${SP_TOR_BOOT:-150} )) "${sa}Verify this device runs Tor {t}:"' in _onion

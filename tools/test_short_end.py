@@ -255,6 +255,12 @@ try:
     s3, lg3 = tint_run(scr3)
     check("no terminal (a file, a pipe): no orange, the end note in plain words",
           "\033[38;5;208m" not in s3 and "\033[1;38;5;208m" not in s3 and "the install itself was not watched" in s3, repr(s3[-300:]))
+    TINT_CMD = TINT_CMD.replace('"[sp-tint] orange"', '"[sp-tint] orange lost"')   # (this computer lost the installer before the end)
+    s5, lg5 = tint_run(TtyOut())
+    check("'[sp-tint] orange lost': orange, and the end note and the log say the installer was lost before the install ended",
+          "\033[1;38;5;208m✓" in s5 and "lost the installer before the install ended" in s5 and "found the server only after the stick" not in s5
+          and "lost the installer before the install ended" in lg5 and "end of the install was not watched" in lg5, repr(s5[-400:]))
+    TINT_CMD = TINT_CMD.replace('"[sp-tint] orange lost"', '"[sp-tint] orange"')
     os.environ["NO_COLOR"] = "1"
     s4, _ = tint_run(TtyOut())
     check("…nor with NO_COLOR", "38;5;208m" not in s4 and "the install itself was not watched" in s4, repr(s4[-300:]))

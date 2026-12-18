@@ -2634,3 +2634,21 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       screen, red kept, the end note, the plain log, the next run not orange, none without a terminal or with `NO_COLOR`). Not
       tried yet: a VirtualBox run (`test_usb_vm.sh` needs about 18 GB free; the laptop had 17 — its VMs have no wifi either) and a
       real computer with a cable on another network.
+    - **A connection that drops while it installs** (the same evening, the next real run: this computer found the stick's installer
+      on the wifi, lost it a moment later and stopped — *"It said that even though it was still installing. (I think the wifi
+      module on the target is flaky, I cannot replace it right now)"*). Two causes, both fixed. **On the stick**: the wifi was
+      tried by `nmcli connection up` every 10 seconds until one try said it had worked — but a slow wifi comes up after nmcli has
+      stopped waiting, and `connection up` on a connection that is up (or coming up) drops it and starts again. Now the stick
+      watches the wifi for as long as it installs: it asks for it only when it is neither joined nor being joined, at two looks
+      in a row, so a wifi that comes up slowly is left alone and one that drops (a flaky one) is joined again. **On this
+      computer**: one dropped connection (6 tries, about a minute) ended the following, and step 6 then took the installer
+      that was still installing for a stick that *"does not find its install"* and stopped. Now a dropped connection is looked
+      for again, at its address and on every network of this computer, for 10 minutes (`SP_LOST_WAIT`); found again, the
+      install's lines go on from where they stopped (*the installer answers again, after …*). Not found by then: step 6 looks for
+      the server, and an installer that shows up there still installing is followed on in the same way. An install that ended
+      while this computer could not reach it: the run goes on with the installed server, in orange (`[sp-tint] orange lost`; the
+      run's end says the end of the install was not watched). Checked: `tools/test_sp_install.sh` (the watcher asks only for a wifi
+      that is down twice in a row, never for one that is up or coming up, and again after it drops — the old loop fails it),
+      `tools/test_late_find.sh` (a connection that drops for seconds: followed on, no line twice, not orange; longer than 10
+      minutes: step 6 follows the installer on; the install ended meanwhile: orange — each fails when its change is taken out),
+      `tools/test_short_end.py` section 9 (`orange lost`: its end note). Not tried yet on a real computer.

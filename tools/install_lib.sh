@@ -40,9 +40,9 @@
 #                                                ip = an address to try first
 #   sp_sweep_by_key    <key> <want> [ip]            the same, one look instead of waiting
 #   sp_lan_nets                                     the networks those look on: this computer's own private /24s ("192.168.1" …)
-#   sp_late_tint                                    req 238: the server was found only after the stick had installed it — the rest of
-#                                                the run in orange (its colours; under selfprivacy a "[sp-tint] orange" line: the rest
-#                                                of the whole run)
+#   sp_late_tint [lost]                             req 238: the server was found only after the stick had installed it (lost: after
+#                                                this computer lost the installer) — the rest of the run in orange (its colours; under
+#                                                selfprivacy a "[sp-tint] orange [lost]" line: the rest of the whole run)
 #   sp_pins_from_flake <flake url | dir>            {"flake","revision","pins":{…}} for the box's build stamp — from git, or a dir's lock
 # Sourced by tools/e2e_install_usb.sh. Every function prints what it did; none asks a question. SP_SUDO (default sudo) runs what
 # needs root; the test sets it empty and works on files.
@@ -414,11 +414,11 @@ sp_sweep_by_key(){   # one look: the host that accepts this install's key and is
   return 1
 }
 
-sp_late_tint(){   # req 238 (the user, 2026-12-18: "if it carries on without finding it, make the output orange to indicate the follow up
+sp_late_tint(){   # [lost]: req 238 (the user, 2026-12-18: "if it carries on without finding it, make the output orange to indicate the follow up
   # answers were not perfect"): what this script shows from here on in orange (red stays red); under selfprivacy the marker line makes the
   # rest of the whole run orange (its route, KeePass, the app's commands)
   if [ -n "${C_0:-}" ]; then local o=$'\033[38;5;208m' ob=$'\033[1;38;5;208m'; C_STEP=$ob; C_SUB=$o; C_OK=$ob; C_WARN=$ob; C_B=$ob; C_DIM=$o; fi
-  [ -z "${SP_RUN_LOG:-}" ] || echo "[sp-tint] orange"
+  [ -z "${SP_RUN_LOG:-}" ] || echo "[sp-tint] orange${1:+ $1}"
 }
 
 sp_discover_by_key(){   # the server is the ONE host on the LAN that accepts this install's key (nothing else has it): look until it
