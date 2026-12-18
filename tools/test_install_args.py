@@ -1245,9 +1245,26 @@ check("…the stick says it restarts: the chain stops following it and counts do
       '[ -z "$greeted" ] || break ;;' in _e2e and 'sp_countdown 300 "Waiting for the system to come online (5 min max). {t}"' in _e2e
       and re.search(r'\nsp_countdown_end\n(?:.*\n){0,6}sp_good "online after', _e2e))   # (req 238: the orange note may come between)
 _onion = open(os.path.join(d.ROOT, "tools/onion_lib.sh")).read()
-check("…step 10's two waits counted down on their own lines (10.a, 10.b)",
-      'sp_countdown $(( 30 + ${SP_TOR_BOOT:-150} )) "${sa}Verify this device runs Tor {t}:"' in _onion
+check("…step 10's two waits counted down on their own lines (10.a, 10.b) — 10.a's by sp_tor_here, with how far Tor is ({n}) and its round again",
+      'sp_tor_here "${sa}Verify this device runs Tor {t}:{n}" "${sa}Verify this device runs Tor, once more {t}:{n}"' in _onion
+      and 'SP_COUNTDOWN_NOTE=sp_tor_note sp_countdown "$most" "$text"' in _onion and 'most=$(( 30 + ${SP_TOR_BOOT:-150} ))' in _onion
       and 'sp_countdown "${SP_ONION_WAIT:-600}" "${sb}Verify the server runs Tor {t}:"' in _onion)
+_r = _sp.run(["timeout", "20", "bash", "-c", f'. "{_lib}"; SP_PROGRESS_ALL=1; n(){{ echo " Tor 5%, connecting to a relay"; }}; '
+              'SP_COUNTDOWN_NOTE=n sp_countdown 1 "Tor {t}:{n}"; sleep 1.5; sp_countdown_end; sp_countdown 1 "plain {t}:{n}"; sleep 0.5; sp_countdown_end'],
+             capture_output=True, text=True)
+check("req 239: {n} in a countdown's text = what SP_COUNTDOWN_NOTE's function says, each second; without one, nothing",
+      _r.stdout.splitlines()[:2] == ["[sp-wait] 1 1 Tor {t}: Tor 5%, connecting to a relay", "[sp-wait] 0 1 Tor {t}: Tor 5%, connecting to a relay"]
+      and "[sp-wait] 1 1 plain {t}:" in _r.stdout.splitlines(), _r.stdout + _r.stderr)
+_long = d.progress_mark("[sp-wait] 125 360 10.a Verify this device runs Tor, once more {t}: Tor 5%, connecting to a relay")
+_t40, _t200 = d.ProgressBar(tty=True, colour=False, cols=40).text(_long), d.ProgressBar(tty=True, colour=True, cols=200).text(_long)
+check("…on a narrow terminal the countdown's line is cut to fit ('…'), its time kept (at the end, when it would go); a wide one shows it all",
+      _t40 == "   10.a Verify this device runs T… 2:05"
+      and d.strip_ansi(_t200) == "   10.a Verify this device runs Tor, once more 2:05: Tor 5%, connecting to a relay"
+      and d.ProgressBar(tty=True, colour=False, cols=61).text(_long) == "   10.a Verify this device runs Tor, once more 2:05: Tor 5%…",
+      [_t40, _t200])
+check("…the run's log line: 'left' right after the time, what follows it after",
+      d.ProgressBar.plain(_long) == "   … 10.a Verify this device runs Tor, once more 2:05 left: Tor 5%, connecting to a relay"
+      and d.ProgressBar.plain(_p) == "   … Waiting for the system to come online (5 min max). 4:12 left", d.ProgressBar.plain(_long))
 check("…a plain `wait` inside $(…) would spin while the countdown runs (bash 5.3): the sweep waits for its own pings by number",
       "wait 2>/dev/null" not in open(_lib).read())
 

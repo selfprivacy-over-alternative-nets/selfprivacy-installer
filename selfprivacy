@@ -1763,9 +1763,9 @@ def progress_mark(line):
     return {"pct": min(100, int(m.group(1))), "done": int(m.group(2)), "total": int(m.group(3)), "what": (m.group(4) or "").strip()}
 
 
-def wait_text(p, colour=""):
-    """A countdown's line: its text with the time left in it (at "{t}", else after it)."""
-    t = f"{colour}{p['left'] // 60}:{p['left'] % 60:02d}{OFF if colour else ''}"
+def wait_text(p, colour="", after=""):
+    """A countdown's line: its text with the time left in it (at "{t}", else after it); `after` follows the time (" left")."""
+    t = f"{colour}{p['left'] // 60}:{p['left'] % 60:02d}{OFF if colour else ''}{after}"
     return p["what"].replace("{t}", t) if "{t}" in p["what"] else f"{p['what']} {t}"
 
 
@@ -1786,8 +1786,15 @@ class ProgressBar:
         self.full, self.empty = ("█", "░") if enc.startswith("utf") else ("#", "-")
 
     def text(self, p):
-        if "left" in p:   # (a countdown: its words and the time left)
-            return "   " + wait_text(p, AMBER if self.colour else "")
+        if "left" in p:   # (a countdown: its words and the time left — req 239: cut to one line, or \r would redraw only its last)
+            what, cols = p["what"], self.cols or shutil.get_terminal_size((80, 24)).columns
+            room = cols - 4 - len(f"{p['left'] // 60}:{p['left'] % 60:02d}") + (3 if "{t}" in what else -1)
+            if len(what) > room > 5:
+                if "{t}" not in what or what.index("{t}") + 3 < room:
+                    what = what[:room - 1] + "…"
+                else:   # (the time would be cut off: the words before it are cut instead, the time kept at the end)
+                    what = what[:room - 5] + "… {t}"
+            return "   " + wait_text(dict(p, what=what), AMBER if self.colour else "")
         fill = p["pct"] * self.WIDTH // 100
         bar = self.full * fill + self.empty * (self.WIDTH - fill)
         tail = f" {p['pct']:3d}%  {p['done']} of {p['total']}" if p["total"] < 100000 else f" {p['pct']:3d}%"
@@ -1825,8 +1832,8 @@ class ProgressBar:
 
     @staticmethod
     def plain(p):
-        if "left" in p:
-            return "   … " + wait_text(p) + " left"
+        if "left" in p:   # (req 239: "left" right after the time — the text may go on after it: how far a Tor is)
+            return "   … " + wait_text(p, after=" left")
         return f"   … {p['pct']}% ({p['done']} of {p['total']})" + (f" {p['what']}" if p["what"] else "")
 
 
@@ -3783,6 +3790,14 @@ def summarize_error(log_path):
     return scrub(hits[-1][:240] if hits else "")
 
 
+STOPPED = "stopped (Ctrl-C)"   # req 239: a run you stopped, on the screen (its record: status fail, exit_code 130)
+
+
+def not_passed(r):
+    """What an install line says of its install when it did not pass (req 239): you stopped it, or it did not pass."""
+    return f"was {STOPPED}" if (r or {}).get("exit_code") == 130 else "did not pass"
+
+
 def classify(exit_code, duration, budget):
     if exit_code == 0:
         return "slow" if (budget and duration > budget) else "pass"
@@ -4594,7 +4609,10 @@ def run_entry(entry, config_label=None, net=None, method=None, record=False, ser
     col = {"pass": GREEN, "slow": AMBER, "fail": RED}.get(status, GREY)
     # req 217: in an install line a step that passed said so with its own ✓ lines — its result line and what it found are for the log
     _said = detail if _quiet and status in ("pass", "slow") and not _forced else print
-    _said(f"{col}{status}{OFF}  {entry['id']}  {fmt_dur(duration)}" + (f"  {RED}{err}{OFF}" if err else ""))
+    if code == 130:   # req 239: you stopped it (Ctrl-C) — said as such, not as a failure (recorded as one: status fail, exit_code 130)
+        _said(f"{AMBER}{STOPPED}{OFF}  {entry['id']}  {fmt_dur(duration)}")
+    else:
+        _said(f"{col}{status}{OFF}  {entry['id']}  {fmt_dur(duration)}" + (f"  {RED}{err}{OFF}" if err else ""))
     if found:
         _said(f"{GREY}  found on the LAN: {' '.join(f'{k}={v}' for k, v in found.items())} (recorded with the run){OFF}")
     if from_cache:
@@ -5074,7 +5092,7 @@ def _cmd_run(args):
         # install is recorded as failed, and the route still runs: the second way in never stands in the way of the first.
         # req 218: the same when only the resource usage, the server's monitoring, does not answer)
         if not (_r0 and (_r0["status"] in ("pass", "slow") or _r0.get("exit_code") == 5)):
-            print(f"\n{AMBER}the install did not pass — {_rid} was not run.{OFF} Once the server is installed, make it reachable with "
+            print(f"\n{AMBER}the install {not_passed(_r0)} — {_rid} was not run.{OFF} Once the server is installed, make it reachable with "
                   f"(the secret is asked again):\n  {reach_cmd_full(_rid, args.on, '<BOX_LAN_IP>', _then['env'])}")
         elif not _ip:
             print(f"\n{AMBER}the install reported no address for the server — {_rid} was not run.{OFF} Make it reachable with:\n  "
@@ -5095,12 +5113,12 @@ def _cmd_run(args):
             b2_taken(_bid)
         if not (_r0 and (_r0["status"] in ("pass", "slow") or _r0.get("exit_code") == 5) and _ip):
             if _ip:
-                print(f"\n{AMBER}the install did not pass — {_bid} was not run.{OFF} The server at {_ip} has the stick's Backblaze keys on its "
+                print(f"\n{AMBER}the install {not_passed(_r0)} — {_bid} was not run.{OFF} The server at {_ip} has the stick's Backblaze keys on its "
                       f"disk and switches its backups on by itself (on it: journalctl -u selfprivacy-backup-setup). Should they not work, "
                       f"set them up over SSH (the encryption key from your KeePass database):\n  "
                       f"{backup_cmd_full(_bid, args.on, _ip, _backup['env'], args.keepass)}")
             else:
-                print(f"\n{AMBER}the install did not pass — {_bid} was not run.{OFF} Once the server is installed, switch its backups on with "
+                print(f"\n{AMBER}the install {not_passed(_r0)} — {_bid} was not run.{OFF} Once the server is installed, switch its backups on with "
                       f"(the Backblaze key is in your KeePass database now):\n  {backup_cmd_full(_bid, args.on, '<BOX_LAN_IP>', _backup['env'], args.keepass)}")
             if _r0 and (_r0["status"] in ("pass", "slow") or _r0.get("exit_code") == 5):
                 results.append(None)
@@ -5120,8 +5138,9 @@ def _cmd_run(args):
     ok = sum(1 for r in results if r["status"] == "pass")
     # req 217: an install line where every step passed has said so, step by step — the count is for the log
     _sum = detail if RUNLOG and _prep and not refused and ok == len(results) else print
+    _stopped = sum(1 for r in results if r.get("exit_code") == 130)   # (req 239)
     _sum(f"\n{BOLD}Done.{OFF} {ok}/{len(results)} pass" + (f", {refused} not run" if refused else "") +
-         f". Data → {os.path.relpath(DATA, ROOT)}")
+         (f", {_stopped} {STOPPED}" if _stopped else "") + f". Data → {os.path.relpath(DATA, ROOT)}")
     _sum("View:  cd ../dev-dashboard && ./dash serve   Publish:  " + ("./dash publish" if ROOT != ENGINE_ROOT else "cd ../selfprivacy-tests && ./dash publish"))
     # req 201: a run that made a server reachable ends with the app's commands — this computer first, then the phone's .apk
     # (req 209: the install names the onion — its last step —, the route after it the public address: one set of commands for both)

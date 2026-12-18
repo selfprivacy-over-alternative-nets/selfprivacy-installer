@@ -22,7 +22,8 @@
 #                                                "[sp-progress] <percent> <done> <total> <what>" line, from which selfprivacy draws the bar
 #   sp_progress_end                                 the bar gives way to the next line
 #   sp_countdown       <seconds> <text…>            a wait you can see (req 216): the text with the time left, counted down beside the
-#                                                wait — "{t}" in the text is where the time goes (else after it); sp_countdown_end stops it
+#                                                wait — "{t}" in the text is where the time goes (else after it); sp_countdown_end stops it.
+#                                                req 239: "{n}" in it = what the function named in SP_COUNTDOWN_NOTE says, each second
 #   sp_dd_bar          <total bytes> <what…>        dd's status=progress text on stdin → progress reports (its other lines pass)
 #   sp_domain_look     <domain>                     what DNS says of the name the stick installs for (the placeholder selfprivacy.box is
 #                                                never looked up: the route names the server); 1 = an unclaimed DuckDNS name
@@ -172,11 +173,15 @@ sp_countdown(){   # <seconds> <text…>
   shift
   sp_countdown_end
   [ -n "${SP_BAR_TTY:-}${SP_PROGRESS_ALL:-}" ] || return 0
-  ( text="$*" t0=$SECONDS
+  ( text0="$*" t0=$SECONDS cols=$(tput cols 2>/dev/null || echo 80)
     while kill -0 "$parent" 2>/dev/null; do
       left=$(( max - (SECONDS - t0) )); [ "$left" -gt 0 ] || left=0
+      # req 239: "{n}" in the text = what the function SP_COUNTDOWN_NOTE says, a second at a time (how far a Tor is)
+      note=""; [ -z "${SP_COUNTDOWN_NOTE:-}" ] || note=$("$SP_COUNTDOWN_NOTE" 2>/dev/null)
+      text=${text0//\{n\}/$note}
       if [ -n "${SP_BAR_TTY:-}" ]; then
         tm="${C_WARN:-}$(( left / 60 )):$(printf '%02d' $(( left % 60 )))${C_0:-}"
+        [ "${#text}" -le $(( cols - 9 )) ] || text="${text:0:$(( cols - 10 ))}…"   # (one line: \r redraws only the last)
         case "$text" in *"{t}"*) printf '\r\033[K   %s' "${text//\{t\}/$tm}" ;; *) printf '\r\033[K   %s %s' "$text" "$tm" ;; esac
       else printf '[sp-wait] %d %d %s\n' "$left" "$max" "$text"; fi
       [ "$left" -gt 0 ] || break

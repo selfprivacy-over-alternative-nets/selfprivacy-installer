@@ -708,7 +708,8 @@ if [ "$TOR" = off ]; then
   [ -z "${monitoring_bad:-}" ] || exit 5   # (req 218: installed and verified, only the resource usage does not answer)
   exit 0
 fi
-say "10. Verify second way in: Tor — the server's onion address (max $(( (${SP_TOR_BOOT:-150} + ${SP_ONION_WAIT:-600} + 3 * ${SP_ONION_LOOK:-40} + 59) / 60 )) minutes)"
+# (req 239: this computer's Tor may be restarted once and given its time again — 2 × (30 s + SP_TOR_BOOT) at most)
+say "10. Verify second way in: Tor — the server's onion address (max $(( (2 * (30 + ${SP_TOR_BOOT:-150}) + ${SP_ONION_WAIT:-600} + 3 * ${SP_ONION_LOOK:-40} + 59) / 60 )) minutes)"
 orc=0; sp_onion_way 10 || orc=$?   # (not `sp_onion_way; orc=$?`: under set -e a non-zero answer would end the chain right there)
 [ -z "${tunnel_bad:-}" ] || exit 1
 case "$orc" in

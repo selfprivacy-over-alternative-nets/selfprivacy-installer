@@ -2652,3 +2652,43 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       `tools/test_late_find.sh` (a connection that drops for seconds: followed on, no line twice, not orange; longer than 10
       minutes: step 6 follows the installer on; the install ended meanwhile: orange — each fails when its change is taken out),
       `tools/test_short_end.py` section 9 (`orange lost`: its end note). Not tried yet on a real computer.
+
+## This computer's Tor after a change of network; a run you stop (2026-12-18)
+
+239. **The Tor selfprivacy started on this computer is restarted once, and given its time again, when this computer's network changes
+     or its 3 minutes run out; the countdown shows how far it is; a run you stop with Ctrl-C says so.**
+    - Asked 2026-12-18, after a real install (`--wifi`) whose step "Verify this device runs Tor" counted down 3 minutes on a network
+      that keeps Tor out: *"when the 3 minutes for tor started counting, I enabled mullvad, but it seemed like it was just waiting to
+      bootstrap tor, would it make sense retry tor somewhere after 3 minutes (for another 3 mintues in case the user switched internet
+      connection/vpn for this?"* — to the proposal (restart the Tor it started, also one left from an earlier run, when the network
+      changes or the 3 minutes run out, once; Tor's progress on the countdown line; Ctrl-C said as such): *"Yes"* — the installer,
+      this computer's Tor; the server's Tor is not part of it (*"I don't care about the servers tor"*).
+    - **What happened**: this computer's Tor (started by selfprivacy at 20:57:00) stayed at "5% connecting to a relay"; Mullvad was
+      connected at 20:57:11; Tor got in at 20:59:01–05 — almost two minutes later, inside the 3 minutes, because Tor does not notice a
+      new network and waits between its tries (the longer it fails, the longer it waits: after an hour, 2 to 10 minutes). The screen
+      showed only the time going down. The run ended at 20:57:47 with exit 130 — Ctrl-C — and the screen said `fail`.
+    - **The restart** (`tools/onion_lib.sh`, `sp_tor_here`): the Tor selfprivacy started — the one whose folder (`--DataDirectory`) is
+      `~/.cache/dash-tor`, in this run or an earlier one — is stopped and started again (a new Tor tries at once), and the countdown
+      starts again from its full time (*10.a Verify this device runs Tor, once more …*), when this computer's network is not the one it
+      started on (`sp_net_mark`: its addresses but those of containers and VMs, its routing rules, its default routes — a VPN or
+      another network changes them; kept as `sp-net` beside Tor's files) or when its time ran out. Once: a second change or a second
+      time-out does not restart it again. Said under 10.a: *restarted it once: this computer's network changed (a VPN, another
+      network — Tor does not notice that by itself)* or *restarted it once: it was not in after 3 minutes*; not in after the restart:
+      *… does not get into the Tor network, also after the restart …*. A Tor that selfprivacy did not start (another program's on
+      127.0.0.1:9050) is never restarted; it is waited for as before, and when it does not get in that is said (*not restarted: the
+      Tor at … was not started by selfprivacy*). An earlier run's Tor that started on another network is restarted at the first look.
+    - **The countdown** (`tools/install_lib.sh` `sp_countdown`, `{n}` and `SP_COUNTDOWN_NOTE`): the line says how far the Tor selfprivacy
+      started is, from its log since its last start (*… Verify this device runs Tor 2:24: Tor 5%, connecting to a relay*). selfprivacy
+      cuts a countdown's line to the terminal's width (else `\r` redraws only its last row), the time kept; the run's log has
+      *… 2:24 left: Tor 5%, …*. That Tor is fetched through only once its log says 100% (before, each try waited 20 s for nothing, and
+      a change of network went unseen meanwhile). Step 10's heading counts the second round: *max 18 minutes* (it was 15).
+    - **Ctrl-C** (`selfprivacy`, `run_entry`, `not_passed`): a run that ends with exit 130 shows *stopped (Ctrl-C)* in orange instead of
+      a red `fail`; an install line says *the install was stopped (Ctrl-C) — … was not run* and *Done. 0/1 pass, 1 stopped (Ctrl-C)*.
+      The record is as before: status `fail`, `exit_code` 130.
+    - Checked: `tools/test_onion_reach.sh` section 5b (Tor's progress from its own log lines, `Stuck at` too, since its last start; a
+      network change: restarted at once, then in, one fetch only once its log said 100%, the countdown's `[sp-wait]` lines with the
+      progress and "once more"; the time out: restarted once and not twice, "also after the restart"; a Tor without a log: fetched
+      through as before; an earlier run's Tor started on another network: restarted at the first look) and section 5 (a Tor not
+      selfprivacy's: not restarted, said), `tools/test_install_args.py` (`{n}`; the line cut to the terminal, the time kept; the log's
+      `left`), `tools/test_short_end.py` sections 1 and 3 (*stopped (Ctrl-C)*; *was stopped* and *Done. 0/1 pass, 1 stopped*; a failed
+      install still *did not pass*). Not tried yet: a real run with a VPN switched on during the wait, and `tools/test_usb_vm.sh`.

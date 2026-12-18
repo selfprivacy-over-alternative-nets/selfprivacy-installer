@@ -9,7 +9,9 @@
 # only shortened in the run, and in full only in the line selfprivacy takes for the app's commands (or, without selfprivacy, in those commands);
 # the token never on a command line and never printed. req 214: the onion where our fork of selfprivacy-nixos-config keeps it
 # (/var/lib/tor/onion/selfprivacy-api), a server from before it (/var/lib/tor/hidden_service) still found, and a server with Tor off
-# (--no-tor, or switched off in the app) said to be one — exit 4, nothing looked for.
+# (--no-tor, or switched off in the app) said to be one — exit 4, nothing looked for. req 239: the Tor selfprivacy started (a stand-in
+# that writes Tor's log lines, and a stand-in `ip` for this computer's networks) restarted once when the network changes or its time
+# runs out, how far it is on the countdown, never fetched through before its log says it is in; another program's Tor not restarted.
 #   bash tools/test_onion_reach.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,13 +57,32 @@ esac
 EOF
 cat > "$T/local/tor" <<EOF
 #!/usr/bin/env bash
-# this computer's Tor, stood in for: it notes how it was started and opens the SOCKS port it was given
+# this computer's Tor, stood in for: it notes how it was started and opens the SOCKS port it was given — its folder (--DataDirectory)
+# stays on its command line, as a real Tor's does. req 239: with \$C/tor-logs it writes a log as Tor does (5% while this network keeps
+# Tor out, 100% once it gets in); with \$C/works-from-<n> it gets in from its n-th start on; with \$C/net-change this computer's
+# network changes a second after its first start (a VPN switched on)
 printf '%s\n' "\$*" >> "$C/tor-argv"
-port=""; while [ \$# -gt 0 ]; do [ "\$1" = --SocksPort ] && port=\$2; shift; done
+n=\$(wc -l < "$C/tor-argv")
+port=""; dir=""; while [ \$# -gt 0 ]; do case "\$1" in --SocksPort) port=\$2 ;; --DataDirectory) dir=\$2 ;; esac; shift; done
+[ ! -e "$C/works-from-\$n" ] || touch "$C/tor-works"
+if [ -e "$C/tor-logs" ]; then
+  { echo "Dec 18 20:57:00.000 [notice] Tor 0.4.9.11 opening log file."
+    if [ -e "$C/tor-works" ]; then echo "Dec 18 20:57:04.000 [notice] Bootstrapped 100% (done): Done"
+    else echo "Dec 18 20:57:01.000 [notice] Bootstrapped 5% (conn): Connecting to a relay"
+      echo "Dec 18 20:57:20.000 [warn] Problem bootstrapping. Stuck at 5% (conn): Connecting to a relay. (Connection timed out; TIMEOUT; count 1)"; fi
+  } >> "\$dir/tor.log"
+fi
+[ "\$n" != 1 ] || [ ! -e "$C/net-change" ] || ( sleep 1; echo "9: wg0-test    inet 10.64.0.2/32 scope global wg0-test" >> "$C/net" ) </dev/null >/dev/null 2>&1 &
 exec -a "sp-onion-reach-fake-tor $T" python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8)
-while True: s.accept()[0].close()' "\$port"
+while True: s.accept()[0].close()' "\$port" --DataDirectory "\$dir"
 EOF
-cp "$T/local/ssh" "$T/local/curl" "$T/local-notor/"
+cat > "$T/local/ip" <<EOF
+#!/usr/bin/env bash
+# this computer's networks, stood in for (req 239): its addresses from the case's file (\$C/net), else one cable; the rest is the real ip's
+[ "\$*" = "-4 -o addr show" ] || exec $(command -v ip) "\$@"
+cat "$C/net" 2>/dev/null || echo "2: eth0    inet 192.0.2.40/24 brd 192.0.2.255 scope global eth0"
+EOF
+cp "$T/local/ssh" "$T/local/curl" "$T/local/ip" "$T/local-notor/"
 chmod +x "$T/local/"* "$T/local-notor/"*
 # ── the server: its Tor's files, systemctl, and its own curl (the onion's web server on 127.0.0.1:7443) ──────────────────────────
 cat > "$SRV/bin/systemctl" <<'EOF'
@@ -109,10 +130,12 @@ while True: s.accept()[0].close()' "$PORT" & LISTENER=$!; sleep 0.5 ;;
   [ "${4:-good}" = good ] && echo "$TOKEN" > "$C/token-good"
   return 0
 }
-lib(){   # [SP_APP_AT_END value]: sp_onion_way as the install line's last step calls it
-  ( export PATH="$LPATH" KEY="$T/key" IP=192.0.2.10 SP_TOR_SOCKS="127.0.0.1:$PORT" SP_TOR_DATA="$T/tor-data" SP_TOR_BOOT=6 SP_ONION_LOOK=2 \
+lib(){   # [SP_APP_AT_END value]: sp_onion_way as the install line's last step calls it (COUNTDOWN=1: with install_lib.sh's countdown,
+  # as under selfprivacy: "[sp-wait] …" lines). The Tor started here keeps its files in the case's folder.
+  ( export PATH="$LPATH" KEY="$T/key" IP=192.0.2.10 SP_TOR_SOCKS="127.0.0.1:$PORT" SP_TOR_DATA="$C/tor-data" SP_TOR_BOOT=6 SP_ONION_LOOK=2 \
       SP_ONION_WAIT="${WAIT:-60}" SP_APP_AT_END="${1-1}"
     box(){ timeout 30 ssh -n "root@$IP" "$@"; }
+    [ -z "${COUNTDOWN:-}" ] || { . "$HERE/install_lib.sh"; SP_PROGRESS_ALL=1; }
     . "$HERE/onion_lib.sh"; sp_onion_way ${STEP:-}; echo "rc=$?" ) 2>&1
 }
 
@@ -168,14 +191,62 @@ o=$(lib); check "no Tor on this computer: NOT checked from here (exit 3) — how
 server new; here running blocked 0
 o=$(lib); check "a Tor here that does not get into the Tor network: NOT checked from here (exit 3)" "$(has "$o" "rc=3" && has "$o" "does not get into the Tor network" && has "$o" "[dash-app] onion=$ONION"; echo $?)" "$o"
 check "…req 217: the server's own answer, said as such: Pass, according to the server's own output" "$(has "$o" "✓ $(printf 'Pass: %s' "$SHORT") reachable (according to the server's own output)"; echo $?)" "$o"
+check "…req 239: a Tor selfprivacy did not start is not restarted, and that is said" "$(has "$o" "not restarted: the Tor at 127.0.0.1:$PORT was not started by selfprivacy" && ! has "$o" "restarted it once" && test ! -e "$C/tor-argv"; echo $?)" "$o"
 o=$(STEP=10 lib); check "…the install line's step 10: its two checks are 10.a and 10.b" "$(has "$o" "   10.a Verify this device runs Tor:" && has "$o" "   10.b Verify the server runs Tor:"; echo $?)" "$o"
 o=$(SP_RUN_LOG=x lib); check "…under selfprivacy (a run log): the address's note for the log only ([sp-detail] lines), the checks on the screen" "$(has "$o" "[sp-detail]    the server's onion address: $SHORT" && has "$o" "Verify the server runs Tor:" && ! grep -q '^   the server.s onion address' <<< "$o"; echo $?)" "$o"
 server new; here start works 0
-o=$(lib); check "no Tor running here: one is started for you (its port, its own folder), and the onion checked through it" "$(has "$o" "rc=0" && has "$o" "started Tor on this computer for you" && grep -qF -- "--SocksPort $PORT --DataDirectory $T/tor-data" "$C/tor-argv"; echo $?)" "$o $(cat "$C/tor-argv" 2>/dev/null)"
-check "…its folder only you can read" "$(test "$(stat -c %a "$T/tor-data")" = 700; echo $?)"
+o=$(lib); check "no Tor running here: one is started for you (its port, its own folder), and the onion checked through it" "$(has "$o" "rc=0" && has "$o" "started Tor on this computer for you" && grep -qF -- "--SocksPort $PORT --DataDirectory $C/tor-data" "$C/tor-argv"; echo $?)" "$o $(cat "$C/tor-argv" 2>/dev/null)"
+check "…its folder only you can read" "$(test "$(stat -c %a "$C/tor-data")" = 700; echo $?)"
+
+echo "== 5b. req 239: this computer's Tor restarted once — its network changed, or its time ran out"
+sp_state(){ ( SP_TOR_DATA="$1"; . "$HERE/onion_lib.sh"; printf '%s|' "$(sp_tor_state)"; SP_TOR_OURS=1; sp_tor_note ); }
+mkdir -p "$T/log1"
+printf '%s\n' "Dec 18 13:00:00.000 [notice] Tor 0.4.9.11 opening log file." "Dec 18 13:00:01.000 [notice] Bootstrapped 100% (done): Done" \
+  "Dec 18 20:57:00.000 [notice] Tor 0.4.9.11 opening log file." "Dec 18 20:57:01.000 [notice] Bootstrapped 5% (conn): Connecting to a relay" \
+  "Dec 18 20:57:20.000 [warn] Problem bootstrapping. Stuck at 5% (conn): Connecting to a relay. (Connection timed out; TIMEOUT; count 1; recommendation warn)" \
+  > "$T/log1/tor.log"
+check "how far Tor is, from its log since its last start (Tor's own lines, 'Stuck at' too): 5%, connecting to a relay" \
+  "$(test "$(sp_state "$T/log1")" = "5% Connecting to a relay| Tor 5%, connecting to a relay"; echo $?)" "$(sp_state "$T/log1")"
+echo "Dec 18 20:59:05.000 [notice] Bootstrapped 100% (done): Done" >> "$T/log1/tor.log"
+check "…then 100%" "$(test "$(sp_state "$T/log1")" = "100% Done| Tor 100%, done"; echo $?)" "$(sp_state "$T/log1")"
+echo "Dec 18 21:10:00.000 [notice] Tor 0.4.9.11 opening log file." >> "$T/log1/tor.log"
+check "…a Tor just started again: nothing yet (not the 100% of its last start); no log: nothing" \
+  "$(test "$(sp_state "$T/log1")" = "|" && test "$(sp_state "$T/nolog")" = "|"; echo $?)" "$(sp_state "$T/log1")"
+
+server new; here start blocked 0; touch "$C/tor-logs" "$C/net-change" "$C/works-from-2"
+o=$(STEP=10 COUNTDOWN=1 lib)
+check "a Tor selfprivacy started, this network keeping Tor out; this computer's network changes (a VPN): Tor restarted at once, then in (exit 0)" \
+  "$(has "$o" "rc=0" && test "$(wc -l < "$C/tor-argv")" = 2 && has "$o" "restarted it once: this computer's network changed" && ! has "$o" "it was not in after"; echo $?)" "$o"
+check "…said under 10.a, after 'started Tor … for you', before its Pass" \
+  "$(sed -n '/10.a Verify this device runs Tor:$/,/✓ Pass$/p' <<< "$o" | grep -c -e 'started Tor on this computer for you' -e 'restarted it once' | grep -qx 2; echo $?)" "$o"
+check "…no fetch through Tor while its log says it is not in yet: one, once it is" "$(test "$(grep -c check.torproject "$C/curl-argv")" = 1; echo $?)" "$(cat "$C/curl-argv")"
+check "…the countdown says how far Tor is ('Tor 5%, connecting to a relay'), then counts from the start again, 'once more'" \
+  "$(grep -q '^\[sp-wait\] [0-9]* 36 10.a Verify this device runs Tor {t}: Tor 5%, connecting to a relay$' <<< "$o" \
+     && grep -q '^\[sp-wait\] 36 36 10.a Verify this device runs Tor, once more {t}:' <<< "$o"; echo $?)" "$(grep sp-wait <<< "$o" | head -4)"
+check "…the network it started on, kept beside its files (for a later run)" "$(test -s "$C/tor-data/sp-net"; echo $?)"
+
+server new; here start blocked 0; touch "$C/tor-logs"
+o=$(STEP=10 lib)
+check "the time runs out: Tor restarted once, given its time again — still not in: NOT checked from here (exit 3), not restarted twice" \
+  "$(has "$o" "rc=3" && test "$(wc -l < "$C/tor-argv")" = 2 && has "$o" "restarted it once: it was not in after 36 seconds" \
+     && has "$o" "does not get into the Tor network, also after the restart"; echo $?)" "$o"
+check "…its log never said it was in: never fetched through" "$(! grep -qs check.torproject "$C/curl-argv"; echo $?)" "$(cat "$C/curl-argv" 2>/dev/null)"
+server new; here start blocked 0; touch "$C/works-from-2"
+o=$(STEP=10 lib)
+check "…in after the restart (a Tor without a log: fetched through, as before): exit 0" \
+  "$(has "$o" "rc=0" && has "$o" "restarted it once: it was not in after" && test "$(wc -l < "$C/tor-argv")" = 2; echo $?)" "$o"
+
+server new; here start blocked 0; touch "$C/tor-logs" "$C/works-from-2"
+mkdir -p "$C/tor-data"; echo 12345 > "$C/tor-data/sp-net"   # (an earlier run's Tor, started on another network — still running)
+setsid "$T/local/tor" --SocksPort "$PORT" --DataDirectory "$C/tor-data" --Log "notice file $C/tor-data/tor.log" </dev/null >/dev/null 2>&1 &
+for _ in 1 2 3 4 5 6 7 8 9 10; do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.3; done
+t0=$SECONDS; o=$(STEP=10 lib)
+check "an earlier run's Tor, started on another network: restarted at once (not after its time), then in — not said to be started now" \
+  "$(has "$o" "rc=0" && has "$o" "restarted it once: this computer's network changed" && ! has "$o" "started Tor on this computer for you" \
+     && test "$(wc -l < "$C/tor-argv")" = 2 && [ $(( SECONDS - t0 )) -lt 12 ]; echo $?)" "$o"
 
 echo "== 6. the onion route as selfprivacy runs it: add-cloudflare.sh --method none"
-route(){ ( cd "$HERE/.." && PATH="$LPATH" SP_NONINTERACTIVE=1 SP_APP_AT_END=1 SP_TOR_SOCKS="127.0.0.1:$PORT" SP_TOR_DATA="$T/tor-data" SP_TOR_BOOT=6 \
+route(){ ( cd "$HERE/.." && PATH="$LPATH" SP_NONINTERACTIVE=1 SP_APP_AT_END=1 SP_TOR_SOCKS="127.0.0.1:$PORT" SP_TOR_DATA="$C/tor-data" SP_TOR_BOOT=6 \
   SP_ONION_LOOK=2 SP_ONION_WAIT="${WAIT:-60}" bash tools/add-cloudflare.sh --key "$T/key" --ip 192.0.2.10 --setup usb-0a --method none --domain-kind none 2>&1; echo "rc=$?" ); }
 server new; here running works 1
 o=$(route); check "the server answers over Tor: done (exit 0), the line for the app's commands there" "$(has "$o" "rc=0" && has "$o" "4/4  done (none)" && has "$o" "[dash-app] onion=$ONION ip=192.0.2.10"; echo $?)" "$o"

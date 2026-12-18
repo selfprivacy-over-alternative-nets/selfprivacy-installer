@@ -74,6 +74,10 @@ try:
           and "only for the log" in lg, f"{o}\n--- log:\n{lg}")
     rec, o, lg = entry_run(step=d.INSTALL_LAST_STEP + 1, rc=1)
     check("…a step that failed: its 'fail …' line on the screen", "fail  reach.test-short" in o, o)
+    rec, o, lg = entry_run(step=d.INSTALL_LAST_STEP + 1, rc=130)
+    check("req 239: a step you stopped (Ctrl-C, exit 130): 'stopped (Ctrl-C) …' on the screen, not 'fail'; recorded as a failure with exit 130",
+          "stopped (Ctrl-C)  reach.test-short" in o and "fail  reach.test-short" not in o
+          and rec.get("status") == "fail" and rec.get("exit_code") == 130, o)
     rec, o, lg = entry_run(step=None, runlog=True)
     check("a route on its own (no step number), even with a run log: everything shown as before, no SP_STEP",
           "SP_STEP=none SP_RUN_LOG=" in o and "▶ reach.test-short" in o and "pass  reach.test-short" in o and "only for the log" in o, o)
@@ -100,10 +104,13 @@ calls = []
 REACH = {"id": "reach.cloudflare-buy", "category": "reach"}
 
 
+INSTALL = None   # (req 239: what the install's run gave, when not a pass)
+
+
 def fake_run_entry(e, *a, **k):
     calls.append((e["id"], k))
     if e["id"].startswith("install."):
-        return {"status": "pass", "found": {"IP": "198.51.100.7"}}
+        return INSTALL or {"status": "pass", "found": {"IP": "198.51.100.7"}}
     return {"status": ROUTE, **({"_app": {"host": "api.example.org", "apex": "1", "ip": "198.51.100.7", "key": "~/.ssh/k"}} if ROUTE == "pass" else {})}
 
 
@@ -147,6 +154,16 @@ try:
     ROUTE = "fail"
     o, lg = line_run()
     check("the route failed: 'Done. 1/2 pass' on the screen, no commands for the server", "Done. 1/2 pass" in o and "Commands for this server" not in o, o[-400:])
+    ROUTE, INSTALL = "pass", {"status": "fail", "exit_code": 130}
+    o, lg = line_run()
+    check("req 239: the install stopped with Ctrl-C: 'the install was stopped (Ctrl-C) — … was not run', 'Done. 0/1 pass, 1 stopped (Ctrl-C)'",
+          "the install was stopped (Ctrl-C) — reach.cloudflare-buy was not run." in o and "did not pass" not in o
+          and "Done. 0/1 pass, 1 stopped (Ctrl-C)." in o and "reach.cloudflare-buy" not in [i for i, _ in calls], o[-500:])
+    INSTALL = {"status": "fail", "exit_code": 1}
+    o, lg = line_run()
+    check("…an install that failed: 'did not pass', as before", "the install did not pass — reach.cloudflare-buy was not run." in o
+          and "stopped" not in o, o[-500:])
+    INSTALL = None
 finally:
     for n, v in keep.items():
         setattr(d, n, v)

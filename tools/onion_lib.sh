@@ -13,9 +13,16 @@
 #                           recorded (without selfprivacy, SP_APP_AT_END unset: the app's commands for the onion, here). 0 = it answers through Tor; 1 = it does not (the server's Tor or the onion is not right);
 #                           3 = not checked from here (no Tor on this computer, or this network keeps Tor out) — the address is still named;
 #                           4 = Tor is off on this server (req 214: --no-tor, or switched off in the app) — nothing to look at
-#   sp_tor_here             a Tor client on this computer at 127.0.0.1:9050 — the port the SelfPrivacy app uses — that really gets into the
-#                           Tor network: the one running, else one started for you (no sudo; its files in ~/.cache/dash-tor; it keeps
-#                           running for the app). 0 = it works; 1 = no Tor on this computer; 2 = Tor here does not get into the Tor network
+#   sp_tor_here [text] [text again]   a Tor client on this computer at 127.0.0.1:9050 — the port the SelfPrivacy app uses — that
+#                           really gets into the Tor network: the one running, else one started for you (no sudo; its files in
+#                           ~/.cache/dash-tor; it keeps running for the app). 0 = it works; 1 = no Tor on this computer; 2 = Tor here does
+#                           not get into the Tor network. With a text: the wait counted down on that line (sp_countdown; {n} in it = how
+#                           far the Tor selfprivacy started is, from its log: " Tor 5%, connecting to a relay"). req 239: the Tor selfprivacy
+#                           started — in this run or an earlier one — is restarted once, and given the whole time again ("text again"),
+#                           when this computer's network changed since it started (a VPN switched on, another network: Tor does not notice
+#                           that, and after failed tries it waits longer and longer before the next) or when the time runs out; a Tor
+#                           selfprivacy did not start is only waited for. SP_TOR_AGAIN says what happened: net | time | "" (not restarted),
+#                           SP_TOR_NOTMINE=1: the Tor on the port is not selfprivacy's
 #   sp_onion_wait <addr> <seconds>   until the onion answers /api/version through it (a new address is published in the Tor network
 #                           within a few minutes); 1 = it did not in that time
 #   sp_onion_short <addr>   the address as a run's log shows it: its first 8 and last 6 letters, as selfprivacy's published records do
@@ -53,23 +60,106 @@ sp_tor_works(){   # a fetch through the proxy: a port that listens is not yet a 
   return 1
 }
 
-sp_tor_here(){
-  local d="${SP_TOR_DATA:-$HOME/.cache/dash-tor}" t0
+sp_tor_dir(){ printf '%s' "${SP_TOR_DATA:-$HOME/.cache/dash-tor}"; }
+
+# req 239: this computer's networks, as one number — its addresses (not those of containers and VMs), its routing rules and its default
+# routes: a VPN switched on (its own address, its own rules) or another network changes it; the same network gives the same number.
+sp_net_mark(){
+  { ip -4 -o addr show 2>/dev/null | awk '$2 !~ /^(lo|docker|veth|br-|virbr|vboxnet|vnet)/ { print $2, $4 }'
+    ip -4 rule show 2>/dev/null
+    ip -4 route show table all default 2>/dev/null; } | sort | cksum | cut -d' ' -f1
+}
+
+sp_tor_mine(){   # the Tor selfprivacy started, in this run or an earlier one (its --DataDirectory is ours): its process numbers
+  local re
+  re=$(sp_tor_dir | sed 's/[][\.*^$+?(){}|]/\\&/g')
+  pgrep -u "$(id -u)" -f -- "--DataDirectory $re( |\$)" 2>/dev/null
+}
+
+sp_tor_state(){   # how far the Tor selfprivacy started is, from its log since it last started: "<percent> <Tor's words>", or nothing
+  local f; f="$(sp_tor_dir)/tor.log"
+  [ -r "$f" ] || return 0
+  tail -c 65536 "$f" 2>/dev/null | awk '
+    /opening log file/ { s = "" }
+    match($0, /(Bootstrapped|Stuck at) [0-9]+% \([a-z_]+\): [^.(]*/) {
+      x = substr($0, RSTART, RLENGTH); sub(/^(Bootstrapped|Stuck at) /, "", x); sub(/ \([a-z_]+\):/, "", x); sub(/ +$/, "", x); s = x }
+    END { if (s != "") print s }'
+}
+
+sp_tor_note(){   # the countdown's {n}: " Tor 5%, connecting to a relay" — for the Tor selfprivacy started (its log); else nothing
+  local s w
+  [ -n "${SP_TOR_OURS:-}" ] || return 0
+  s=$(sp_tor_state); [ -n "$s" ] || return 0
+  w=${s#* }; [ "$w" != "$s" ] || w=""
+  printf ' Tor %s%s' "${s%% *}" "${w:+, ${w,}}"
+}
+
+sp_tor_start(){   # a Tor of selfprivacy's own on the port, its folder ~/.cache/dash-tor: 0 = its port answers; 1 = no Tor here; 2 = it does not
+  local d; d=$(sp_tor_dir)
+  command -v tor >/dev/null 2>&1 || return 1
+  mkdir -p "$d" && chmod 700 "$d"
+  sp_net_mark > "$d/sp-net"   # (req 239: the network it started on — a later run restarts it on another one)
+  setsid tor --SocksPort "${SP_TOR_SOCKS##*:}" --DataDirectory "$d" --Log "notice file $d/tor.log" </dev/null >/dev/null 2>&1 &
+  for _ in $(seq 1 15); do sleep 2; sp_tor_port_open && return 0; done
+  return 2
+}
+
+sp_tor_restart(){   # the Tor selfprivacy started, stopped and started again: a new Tor tries at once
+  local p
+  p=$(sp_tor_mine); [ -n "$p" ] || return 1
+  # shellcheck disable=SC2086
+  kill $p 2>/dev/null
+  for _ in $(seq 1 20); do
+    # shellcheck disable=SC2086
+    kill -0 $p 2>/dev/null || break; sleep 0.5
+  done
+  sp_tor_start
+}
+
+sp_tor_in(){   # this computer's Tor gets into the Tor network — the Tor selfprivacy started: fetched through only once its log says it
+  local s   # is in (a fetch through a Tor that is not in yet waits 20 s for nothing, and a network that changed meanwhile would go unseen)
+  if [ -n "${SP_TOR_OURS:-}" ] && [ -r "$(sp_tor_dir)/tor.log" ]; then
+    s=$(sp_tor_state); [ "${s%% *}" = 100% ] || return 1
+  fi
+  sp_tor_works
+}
+
+sp_tor_here(){   # [text] [text again]
+  local d t0 base most=$(( 30 + ${SP_TOR_BOOT:-150} )) text="${1:-}" again="${2:-${1:-}}" rc
+  d=$(sp_tor_dir)
+  SP_TOR_STARTED="" SP_TOR_AGAIN="" SP_TOR_NOTMINE="" SP_TOR_OURS=""
   if ! sp_tor_port_open; then
     command -v tor >/dev/null 2>&1 || return 1
-    mkdir -p "$d" && chmod 700 "$d"
-    setsid tor --SocksPort "${SP_TOR_SOCKS##*:}" --DataDirectory "$d" --Log "notice file $d/tor.log" </dev/null >/dev/null 2>&1 &
-    SP_TOR_STARTED=1   # (said by the caller, under its line — its countdown is on that line meanwhile)
-    for _ in $(seq 1 15); do sleep 2; sp_tor_port_open && break; done
-    sp_tor_port_open || return 2
+    SP_TOR_STARTED=1 SP_TOR_OURS=1   # (said by the caller, under its line — the countdown is on that line meanwhile)
+    [ -z "$text" ] || SP_COUNTDOWN_NOTE=sp_tor_note sp_countdown "$most" "$text"
+    if [ -n "$(sp_tor_mine)" ]; then sp_tor_restart; else sp_tor_start; fi || { sp_countdown_end; return 2; }   # (one of ours that hangs)
+  else
+    [ -z "$(sp_tor_mine)" ] || SP_TOR_OURS=1
+    [ -z "$text" ] || SP_COUNTDOWN_NOTE=sp_tor_note sp_countdown "$most" "$text"
   fi
+  [ -n "$SP_TOR_OURS" ] || SP_TOR_NOTMINE=1
+  base=""; [ -z "$SP_TOR_OURS" ] || base=$(cat "$d/sp-net" 2>/dev/null)   # (the network our Tor started on; else: this one)
+  [ -n "$base" ] || base=$(sp_net_mark)
   t0=$SECONDS
   while :; do
-    sp_tor_works && return 0
-    [ $(( SECONDS - t0 )) -lt "${SP_TOR_BOOT:-150}" ] || return 2
-    sleep 5
+    sp_tor_in && { sp_countdown_end; return 0; }
+    if [ -n "$SP_TOR_OURS" ] && [ -z "$SP_TOR_AGAIN" ]; then   # (once)
+      if [ "$(sp_net_mark)" != "$base" ]; then SP_TOR_AGAIN=net
+      elif [ $(( SECONDS - t0 )) -ge "${SP_TOR_BOOT:-150}" ]; then SP_TOR_AGAIN=time; fi
+      if [ -n "$SP_TOR_AGAIN" ]; then
+        [ -z "$text" ] || SP_COUNTDOWN_NOTE=sp_tor_note sp_countdown "$most" "$again"
+        sp_tor_restart; rc=$?
+        [ "$rc" = 0 ] || { sp_countdown_end; return 2; }
+        t0=$SECONDS
+        continue
+      fi
+    fi
+    [ $(( SECONDS - t0 )) -lt "${SP_TOR_BOOT:-150}" ] || { sp_countdown_end; return 2; }
+    sleep 3
   done
 }
+
+sp_secs(){ if [ "$1" -ge 120 ]; then printf '%d minutes' $(( $1 / 60 )); else printf '%d seconds' "$1"; fi; }
 
 sp_onion_wait(){   # <address> <seconds>
   local o=$1 secs=$2 t0=$SECONDS n=0
@@ -116,16 +206,21 @@ sp_onion_way(){
   sp_detail "   the server's onion address: $(sp_onion_short "$o") (made on the server: the same after every restart; a new install makes a new one)"
   sp_detail "   on the server: Tor runs, and the onion's web server answers for that address"
   # req 216: each wait counted down on its own line ("10.a Verify this device runs Tor 2:41:"), which stays as it is said here after it
-  SP_TOR_STARTED=""
-  sp_countdown $(( 30 + ${SP_TOR_BOOT:-150} )) "${sa}Verify this device runs Tor {t}:"
-  sp_tor_here; rc=$?
+  # (req 239: the countdown is sp_tor_here's — with how far its Tor is, {n}; restarted once, the line says "once more")
+  sp_tor_here "${sa}Verify this device runs Tor {t}:{n}" "${sa}Verify this device runs Tor, once more {t}:{n}"; rc=$?
   sp_countdown_end
   echo "   ${sa}Verify this device runs Tor:"
   [ -z "$SP_TOR_STARTED" ] || { echo "      started Tor on this computer for you (no sudo; it keeps running for the app)"; sp_detail "      (as you; its files in ~/.cache/dash-tor)"; }
+  case "$SP_TOR_AGAIN" in
+    net) echo "      restarted it once: this computer's network changed (a VPN, another network — Tor does not notice that by itself)" ;;
+    time) echo "      restarted it once: it was not in after $(sp_secs $(( 30 + ${SP_TOR_BOOT:-150} )))" ;;
+  esac
+  [ "$rc" = 0 ] || [ -z "$SP_TOR_NOTMINE" ] \
+    || echo "      not restarted: the Tor at $SP_TOR_SOCKS was not started by selfprivacy (restart it yourself after you change networks)"
   case "$rc" in
     0) sp_onion_ok "Pass" ;;
     1) sp_onion_warn "NOT checked from this computer: it has no Tor (sudo apt install tor — the app needs it here too, to use this way in)" ;;
-    *) sp_onion_warn "NOT checked from this computer: its Tor does not get into the Tor network (does this network keep Tor out?)" ;;
+    *) sp_onion_warn "NOT checked from this computer: its Tor does not get into the Tor network${SP_TOR_AGAIN:+, also after the restart} (does this network keep Tor out?)" ;;
   esac
   if [ "$rc" = 0 ]; then
     sp_detail "      through Tor from this computer (a new address takes a few minutes to be published) …"
