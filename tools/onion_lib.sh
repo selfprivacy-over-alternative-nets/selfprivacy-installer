@@ -196,12 +196,12 @@ sp_onion_way(){
     if ! box "systemctl cat tor.service >/dev/null 2>&1 && test -e /etc/systemd/system/$unit.service" 2>/dev/null; then
       echo "   this server has no second way in: it was installed from an image made before it (no Tor on it) — write a stick again"
     else
-      echo "   the server's Tor has made no onion address — what it says: ssh -i $k root@$IP journalctl -u tor -n 30"
+      echo "   the server's Tor has made no onion address — what it says: $(ssh_hint "$k" "$IP") journalctl -u tor -n 30"
     fi
     return 1
   fi
   if ! box "systemctl is-active --quiet tor && curl -sfk --connect-to ::127.0.0.1:7443 https://$o/api/version >/dev/null" 2>/dev/null; then
-    echo "   the server has an onion address, but its Tor or the onion's web server does not run — ssh -i $k root@$IP systemctl status tor nginx $unit"
+    echo "   the server has an onion address, but its Tor or the onion's web server does not run — $(ssh_hint "$k" "$IP") systemctl status tor nginx $unit"
     return 1
   fi
   sp_detail "   the server's onion address: $(sp_onion_short "$o") (made on the server: the same after every restart; a new install makes a new one)"
@@ -233,7 +233,7 @@ sp_onion_way(){
     sp_countdown_end
     echo "   ${sb}Verify the server runs Tor:"
     if [ "$rc" != 0 ]; then
-      echo "      the onion did not answer through Tor within $(( ${SP_ONION_WAIT:-600} / 60 )) min — the server's Tor: ssh -i $k root@$IP journalctl -u tor -n 30"
+      echo "      the onion did not answer through Tor within $(( ${SP_ONION_WAIT:-600} / 60 )) min — the server's Tor: $(ssh_hint "$k" "$IP") journalctl -u tor -n 30"
       rc=1
     else
       tok=$(box 'jq -r .api.token /etc/selfprivacy/secrets.json' 2>/dev/null)

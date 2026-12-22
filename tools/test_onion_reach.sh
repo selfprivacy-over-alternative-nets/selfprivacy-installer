@@ -163,9 +163,9 @@ echo "== 3. what is wrong on the server: each a failure that says what to do"
 server old; here running works 0
 o=$(lib); check "a server from an image made before the second way in: 'write a stick again' (exit 1)" "$(has "$o" "rc=1" && has "$o" "installed from an image made before it" && ! has "$o" "[dash-app]"; echo $?)" "$o"
 server no-address; here running works 0
-o=$(lib); check "Tor made no address: says where to look (journalctl -u tor), exit 1" "$(has "$o" "rc=1" && has "$o" "has made no onion address" && has "$o" "journalctl -u tor"; echo $?)" "$o"
+o=$(lib); check "Tor made no address: says where to look (journalctl -u tor), exit 1 — the hint with the key and the options that survive a reinstall's new host key" "$(has "$o" "rc=1" && has "$o" "has made no onion address" && has "$o" "ssh -i $T/key -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@192.0.2.10 journalctl -u tor -n 30"; echo $?)" "$o"
 server tor-down; here running works 0
-o=$(lib); check "Tor does not run: exit 1, says so — and which units to look at" "$(has "$o" "rc=1" && has "$o" "its Tor or the onion's web server does not run" && has "$o" "systemctl status tor nginx selfprivacy-onion-selfprivacy-api"; echo $?)" "$o"
+o=$(lib); check "Tor does not run: exit 1, says so — and which units to look at" "$(has "$o" "rc=1" && has "$o" "its Tor or the onion's web server does not run" && has "$o" "-o StrictHostKeyChecking=no root@192.0.2.10 systemctl status tor nginx selfprivacy-onion-selfprivacy-api"; echo $?)" "$o"
 server web-down; here running works 0
 o=$(lib); check "the onion's web server does not answer: exit 1" "$(has "$o" "rc=1" && has "$o" "does not run" && ! has "$o" "through Tor from this computer"; echo $?)" "$o"
 
@@ -179,7 +179,7 @@ o=$(lib); check "…its Tor down: the unit it had then, to look at (selfprivacy-
 
 echo "== 4. through Tor: an onion that never answers, a token not taken"
 server new; here running works never
-o=$(WAIT=6 lib); check "the onion never answers: exit 1 after the wait, says where to look; the address still named for selfprivacy" "$(has "$o" "rc=1" && has "$o" "did not answer through Tor within" && has "$o" "[dash-app] onion=$ONION"; echo $?)" "$o"
+o=$(WAIT=6 lib); check "the onion never answers: exit 1 after the wait, says where to look; the address still named for selfprivacy" "$(has "$o" "rc=1" && has "$o" "did not answer through Tor within" && has "$o" "the server's Tor: ssh -i $T/key -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@192.0.2.10 journalctl -u tor -n 30" && has "$o" "[dash-app] onion=$ONION"; echo $?)" "$o"
 server new; here running works 0 refused
 o=$(lib); check "the token is not taken over Tor: exit 1" "$(has "$o" "rc=1" && has "$o" "token accepted over Tor" && has "$o" "FAIL"; echo $?)" "$o"
 

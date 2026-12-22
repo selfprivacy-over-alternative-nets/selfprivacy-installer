@@ -128,10 +128,10 @@ print_success() {
     echo -e "    Prometheus       ${CYAN}https://$ONION/prometheus/${NC}"
     echo ""
     echo -e "  ${BOLD}SSH:${NC}"
-    echo -e "    ${CYAN}sshpass -p '' ssh -p $SSH_PORT root@localhost${NC}"
+    echo -e "    ${CYAN}sshpass -p '' ssh $SSH_OPTS -p $SSH_PORT root@localhost${NC}"
     echo ""
     echo -e "  ${BOLD}Watch live requests:${NC}"
-    echo -e "    ${CYAN}sshpass -p '' ssh -p $SSH_PORT root@localhost journalctl -u nginx -u selfprivacy-api -f${NC}"
+    echo -e "    ${CYAN}sshpass -p '' ssh $SSH_OPTS -p $SSH_PORT root@localhost journalctl -u nginx -u selfprivacy-api -f${NC}"
     echo ""
     echo -e "  ${BOLD}Record demo GIFs:${NC}"
     echo -e "    ${CYAN}./scripts/record-all-gifs.sh${NC}  (all GIFs, same .onion)"
@@ -779,7 +779,7 @@ wait_for_onion 120
 
 if [ -z "$ONION" ]; then
     echo -e "${RED}Could not get .onion address. Tor may still be starting.${NC}"
-    echo -e "  Try: ${CYAN}sshpass -p '' ssh -p $SSH_PORT root@localhost cat /var/lib/tor/hidden_service/hostname${NC}"
+    echo -e "  Try: ${CYAN}sshpass -p '' ssh $SSH_OPTS -p $SSH_PORT root@localhost cat /var/lib/tor/hidden_service/hostname${NC}"
     exit 1
 fi
 

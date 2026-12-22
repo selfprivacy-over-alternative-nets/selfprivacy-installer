@@ -355,7 +355,7 @@ install_service(){ local unit="$1" exec="$2"
     "[Install]" "WantedBy=multi-user.target" | putfile "/run/systemd/system/$unit.service"
   box "systemctl daemon-reload && systemctl restart $unit.service"
   if box "systemctl is-active --quiet $unit.service"; then msg "${G}✓ service $unit started on the box.${X}"
-  else msg "${R}service $unit failed to start — ssh root@$IP journalctl -u $unit${X}"; fail_later "service $unit not active"; fi; }
+  else msg "${R}service $unit failed to start — $(ssh_hint "$KEY" "$IP") journalctl -u $unit${X}"; fail_later "service $unit not active"; fi; }
 # Locate the SelfPrivacy Flutter app dir (has pubspec.yaml) so the printed command is copy-paste-runnable
 # — `flutter run` MUST run from the app's own dir, not from the installer's folder. Empty if not found locally.
 _appdir(){ local root d; root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd) || return
@@ -454,7 +454,7 @@ funnel_machines_live(){ local jr want on l st n code k why
       case "$st" in
         name-taken*) msg "${R}   https://$l.$BOX_TS_DOMAIN: another machine of your tailnet is named $l${X} (the server's got ${st#name-taken })"
                      msg "   ${GR}delete or rename that one at https://console.tailscale.com/admin/machines , delete ${st#name-taken } there too, then run this step again${X}" ;;
-        *) msg "${R}   https://$l.$BOX_TS_DOMAIN is not on${X} ${GR}(${st:-no word from the server}: ssh -i $KEY root@$IP journalctl -u selfprivacy-tailscale-join)${X}" ;;
+        *) msg "${R}   https://$l.$BOX_TS_DOMAIN is not on${X} ${GR}(${st:-no word from the server}: $(ssh_hint "$KEY" "$IP") journalctl -u selfprivacy-tailscale-join)${X}" ;;
       esac
       continue ;;
     esac
@@ -641,12 +641,12 @@ case "$METHOD" in
         CFU=selfprivacy-cloudflared
         _reg=""; for _ in $(seq 1 20); do box "systemctl is-active --quiet selfprivacy-cloudflared && journalctl -u selfprivacy-cloudflared --no-pager -n 200 2>/dev/null | grep -q 'Registered tunnel connection'" && { _reg=1; break; }; sleep 3; done
         if [ -n "$_reg" ]; then detail "${G}✓ the tunnel runs as a service of the server (it comes back after a restart) and Cloudflare registered its connection.${X}"
-        else msg "${Y}the tunnel service did not connect to Cloudflare — a wrong or deleted token? ssh root@$IP journalctl -u selfprivacy-cloudflared${X}"; fail_later "cloudflared connector not connected"; fi
+        else msg "${Y}the tunnel service did not connect to Cloudflare — a wrong or deleted token? $(ssh_hint "$KEY" "$IP") journalctl -u selfprivacy-cloudflared${X}"; fail_later "cloudflared connector not connected"; fi
       else
       CFU=cloudflared-sp
       install_service cloudflared-sp "$CF tunnel --no-autoupdate run --token $CF_TUNNEL_TOKEN"
       if box "systemctl is-active --quiet cloudflared-sp"; then msg "${G}✓ connector running on the box (headless — no box login).${X}"
-      else msg "${Y}connector installed but not active yet — ssh root@$IP journalctl -u cloudflared-sp${X}"; fail_later "cloudflared connector not active"; fi
+      else msg "${Y}connector installed but not active yet — $(ssh_hint "$KEY" "$IP") journalctl -u cloudflared-sp${X}"; fail_later "cloudflared connector not active"; fi
       fi
       # req 196: the route rests on settings at your registrar and at Cloudflare that this script cannot make — they are read
       # back here (the tunnel's routes from the server's own cloudflared, the nameservers, DNSSEC, each name, the world's
@@ -671,7 +671,7 @@ case "$METHOD" in
       install_service cloudflared-sp "$CF tunnel --no-autoupdate --no-tls-verify --http-host-header api.$BOX_DOMAIN --url https://localhost:443"
       URL=""; for _ in $(seq 1 12); do URL=$(box "journalctl -u cloudflared-sp --no-pager -n 120 2>/dev/null" | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1); [ -n "$URL" ] && break; sleep 3; done
       if [ -n "$URL" ]; then msg "${G}✓ quick tunnel up:${X} ${B}$URL${X}"; prove_public "${URL#https://}"; msg "${Y}NOTE: temporary URL (changes on restart), API vhost only. Rerun with a --domain for a stable, all-subdomain setup.${X}"; print_app_cmd "${URL#https://}"
-      else msg "${R}started but no trycloudflare URL yet — ssh root@$IP journalctl -u cloudflared-sp${X}"; fail_later "no trycloudflare URL"; fi
+      else msg "${R}started but no trycloudflare URL yet — $(ssh_hint "$KEY" "$IP") journalctl -u cloudflared-sp${X}"; fail_later "no trycloudflare URL"; fi
     fi ;;
   ngrok)
     NG=$(ensure_on_box ngrok ngrok 1) || exit 1
@@ -681,7 +681,7 @@ case "$METHOD" in
     install_service ngrok-sp "$NG http https://localhost:443 --host-header=api.$BOX_DOMAIN $DOMARG"
     URL=""; for _ in $(seq 1 12); do URL=$(box "curl -s --max-time 3 http://localhost:4040/api/tunnels 2>/dev/null" | grep -oE 'https://[a-z0-9.-]+\.ngrok[a-z.-]*' | head -1); [ -n "$URL" ] && break; sleep 3; done
     if [ -n "$URL" ]; then msg "${G}✓ ngrok tunnel up:${X} ${B}$URL${X}"; [ -z "$DOMARG" ] && msg "${Y}NOTE: free ngrok = random *.ngrok-free.app, single endpoint. Custom domain is paid.${X}"; print_app_cmd "${URL#https://}"
-    else msg "${R}ngrok started but no URL yet — ssh root@$IP journalctl -u ngrok-sp${X}"; fail_later "no ngrok URL"; fi ;;
+    else msg "${R}ngrok started but no URL yet — $(ssh_hint "$KEY" "$IP") journalctl -u ngrok-sp${X}"; fail_later "no ngrok URL"; fi ;;
   pinggy)
     # SSH-based: the box dials OUT over ssh — NOTHING to install (ssh is already there), no router changes.
     # Free = random *.pinggy.link, ~60-min sessions; a pinggy.io token = persistent + custom subdomain.
@@ -693,7 +693,7 @@ case "$METHOD" in
       [ -z "$PT" ] && msg "${Y}NOTE: free pinggy = random hostname + ~60-min sessions. A pinggy.io token (--pinggy-token) makes it persistent/custom.${X}"
       msg "${GR}SelfPrivacy vhosts are Host-routed on :443 — if the api vhost 404s, add Pinggy's Host-header rewrite (pinggy.io docs).${X}"
       print_app_cmd "${URL#https://}"
-    else msg "${R}pinggy started but no URL yet — ssh root@$IP journalctl -u pinggy-sp${X}"; fail_later "no pinggy URL"; fi ;;
+    else msg "${R}pinggy started but no URL yet — $(ssh_hint "$KEY" "$IP") journalctl -u pinggy-sp${X}"; fail_later "no pinggy URL"; fi ;;
   localtunnel)
     LT=$(ensure_on_box nodePackages.localtunnel lt 0) || exit 1
     install_service localtunnel-sp "$LT --port 443 --local-host localhost --local-https --allow-invalid-cert --host https://localtunnel.me ${LT_SUBDOMAIN:+--subdomain $LT_SUBDOMAIN}"
@@ -701,7 +701,7 @@ case "$METHOD" in
     if [ -n "$URL" ]; then msg "${G}✓ localtunnel up:${X} ${B}$URL${X}"
       msg "${Y}NOTE: loca.lt adds a one-time browser interstitial (API/app clients must send header 'Bypass-Tunnel-Reminder: true'). It fronts ONE endpoint; Host-routed cloud/git/… need separate tunnels.${X}"
       print_app_cmd "${URL#https://}"
-    else msg "${R}localtunnel started but no URL yet — ssh root@$IP journalctl -u localtunnel-sp${X}"; fail_later "no localtunnel URL"; fi ;;
+    else msg "${R}localtunnel started but no URL yet — $(ssh_hint "$KEY" "$IP") journalctl -u localtunnel-sp${X}"; fail_later "no localtunnel URL"; fi ;;
   tailscale)
     # Tailscale Funnel: FREE, STABLE https://<host>.<tailnet>.ts.net with a valid cert, outbound (no
     # port-forward, CGNAT-proof). tailscaled runs in USERSPACE networking (no kernel TUN needed).
@@ -738,7 +738,7 @@ case "$METHOD" in
                 _jm=$(sed -n 's/^machines=//p' <<< "$_jr" | head -1); [ -n "$_jm" ] && detail "${GR}   its web addresses' machines: ${X}${B}$_jm${X}" ;;
         needs-approval) msg "${Y}the server joined your tailnet, and waits for your approval${X}" ;;
         *) msg "${R}the server did not join your tailnet with the stick's key${X}${_jst:+ ($_jst)}${_jwhy:+: $_jwhy}"
-           msg "  ${GR}(ssh -i $KEY root@$IP journalctl -u selfprivacy-tailscale-join)${X}"
+           msg "  ${GR}($(ssh_hint "$KEY" "$IP") journalctl -u selfprivacy-tailscale-join)${X}"
            msg "  Join it with a new key — selfprivacy makes it through your API token and hands it to the server over SSH:"
            msg "    ./selfprivacy run reach.tailscale --on ${SETUP:-<SETUP>} --ip $IP --key $KEY"
            exit 1 ;;
@@ -747,7 +747,7 @@ case "$METHOD" in
     box "mkdir -p /etc/selfprivacy && echo 'the Tailscale route: selfprivacy-tailscaled starts with the server (dev-dashboard req 203)' > /etc/selfprivacy/tailscale && systemctl start selfprivacy-tailscaled.service"
     if box "systemctl is-active --quiet selfprivacy-tailscaled.service"; then
       msg "${G}✓ Tailscale runs on the server: a service of its system, which starts whenever the server starts.${X}"
-    else msg "${R}Tailscale's service did not start on the server — ssh root@$IP journalctl -u selfprivacy-tailscaled${X}"; fail_later "selfprivacy-tailscaled not active"; fi
+    else msg "${R}Tailscale's service did not start on the server — $(ssh_hint "$KEY" "$IP") journalctl -u selfprivacy-tailscaled${X}"; fail_later "selfprivacy-tailscaled not active"; fi
     for _ in $(seq 1 12); do box "test -S $SOCK" && break; sleep 1; done
     # NB: `tailscale status --json` is PRETTY-printed — `"BackendState": "Running"` has a space after the
     # colon, so the matcher must allow optional whitespace (a naive `":"` regex silently never matches).
@@ -823,7 +823,7 @@ case "$METHOD" in
           msg "${R}✗ The box didn't come online on your tailnet${X} ${GR}(the key was not rejected, so it's not the key).${X}"
           msg "  ${GR}• Make sure the box has internet — it needs outbound HTTPS to controlplane.tailscale.com.${X}"
           msg "  ${GR}• Check you pasted the whole ${X}${B}tskey-auth-…${X}${GR} string (no cut-off).${X}"
-          msg "  ${GR}• See the real reason on the box: ${X}${GR}ssh root@$IP journalctl -u selfprivacy-tailscaled -n 20${X}"
+          msg "  ${GR}• See the real reason on the box: ${X}${GR}$(ssh_hint "$KEY" "$IP") journalctl -u selfprivacy-tailscaled -n 20${X}"
         fi
         if [ "$INTERACTIVE" != 1 ]; then
           msg "${Y}Put the above right and run this step again — selfprivacy makes a NEW auth key for it (the install is not repeated).${X}"; exit 1
@@ -903,7 +903,7 @@ case "$METHOD" in
         msg "${Y}Click Enable Funnel at the link above, then run this step again (the server is in your tailnet: the key selfprivacy makes for that run goes unused).${X}"; exit 3
       fi
       _ans=$(ask "  ▸ press ENTER once you've clicked Enable Funnel (or type s then ENTER to skip): ")
-      [ "${_ans,,}" = s ] && { msg "${Y}skipped — once Funnel is enabled, finish by running this ${B}on THIS laptop${X}${Y}:${X} ${GR}ssh root@$IP $FUNNEL${X}"; fail_later "Funnel skipped"; break; }
+      [ "${_ans,,}" = s ] && { msg "${Y}skipped — once Funnel is enabled, finish by running this ${B}on THIS laptop${X}${Y}:${X} ${GR}$(ssh_hint "$KEY" "$IP") $FUNNEL${X}"; fail_later "Funnel skipped"; break; }
       _fout=$(box "$FUNNEL" 2>&1)
     done
     # Poll for the live Funnel URL. First-ever HTTPS cert issuance can take ~30-40s, so give it room.
@@ -916,7 +916,7 @@ case "$METHOD" in
       elif [ "$_rc" != 0 ]; then
         fail_later "https://$URL not reachable from the internet yet"
         msg "  ${GR}Leave it a few more minutes and open ${X}${C}https://$URL${X}${GR} in a browser. What the server's Tailscale says of it:${X}"
-        msg "  ${GR}ssh -i $KEY root@$IP journalctl -u selfprivacy-tailscaled -n 30${X}"
+        msg "  ${GR}$(ssh_hint "$KEY" "$IP") journalctl -u selfprivacy-tailscaled -n 30${X}"
       fi
       funnel_machines_live
       # req 236: the server's own name refused by Let's Encrypt — on your tailnet's domain the app can talk to the API's own
@@ -932,7 +932,7 @@ case "$METHOD" in
       fail_later "Funnel not serving"
       msg "${Y}Funnel isn't serving publicly yet.${X} Confirm it's enabled at ${C}https://login.tailscale.com/admin/dns${X} ${GR}(HTTPS Certificates = on)${X},"
       msg "then run this ${B}on THIS laptop${X} ${GR}(not on the box — it SSHes into the box for you)${X}:"
-      msg "   ${GR}ssh root@$IP $FUNNEL && ssh root@$IP $TS --socket=$SOCK funnel status${X}"
+      msg "   ${GR}$(ssh_hint "$KEY" "$IP") $FUNNEL && $(ssh_hint "$KEY" "$IP") $TS --socket=$SOCK funnel status${X}"
       [ -n "$TSHOST" ] && msg "${GR}When it's on, the box is reachable at ${X}${B}https://$TSHOST${X}${GR} — point the app there with ${X}${B}HTTPS_APEX=1${X}${GR}.${X}"
     fi
     msg "${GR}NOTE: Funnel gives a machine ONE name: the app connects at selfprivacy.<tailnet>.ts.net (HTTPS_APEX, below); on a stick install each web address is a machine of its own in your tailnet (req 234). Mail, and a Jitsi call's sound and picture, do not go through Funnel.${X}" ;;

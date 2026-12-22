@@ -643,7 +643,7 @@ if [ -n "$TAILSCALE_AUTHKEY" ] && [ "$TRANSPORT" != none ]; then
   VDOM=$(box 'jq -r .domain /etc/nixos/userdata.json' 2>/dev/null || true)
   case "$VDOM" in
     *?.ts.net) ;;
-    *) echo "   on the Tailscale route the server is built for your tailnet's domain (….ts.net) — its userdata.json says '${VDOM:-nothing}' (ssh -i $KEY root@$IP jq .domain /etc/nixos/userdata.json)"
+    *) echo "   on the Tailscale route the server is built for your tailnet's domain (….ts.net) — its userdata.json says '${VDOM:-nothing}' ($(ssh_hint "$KEY" "$IP") jq .domain /etc/nixos/userdata.json)"
        exit 1 ;;
   esac
 fi
@@ -662,7 +662,7 @@ done
 # req 193: the app's token came with the stick (selfprivacy made it) — the server holds that one (compared here, never shown), and the
 # verify below proves the API takes it
 if [ "$(box 'jq -r .api.token /etc/selfprivacy/secrets.json' 2>/dev/null)" != "$API_TOKEN" ]; then
-  echo "   the server does not hold the API token $THE carried (ssh -i $KEY root@$IP ls -l /etc/selfprivacy/secrets.json)"
+  echo "   the server does not hold the API token $THE carried ($(ssh_hint "$KEY" "$IP") ls -l /etc/selfprivacy/secrets.json)"
   exit 1
 fi
 sp_detail "   the server holds the app's API token $THE carried (made on this computer)"
@@ -675,7 +675,7 @@ TOKEN=$API_TOKEN
 lrc=0; SP_API_TOKEN="$TOKEN" python3 "$HERE/verify_install_native_ethernet.py" --transport https-lan --domain "$VDOM" --lan-ip "$IP" || lrc=$?   # (the token: not on a command line)
 case "$lrc" in
   0) ;;
-  4) echo "   look on the server: ssh -i $KEY root@$IP 'jq .modules.monitoring /etc/nixos/userdata.json; systemctl status prometheus'"
+  4) echo "   look on the server: $(ssh_hint "$KEY" "$IP") 'jq .modules.monitoring /etc/nixos/userdata.json; systemctl status prometheus'"
      monitoring_bad=1 ;;
   *) exit "$lrc" ;;
 esac
@@ -688,7 +688,7 @@ if [ -n "$CF_TUNNEL_TOKEN" ]; then   # the tunnel the stick's token started (req
   done
   if [ -n "$ok" ]; then sp_good "Pass"; sp_detail "   the tunnel runs and Cloudflare registered its connection (its public names are set at Cloudflare)"
   else
-    echo "   the tunnel did not connect to Cloudflare — a wrong or deleted token? (ssh -i $KEY root@$IP journalctl -u selfprivacy-cloudflared)"
+    echo "   the tunnel did not connect to Cloudflare — a wrong or deleted token? ($(ssh_hint "$KEY" "$IP") journalctl -u selfprivacy-cloudflared)"
     echo "   The server itself is installed and verified on your home network. To give it the right token (selfprivacy asks it hidden and puts it on the server):"
     echo "     ./selfprivacy run reach.cloudflare-buy --on $SETUP --ip $IP --key $KEY --env DOMAIN=$DOMAIN"
     tunnel_bad=1   # (the run fails — after the second way in is looked at: that is the way in while the first one does not work)
@@ -700,7 +700,7 @@ fi
 if [ "$TOR" = off ]; then
   say "10. Verify second way in: Tor — off (--no-tor)"
   if box 'systemctl is-active --quiet tor || test -e /etc/systemd/system/tor.service' 2>/dev/null; then
-    echo "   Tor runs on this server although the install line said --no-tor — its userdata.json: ssh -i $KEY root@$IP jq .tor /etc/nixos/userdata.json"
+    echo "   Tor runs on this server although the install line said --no-tor — its userdata.json: $(ssh_hint "$KEY" "$IP") jq .tor /etc/nixos/userdata.json"
     exit 5
   fi
   sp_good "no Tor on this server, as asked: https only (the app's Server ▸ Settings ▸ Onion service (Tor) switches it on)"

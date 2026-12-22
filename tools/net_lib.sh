@@ -41,3 +41,9 @@ reach_in_diagram(){ case "$1" in ngrok|pinggy|localtunnel) return 1;; *) return 
 # so the secret never lands in a terminal transcript or a selfprivacy run log.   token_cmd <ssh-key> <box-ip>
 token_cmd(){ printf '"$(ssh -i %s -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@%s %s)"' \
   "$1" "$2" "\"python3 -c 'import json;print(json.load(open(\\\"/etc/selfprivacy/secrets.json\\\"))[\\\"api\\\"][\\\"token\\\"])'\""; }
+
+# The text of an ssh command to the server for a printed hint ("… what it says: ssh … journalctl -u tor"): with the install's key
+# and the two options the chain itself uses, so that it works after a reinstall too — a new install gives the server a new host key,
+# and a plain `ssh -i KEY root@IP` then refuses with "REMOTE HOST IDENTIFICATION HAS CHANGED" (the old key in ~/.ssh/known_hosts).
+#   ssh_hint <ssh-key> <box-ip>
+ssh_hint(){ printf 'ssh -i %s -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@%s' "$1" "$2"; }

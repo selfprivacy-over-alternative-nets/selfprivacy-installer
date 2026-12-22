@@ -63,7 +63,7 @@ def main(argv=None):
             print(f"   the server: still at it — {last}")
         if time.time() - t0 > WAIT_S:
             print(f"{R}✗{O} the server did not finish switching its backups on within {WAIT_S // 60} minutes "
-                  f"(ssh -i {a.key} root@{a.ip} journalctl -u selfprivacy-backup-setup)")
+                  f"(ssh -i {a.key} -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@{a.ip} journalctl -u selfprivacy-backup-setup)")
             return 1
         time.sleep(10)
     for line in (server(ssh, "journalctl -u selfprivacy-backup-setup -o cat --no-pager -n 30") or "").splitlines():
