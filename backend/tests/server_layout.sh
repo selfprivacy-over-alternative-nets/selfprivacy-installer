@@ -4,7 +4,8 @@
 # it: upstream SelfPrivacy's flake template, its pins (server/flake.lock), deployment.nix, our modules in altnet/, userdata.json.
 # Checks what the evaluation gives: the domain, the boot loader, Nextcloud on, the install key the only way in over SSH, Tor as the
 # stick says (req 214: the UEFI example has no /sp/tor — on, as every older stick —, the BIOS one says `off`), the wifi prompt,
-# monitoring on from the start (req 218: Prometheus, node-exporter, cAdvisor — what the app's Server ▸ Resource usage reads).
+# monitoring on from the start (req 218: Prometheus, node-exporter, cAdvisor — what the app's Server ▸ Resource usage reads), a
+# laptop's lid closed ignored (req 243).
 # A third layout, for a DuckDNS name (req 242): the server orders its two certificates from Let's Encrypt by DNS-01 at DuckDNS
 # with the token's file (nixos/sp-duckdns.nix), the bare name's after the wildcard one, each only when the file is there; a bought
 # domain still orders nothing. And what the Direct IPv6 route rests on: nginx listens on IPv6 too, the fire wall lets 80 and 443 in.
@@ -94,6 +95,7 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
       wifiwatch = c.systemd.services.selfprivacy-online-watch.wantedBy;
       wifiafter = c.systemd.services.selfprivacy-online-watch.environment.SP_WIFI_AFTER;
       wifitty = c.systemd.services.selfprivacy-wifi-prompt.serviceConfig.TTYPath;
+      lid = with c.services.logind.settings.Login; [ HandleLidSwitch HandleLidSwitchExternalPower HandleLidSwitchDocked ];
       monitoring = [ c.services.prometheus.enable c.services.prometheus.port c.services.prometheus.exporters.node.enable
         c.services.cadvisor.enable ];
       toplevel = c.system.build.toplevel.drvPath;
@@ -164,6 +166,8 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
   [ "$(get wifiwatch)" = '["multi-user.target"]' ] && [ "$(get wifiafter)" = 120 ] && [ "$(get wifitty)" = /dev/tty1 ] \
     && ok "a new house: without internet for 120 s the screen (tty1) asks for a wifi (req 213)" \
     || bad "wifi prompt: watch=$(get wifiwatch) after=$(get wifiafter) tty=$(get wifitty)"
+  [ "$(get lid)" = '["ignore", "ignore", "ignore"]' ] && ok "a laptop keeps running with its lid closed: on battery, on power, docked (req 243)" \
+    || bad "lid switch (battery, power, docked): $(get lid)"
 done
 echo "== a stick whose /sp/tor is neither on nor off"
 echo maybe > "$SP_STICK_DIR/tor"

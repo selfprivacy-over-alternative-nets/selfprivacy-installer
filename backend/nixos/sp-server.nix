@@ -54,6 +54,14 @@ in
   # ── SSH: this install's key and nothing else; no password works, on the network or the screen ─────────────────────────────
   spInstallKey.installed = true;
 
+  # ── A laptop as the server keeps running with its lid closed (req 243): on battery, on power and docked alike. logind would
+  # otherwise suspend it (its default for the lid), and a suspended server answers nothing. ───────────────────────────────────
+  services.logind.settings.Login = {
+    HandleLidSwitch = "ignore";
+    HandleLidSwitchExternalPower = "ignore";
+    HandleLidSwitchDocked = "ignore";
+  };
+
   # dev-dashboard's tools read userdata.json and secrets.json over SSH with python3 (upstream's system has jq only)
   environment.systemPackages = [ pkgs.python3 ];
 
