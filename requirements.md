@@ -2579,6 +2579,14 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       (`tools/test_sp_install.sh`: a refused key, and a join that works with a `tailscaled` that ends with 143; both stopped the
       install before the fix). With the made-up key the chain then stops, as it must, at the tailnet's domain (the server is built
       for example.org, not a `.ts.net` name): `test_usb_vm.sh --creds` expects that stop, as `--token` expects the tunnel's.
+    - **2026-12-23 — the printed ssh hints after a reinstall**: a hint such as *what it says: ssh -i ~/.ssh/… root@… journalctl -u tor*
+      failed after a reinstall (found with the two server computers, 2026-12-18): a new install gives the server a new host key, and
+      the old one in `~/.ssh/known_hosts` makes ssh refuse (*REMOTE HOST IDENTIFICATION HAS CHANGED*). Every hint the installer prints
+      now goes through `ssh_hint` (`tools/net_lib.sh`): the install's key and the two options the chain itself uses,
+      `-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no` (`tools/e2e_install_usb.sh`, `tools/onion_lib.sh`,
+      `tools/add-cloudflare.sh` — the route hints that said `ssh root@…` without the key too —, `tools/check_backup.py`; the test VM's
+      hints in `backend/build-and-run.sh` carry its `SSH_OPTS`). Checked: `tools/test_ssh_hints.sh` (the helper's text; the sources hold
+      no printed `ssh … root@…` without the options), `tools/test_onion_reach.sh` (the three hints of step 10 in full).
 
 ## The app among this computer's programs (2026-12-18)
 
@@ -2837,3 +2845,16 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       (*all ok*), `tools/test_sp_install.sh`, `tools/test_install_args.py`. **Not verified:** a real DuckDNS name and token (no
       account here) — the first real install on this route shows whether Let's Encrypt issues through DuckDNS; a VirtualBox stick
       install (another chat's KVM test held the machine all night).
+
+## A laptop as the server, its lid closed (2026-12-23)
+
+243. **A laptop installed from the stick keeps running with its lid closed — on battery, on power and docked.**
+    - Asked 2026-12-22 (before Test B: the server away from home, the laptop that is the server closed and carried): a laptop's
+      lid closed makes logind suspend it (its default, `HandleLidSwitch=suspend`), and a suspended server answers nothing — not on the
+      network, not through Tor, not for the app.
+    - **The server's configuration** (`backend/nixos/sp-server.nix`, our module on every installed server — not the forks):
+      `services.logind.settings.Login.HandleLidSwitch`, `HandleLidSwitchExternalPower` and `HandleLidSwitchDocked` = `ignore` (the
+      names of our nixpkgs 26.05; the older `services.logind.lidSwitch*` are renamed to them there). The screen stays as it is;
+      nothing else of logind changes (the power button still works).
+    - Checked: `backend/tests/server_layout.sh` (the evaluated server, UEFI and BIOS: the three settings `ignore`). Not tried yet: a
+      real laptop installed from a stick made after this, its lid closed for an hour, reached through the app.
