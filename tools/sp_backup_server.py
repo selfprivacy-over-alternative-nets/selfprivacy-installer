@@ -25,6 +25,7 @@ import base64, json, os, subprocess, sys, time, urllib.error, urllib.request
 API = "http://127.0.0.1:5050"
 SECRETS = "/etc/selfprivacy/secrets.json"
 USERDATA = "/etc/nixos/userdata.json"
+CHOSEN_DOMAIN = "/etc/nixos/domain"     # the domain the stick's installer was given (backend/installer/sp-install.sh) — see run()
 BACKUP_WAIT_S = 900
 
 
@@ -78,8 +79,18 @@ def run(cfg):
         domain = json.load(open(USERDATA)).get("domain")
     except (OSError, ValueError):
         raise Fail(f"no {USERDATA} here: this is not an installed SelfPrivacy server") from None
+    # req 234: on the Tailscale route the server is built for your tailnet's domain (<tailnet>.ts.net in userdata.json), and the
+    # domain you chose — what names its bucket and its KeePass database — is what the stick's installer wrote to /etc/nixos/domain
+    # (2026-12-23: the first real server on that route was refused here as "for tail….ts.net, not for <yours>")
+    try:
+        chosen = open(CHOSEN_DOMAIN).read().strip()
+    except OSError:
+        chosen = ""
+    if cfg["domain"] not in (domain, chosen):
+        raise Fail(f"this server is for {domain}" + (f" (installed for {chosen})" if chosen and chosen != domain else "")
+                   + f", not for {cfg['domain']} — the backups of {cfg['domain']} do not go here")
     if domain != cfg["domain"]:
-        raise Fail(f"this server is for {domain}, not for {cfg['domain']} — the backups of {cfg['domain']} do not go here")
+        show(f"the server of {cfg['domain']} — on your tailnet's domain, {domain} ✓")
     try:
         token = json.load(open(SECRETS))["api"]["token"]
     except (OSError, ValueError, KeyError):

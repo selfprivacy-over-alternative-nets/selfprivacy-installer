@@ -1410,6 +1410,23 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
    with autobackup off; the first server's key pruned; a file the first server backed up restored on the second). **NOT verified:** a
    run against a real Backblaze account (none yet; only `b2_api.py look` was run against Backblaze), the app's restore screen (the
    VM test restores through the API the app calls), and a real install with the new image (the backend must be on the public `main`).
+   - **2026-12-23, the first real Backblaze account** ("This chat is to ensure you fix the backblaze backup and restore functionality.
+     I have a backblaze-b2-cloud-storage master application key"): Backblaze accepted the key, and `b2_api.py setup` refused it as
+     lacking every right. Backblaze tells a key's rights in three shapes by API version — v1/v2 `allowed.bucketId`, v4
+     `allowed.buckets` (a list), and **v3, what the tool asks, in `storageApi` itself** (`capabilities`, `bucketId`, `bucketName`,
+     `namePrefix`), while the tool and the stand-in both expected `allowed` on v3 (guessed the same way, so the tests agreed with
+     each other and not with Backblaze). Fixed in both; `test_backup.py` §2b now pins the three shapes as Backblaze sent them.
+     Second: on the Tailscale route the server's `userdata.json` holds your tailnet's domain (req 234), so `sp_backup_server.py`
+     refused the server as "for tail….ts.net, not for <yours>"; it now also takes the domain the stick's installer wrote to
+     `/etc/nixos/domain`. **Verified against the real account** with a throwaway domain (made and deleted again; the account holds
+     0 buckets and 0 keys after): `look`, `setup` (made: private, the domain in its info, hidden files 30 days; run again: found),
+     `mint` (list, read, write; delete and other buckets refused by Backblaze), `count`, `prune`, `drop`; and restic 0.20 through
+     rclone 1.76 exactly as the API runs them, with the server's limited key: init, two backups, a restore, `forget --prune` (restic's
+     deletes become hidden files — the key may not delete, and need not), `check`, a wrong encryption key refused. The VM test
+     (`test_backup_vm.sh`, stand-in) passed with the fixes. **Still not run:** the step against the user's real server — that
+     evening the laptop was on another network than the server (no SSH), and the server's KeePass database is the user's to open;
+     the line to run is the catalog's, with `--env DOMAIN=<the --domain of its install>` (not the ts.net one).
+
 206. **The Cloudflare route with ONE thing from you at Cloudflare — an API token: the install line makes the tunnel, its routes and the five names itself.**
    - **Asked 2026-12-10**, step 5 of the user's answers (`selfprivacy-private/feedback/answers1.md`): "Let the install line do the
      Cloudflare clicks, with an API token." Until then a new user made the tunnel on Cloudflare's Tunnels page, added its five

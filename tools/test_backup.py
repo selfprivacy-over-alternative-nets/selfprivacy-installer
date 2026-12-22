@@ -86,6 +86,21 @@ rc, out, err = tool("setup", "--domain", "example.org", kid=RO_ID, key=RO_KEY)
 check("a key made with 'Add a New Application Key' (cannot make keys): exit 1, names what it may not do and asks for the MASTER key",
       rc == 1 and "listKeys" in err and "writeKeys" in err and "MASTER" in err and not b2.buckets, err)
 
+print("== 2b. b2_authorize_account as Backblaze really answers it (read with a real key, 2026-12-23: the first real master key was")
+print("       refused as lacking every right — v3 had been guessed to tell a key's rights under `allowed`, where v4 does; v3 tells them in storageApi itself)")
+import base64 as _b64
+_auth = "Basic " + _b64.b64encode(f"{M['keyId']}:{M['key']}".encode()).decode()
+_v = {v: A.http("GET", f"{b2.base}/b2api/v{v}/b2_authorize_account", auth=_auth) for v in (1, 3, 4)}
+_s3, _s4 = _v[3]["apiInfo"]["storageApi"], _v[4]["apiInfo"]["storageApi"]
+check("v1: `allowed` at the top, with bucketId", "allowed" in _v[1] and "bucketId" in _v[1]["allowed"] and "capabilities" in _v[1]["allowed"], _v[1])
+check("v3: capabilities, bucketId, bucketName, namePrefix in storageApi ITSELF — no `allowed`",
+      "allowed" not in _s3 and all(k in _s3 for k in ("capabilities", "bucketId", "bucketName", "namePrefix")), _s3)
+check("v4: `allowed` in storageApi, with `buckets` (a list or null) — no bucketId",
+      "allowed" in _s4 and "buckets" in _s4["allowed"] and "bucketId" not in _s4["allowed"] and "capabilities" not in _s4, _s4)
+_acc = A.Account(M["keyId"], M["key"])
+check("…and the tool reads the master key's rights from the v3 reply: every right, not limited to a bucket",
+      not _acc.bucket_only and set(A.NEED) <= _acc.caps and set(A.NEED_TO_MAKE) <= _acc.caps, sorted(_acc.caps))
+
 print("== 3. setup with the master key: the server's bucket made, then found again")
 rc, out, err = tool("setup", "--domain", "example.org")
 info = json.loads(out.strip().splitlines()[-1]) if rc == 0 else {}

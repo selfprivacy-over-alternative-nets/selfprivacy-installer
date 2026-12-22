@@ -2,7 +2,8 @@
 """b2_standin — a stand-in for Backblaze B2's native API, for the tests of the backups to Backblaze (requirements.md req 205).
 
 Nothing here talks to Backblaze. It answers what the backups' two clients ask of B2, the way B2 answers (its documented
-replies, read 2026-12-10 — https://www.backblaze.com/apidocs):
+replies, read 2026-12-10 — https://www.backblaze.com/apidocs; b2_authorize_account's three shapes checked against Backblaze
+with a real key on 2026-12-23, when the first real master key showed the v3 one had been guessed wrong):
   - selfprivacy's tools/b2_api.py (this computer: the key looked at, the server's bucket and its key made, the bucket's snapshots
     counted), on API version 3;
   - rclone 1.76, which restic runs on the server (`rclone serve restic --stdio … :b2:<bucket>`): b2_authorize_account on
@@ -373,12 +374,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with self.b2.lock:
                     kid, token = self.b2.authorize(self.headers.get("Authorization"))
                     api = {"apiUrl": self.b2.base, "downloadUrl": self.b2.base, "s3ApiUrl": self.b2.base, "recommendedPartSize": 100000000,
-                           "absoluteMinimumPartSize": 5000000, "minimumPartSize": 100000000, "allowed": self.b2.allowed(kid, version)}
+                           "absoluteMinimumPartSize": 5000000, "minimumPartSize": 100000000}
+                    allowed = self.b2.allowed(kid, version)
                     if version <= 2:
-                        return self._json(200, {"accountId": self.b2.account, "authorizationToken": token, **api})
+                        return self._json(200, {"accountId": self.b2.account, "authorizationToken": token, **api, "allowed": allowed})
+                    # as Backblaze answers (read with a real key, 2026-12-23): v3 tells what the key may do in storageApi itself
+                    # (capabilities, bucketId, bucketName, namePrefix); v4 under `allowed` (buckets, a list). Until then this
+                    # stand-in answered v3 as v4 does, and tools/b2_api.py agreed with it — and not with Backblaze.
+                    store = {**api, "infoType": "storageApi", **({"allowed": allowed} if version >= 4 else allowed)}
                     return self._json(200, {"accountId": self.b2.account, "authorizationToken": token,
-                                            "apiInfo": {"storageApi": {**api, "infoType": "storageApi"}},
-                                            "applicationKeyExpirationTimestamp": None})
+                                            "apiInfo": {"storageApi": store}, "applicationKeyExpirationTimestamp": None})
             raw = self._body() if self.command == "POST" else b""
             body = json.loads(raw) if raw.strip() else dict(q)
             return self._json(200, self.b2.call(name, self.headers.get("Authorization"), body, version))

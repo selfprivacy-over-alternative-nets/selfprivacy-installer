@@ -99,7 +99,11 @@ class Account:
         a = http("GET", base() + V + "/b2_authorize_account", auth=auth)
         s = (a.get("apiInfo") or {}).get("storageApi") or a
         self.account, self.token, self.api = a["accountId"], a["authorizationToken"], s["apiUrl"].rstrip("/")
-        allowed = s.get("allowed") or {}
+        # Where the reply tells what the key may do differs by API version (read at Backblaze with a real key, 2026-12-23):
+        # v1/v2 under `allowed` (bucketId), v4 under `allowed` too (`buckets`, a list), but v3 — what this tool asks — in
+        # storageApi ITSELF (capabilities, bucketId, bucketName, namePrefix). Until then `allowed` was expected on v3 as well,
+        # and the first real master key was refused for "lacking" every right.
+        allowed = s.get("allowed") or s
         self.caps = set(allowed.get("capabilities") or [])
         self.bucket_only = allowed.get("bucketId") or ((allowed.get("buckets") or [{}])[0] or {}).get("id")
         self.expires = a.get("applicationKeyExpirationTimestamp")
