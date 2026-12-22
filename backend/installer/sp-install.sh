@@ -388,10 +388,11 @@ secrets_apply(){   # onto the server's disk, for root only — and each said onl
     if starts_with_server selfprivacy-backup-setup.service; then log "   ✓ the server switches its backups on by itself when it starts"
     else log "   (that the server switches its backups on when it starts could not be looked at in the installed system)"; fi
   fi
-  if [ -n "${SECRET_DUCKDNS_TOKEN:-}" ]; then   # nixos/sp-duckdns.nix: the name's AAAA record kept on this server, every 5 minutes
+  if [ -n "${SECRET_DUCKDNS_TOKEN:-}" ]; then   # nixos/sp-duckdns.nix: the name's AAAA record kept on this server, every 5 minutes,
+    # and its certificate from Let's Encrypt by DNS-01 at DuckDNS with the same token (req 242)
     ( umask 077; printf 'DUCKDNS_TOKEN=%s\n' "$SECRET_DUCKDNS_TOKEN" > "$MNT/etc/selfprivacy/duckdns.env" )
     log "   ✓ the DuckDNS token is on the server's disk (only root reads it): the server keeps its name's AAAA record pointed at"
-    log "     itself, every 5 minutes"
+    log "     itself, every 5 minutes, and gets its certificate from Let's Encrypt with it (DNS-01 at DuckDNS)"
     if starts_with_server selfprivacy-duckdns.service; then log "   ✓ the server keeps its DuckDNS name up to date by itself when it starts"
     else log "   (that the server keeps its DuckDNS name up to date when it starts could not be looked at in the installed system)"; fi
   fi

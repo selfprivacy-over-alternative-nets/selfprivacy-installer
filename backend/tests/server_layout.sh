@@ -5,6 +5,9 @@
 # Checks what the evaluation gives: the domain, the boot loader, Nextcloud on, the install key the only way in over SSH, Tor as the
 # stick says (req 214: the UEFI example has no /sp/tor — on, as every older stick —, the BIOS one says `off`), the wifi prompt,
 # monitoring on from the start (req 218: Prometheus, node-exporter, cAdvisor — what the app's Server ▸ Resource usage reads).
+# A third layout, for a DuckDNS name (req 242): the server orders its two certificates from Let's Encrypt by DNS-01 at DuckDNS
+# with the token's file (nixos/sp-duckdns.nix), the bare name's after the wildcard one, each only when the file is there; a bought
+# domain still orders nothing. And what the Direct IPv6 route rests on: nginx listens on IPv6 too, the fire wall lets 80 and 443 in.
 # No disk, no root, no VM: `bash tests/server_layout.sh` from backend/ (a minute; it fetches the pinned inputs once).
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,10 +23,14 @@ fails=0
 ok(){ printf '  ok    %s\n' "$*"; }
 bad(){ printf '  FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 
-for FW in uefi bios; do
-  echo "== $FW"
-  MNT="$work/mnt-$FW"; DOMAIN=example.org
-  if [ "$FW" = uefi ]; then ROOT=/dev/nvme0n1p2; rm -f "$SP_STICK_DIR/tor"; TOR=on; else ROOT=/dev/sda1; echo off > "$SP_STICK_DIR/tor"; TOR=off; fi
+for LAYOUT in uefi bios duckdns; do
+  echo "== $LAYOUT"
+  MNT="$work/mnt-$LAYOUT"; DOMAIN=example.org; FW=$LAYOUT
+  case "$LAYOUT" in
+    uefi) ROOT=/dev/nvme0n1p2; rm -f "$SP_STICK_DIR/tor"; TOR=on ;;
+    bios) ROOT=/dev/sda1; echo off > "$SP_STICK_DIR/tor"; TOR=off ;;
+    duckdns) FW=uefi; DOMAIN=myserver.duckdns.org; ROOT=/dev/nvme0n1p2; rm -f "$SP_STICK_DIR/tor"; TOR=on ;;   # (req 242)
+  esac
   ( set -e; lay_out_config /dev/disk/by-id/ata-MADE_UP_DISK_0001 ) || { bad "lay_out_config"; continue; }
   # what hardware_file writes, without a disk to read the IDs from
   cat > "$MNT/etc/nixos/hardware-configuration.nix" <<EOF
@@ -69,7 +76,16 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
       b2setupexec = c.systemd.services.selfprivacy-backup-setup.serviceConfig.ExecStart;
       duck = c.systemd.services.selfprivacy-duckdns.unitConfig.ConditionPathExists;
       duckexec = c.systemd.services.selfprivacy-duckdns.serviceConfig.ExecStart;
-      ordered = c.systemd.services."acme-order-renew-example.org".enable;
+      ordered = c.systemd.services."acme-order-renew-${c.selfprivacy.domain}".enable;
+      orderedroot = c.systemd.services."acme-order-renew-root-${c.selfprivacy.domain}".enable;
+      ordercond = c.systemd.services."acme-order-renew-${c.selfprivacy.domain}".unitConfig.ConditionPathExists or null;
+      rootcond = c.systemd.services."acme-order-renew-root-${c.selfprivacy.domain}".unitConfig.ConditionPathExists or null;
+      rootafter = c.systemd.services."acme-order-renew-root-${c.selfprivacy.domain}".after;
+      wildcert = let w = c.security.acme.certs."${c.selfprivacy.domain}"; in [ w.domain w.dnsProvider w.environmentFile w.dnsPropagationCheck ];
+      rootcert = let w = c.security.acme.certs."root-${c.selfprivacy.domain}"; in [ w.domain w.dnsProvider w.environmentFile w.webroot ];
+      renewtimers = [ c.systemd.timers."acme-renew-${c.selfprivacy.domain}".enable c.systemd.timers."acme-renew-root-${c.selfprivacy.domain}".enable ];
+      acmesecrets = c.systemd.services.acme-secrets.enable;
+      v6 = [ c.networking.enableIPv6 c.services.nginx.defaultListenAddresses c.networking.firewall.allowedTCPPorts ];
       tor = c.services.tor.enable;
       onions = builtins.mapAttrs (n: o: map (m: "${o.path} ${toString m.port} ${m.target.addr}:${toString m.target.port}") o.map)
         c.services.tor.relay.onionServices;
@@ -83,7 +99,7 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
       toplevel = c.system.build.toplevel.drvPath;
     }' 2>"$work/eval-$FW.err") || { bad "the server does not evaluate:"; tail -15 "$work/eval-$FW.err"; continue; }
   get(){ python3 -c 'import json,sys; v=json.loads(sys.argv[1])[sys.argv[2]]; print(json.dumps(v) if not isinstance(v,str) else v)' "$out" "$1"; }
-  [ "$(get domain)" = example.org ] && ok "domain example.org" || bad "domain: $(get domain)"
+  [ "$(get domain)" = "$DOMAIN" ] && ok "domain $DOMAIN" || bad "domain: $(get domain)"
   [ "$(get host)" = selfprivacy ] && ok "host name selfprivacy" || bad "host name: $(get host)"
   if [ "$FW" = uefi ]; then
     [ "$(get sdboot)" = true ] && [ "$(get grub)" = false ] && ok "systemd-boot (UEFI)" || bad "boot loader: sdboot=$(get sdboot) grub=$(get grub)"
@@ -91,7 +107,7 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
     [ "$(get grub)" = true ] && [ "$(get grubdev)" = /dev/disk/by-id/ata-MADE_UP_DISK_0001 ] && ok "GRUB on the disk by its ID (BIOS)" \
       || bad "boot loader: grub=$(get grub) device=$(get grubdev)"
   fi
-  [ "$(get nextcloud)" = true ] && [ "$(get nchost)" = cloud.example.org ] && ok "Nextcloud $(get ncversion) on, at cloud.example.org" \
+  [ "$(get nextcloud)" = true ] && [ "$(get nchost)" = "cloud.$DOMAIN" ] && ok "Nextcloud $(get ncversion) on, at cloud.$DOMAIN" \
     || bad "Nextcloud: $(get nextcloud) $(get nchost)"
   case "$(get keys)" in *authorized_keys*) ok "SSH: the install's key" ;; *) bad "SSH keys: $(get keys)" ;; esac
   [ "$(get pwlogin)" = false ] && ok "SSH: no password" || bad "SSH password login: $(get pwlogin)"
@@ -108,7 +124,24 @@ print(" ".join(n for n in names if n not in pinned) if "sp-module-monitoring" in
   [ "$(get duck)" = /etc/selfprivacy/duckdns.env ] && case "$(get duckexec)" in *sp-duckdns.sh*) true ;; *) false ;; esac \
     && ok "the DuckDNS updater runs when the stick left its token (req 193), as a service of the system" \
     || bad "DuckDNS updater: $(get duck) $(get duckexec)"
-  [ "$(get ordered)" = false ] && ok "no certificate order without a DNS token" || bad "certificate order: $(get ordered)"
+  if [ "$LAYOUT" = duckdns ]; then   # req 242
+    [ "$(get wildcert)" = '["*.myserver.duckdns.org", "duckdns", "/etc/selfprivacy/duckdns.env", true]' ] \
+      && [ "$(get rootcert)" = '["myserver.duckdns.org", "duckdns", "/etc/selfprivacy/duckdns.env", null]' ] \
+      && ok "a DuckDNS name: both certificates (*.<name> and <name>) by DNS-01 at DuckDNS, lego reading the token's file — no port 80" \
+      || bad "DuckDNS certificates: $(get wildcert) $(get rootcert)"
+    [ "$(get ordered)" = true ] && [ "$(get orderedroot)" = true ] && [ "$(get renewtimers)" = '[true, true]' ] \
+      && [ "$(get ordercond)" = /etc/selfprivacy/duckdns.env ] && [ "$(get rootcond)" = /etc/selfprivacy/duckdns.env ] \
+      && case "$(get rootafter)" in *'"acme-order-renew-myserver.duckdns.org.service"'*) true ;; *) false ;; esac \
+      && ok "… ordered and renewed (the timers on), only when the token's file is there; the bare name's after the wildcard's (one TXT record at DuckDNS)" \
+      || bad "DuckDNS orders: $(get ordered) $(get orderedroot) timers=$(get renewtimers) cond=$(get ordercond)/$(get rootcond) after=$(get rootafter)"
+    [ "$(get acmesecrets)" = false ] && ok "upstream's acme-secrets stays off: the token's file is lego's environment itself" \
+      || bad "acme-secrets: $(get acmesecrets)"
+  else
+    [ "$(get ordered)" = false ] && [ "$(get orderedroot)" = false ] && ok "no certificate order without a DNS token" \
+      || bad "certificate order: $(get ordered) $(get orderedroot)"
+  fi
+  python3 -c 'import json,sys; v=json.loads(sys.argv[1]); on,listen,ports=v; sys.exit(0 if on and "[::0]" in listen and 80 in ports and 443 in ports else 1)' "$(get v6)" \
+    && ok "nginx listens on IPv6 too (the Direct IPv6 route), the fire wall lets TCP 80 and 443 in" || bad "IPv6: $(get v6)"
   ud=$(python3 -c 'import json,sys; u=json.load(open(sys.argv[1])); print(u["tor"]["enable"], u["modules"]["nextcloud"]["onion"])' "$MNT/etc/nixos/userdata.json")
   if [ "$TOR" = on ]; then
     [ "$ud" = "True True" ] && ok "userdata.json: Tor on, Nextcloud's onion on (no /sp/tor)" || bad "userdata.json with Tor on: $ud"

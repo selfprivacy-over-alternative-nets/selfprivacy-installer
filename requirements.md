@@ -2740,3 +2740,59 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       database not even opened), `tools/test_short_end.py` section 3 (an install line with a real throwaway database: the token there
       before the install runs, the one handed to it; the onion while the install runs; the end), `tools/test_onion_reach.sh` (the
       address in full only in the `[dash-app]` line, now before "Verify this device runs Tor"). Not tried yet: a real install.
+
+242. **On the Direct IPv6 + DuckDNS route the server gets its certificate from Let's Encrypt by itself — DNS-01 at DuckDNS with the
+     token already on its disk — and the step reads what it did; the address the router is opened for is the lasting one.**
+    - Asked 2026-12-23 (*"ensure and verify that the duckdns setup works correctly"*, with the decisions left to Claude). Found: on this
+      route a friend's browser and the app reach nginx on the server itself — no company's certificate in between as on the Cloudflare
+      and Tailscale routes —, and every stick install left the server with the ACME module's self-signed certificates (`nixos/sp-server.nix`:
+      no DNS provider's token, no order). So the route's own check (`https://api.<name>.duckdns.org/api/version` from this computer,
+      which checks the certificate) could never pass, and the stories' *"no automatic certificate"* was true. Also: the step told you to
+      open the router's fire wall for the FIRST global IPv6 address of the server (`tools/net_lib.sh`, `box_global_ipv6`) — on a server
+      that makes privacy addresses that is a temporary one, changed every day, while the updater publishes the lasting one.
+    - **The certificate.** A server whose domain is a DuckDNS name (`backend/nixos/sp-duckdns.nix`, `lib.hasSuffix ".duckdns.org"`)
+      orders its two certificates the way upstream orders the wildcard one at a DNS provider: `*.<name>.duckdns.org` by DNS-01 with
+      lego's `duckdns` provider, which reads `DUCKDNS_TOKEN` from the same `/etc/selfprivacy/duckdns.env` the updater reads (it is
+      the unit's `EnvironmentFile`, read by systemd as root: the file stays root-only); DuckDNS keeps one TXT record a name and
+      answers it for `_acme-challenge.<name>.duckdns.org` too — made for this. The bare name's certificate (`root-<name>.duckdns.org`,
+      upstream: HTTP-01 over port 80) comes by DNS-01 as well, ordered after the wildcard one (`after`: one TXT record at a time) —
+      nothing to open on the router but TCP 443. Both order units and their renewal timers are switched on again (`sp-server.nix`
+      switches every order off; `lib.mkForce`) and wait for the token's file (`ConditionPathExists`): a DuckDNS name installed
+      without one keeps the self-signed certificates and never fails an order at every start. Upstream's `acme-secrets` stays off.
+      Renewal: the module's own timer, every day, 30 days before the end. Let's Encrypt gives a name 5 duplicate certificates a week:
+      `duckdns.org` is on the public suffix list, so each `<name>.duckdns.org` counts on its own; a reinstall orders new ones
+      (not kept across reinstalls as the Tailscale route's are, req 236).
+    - **The step** (`tools/add-cloudflare.sh --method ipv6`, `duckdns_look`): after the updater's file (`state=ok`, as before) it
+      reads the order's unit over SSH (`systemctl show … acme-order-renew-<name>.duckdns.org`, up to 5 minutes: `SP_CERT_WAIT`) —
+      done (`inactive`, `Result=success`, run once), failed (`Result=exit-code`: said, with the `journalctl -u acme-order-renew-…`
+      line, the server tries again in 15 minutes), never run (its condition: no token's file), not there (an image from before this
+      requirement), or still at it — and whose certificate the server holds (`/var/lib/acme/<name>/cert.pem`, read with python's
+      `ssl` on the server: *✓ certificate for \*.<name>.duckdns.org from Let's Encrypt … until <date>*). Then, as before, it looks at
+      `https://api.<name>.duckdns.org/api/version` from this computer, which checks the certificate like a friend's browser would;
+      a computer without an IPv6 route says so at once and the step fails (instead of ten minutes of *address not published yet*).
+      The printed `ssh … journalctl` lines carry `-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no` (a reinstalled server's
+      host key differs: req 236). The look's wait for the updater and the messages of a refused token are as before (req 193).
+    - **After another install** (no stick: `./selfprivacy run reach.ipv6-duckdns …`, or the token not on the stick): on a server
+      that has the updater's unit the token — asked hidden, or from the KeePass database, as before — goes over SSH on its input
+      into the same root-only file (`duckdns_token_to_server`; the result file of an earlier token is removed), the updater is
+      restarted and the order started with it, and the same look follows; a server from an image before req 193 still gets the
+      `/run` updater, which now reads the token from a root-only file for curl's input (it was in its command line). The bought-domain
+      half of the route (`reach.ipv6-buy`) is unchanged — the server's certificate stays self-signed there until a DNS provider's
+      token rides on the stick (not built) — and the step says so.
+    - **The address.** `box_global_ipv6` picks the server's lasting global address (not `temporary`, not `deprecated`), as the
+      updater does, so the router is opened for the address the name points at.
+    - **Verified 2026-12-23 (no DuckDNS account: the stand-ins and the real services where a token is not needed):** the real
+      DuckDNS answered the updater's own request — `backend/nixos/sp-duckdns.sh` run here against `https://www.duckdns.org` with a
+      made-up token — with a plain `KO` (*state=refused*, HTTP 200): the request's shape is right, the refusal path real; DuckDNS's
+      specification read (`ipv6=` sets the AAAA record and switches the IPv4 detection off; a TXT record per name; `OK` / `KO`);
+      an unclaimed DuckDNS name is NXDOMAIN in the real DNS (the install line's refusal, `sp_domain_look`); `www.duckdns.org` has
+      no AAAA record (the updater and lego reach it over IPv4). Tests: backend `tests/server_layout.sh` (a third layout,
+      `myserver.duckdns.org`: both certificates by DNS-01 at DuckDNS with the token's file, the orders and timers on, only with the
+      file, the bare name's after the wildcard's, `acme-secrets` off; a bought domain still orders nothing; nginx listens on IPv6
+      and the fire wall lets 80 and 443 in — the stories' *"the web server listens on IPv4 only"* was no longer true — *all ok*),
+      `tools/test_duckdns_look.sh` (the look: ok + done → passes with the issuer; refused, failed order, no token's file, an older
+      image, still at it, a self-signed certificate: each fails and says why, with the journal line; the token over SSH on its
+      input, lower-cased, never in a command line; a wrong token refused before SSH — *all good*), backend `tests/duckdns_updater.sh`
+      (*all ok*), `tools/test_sp_install.sh`, `tools/test_install_args.py`. **Not verified:** a real DuckDNS name and token (no
+      account here) — the first real install on this route shows whether Let's Encrypt issues through DuckDNS; a VirtualBox stick
+      install (another chat's KVM test held the machine all night).

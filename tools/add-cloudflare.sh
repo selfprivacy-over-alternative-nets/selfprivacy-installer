@@ -513,6 +513,105 @@ wait_reachable(){ local host="$1" path="${2:-/}" t0=$SECONDS ceil=$(( SECONDS + 
 prove_public(){ [ "$INTERACTIVE" = 1 ] && return 0   # $2 (optional) = what to check when it isn't reachable
   wait_reachable "$1" /api/version || fail_later "https://$1/api/version not reachable from the internet${2:+ — $2}"; }
 
+# ── Direct IPv6 + DuckDNS: the server keeps its name AND its certificate by itself (req 193, req 242) ──────────────────────────
+# A server installed from the USB stick holds the DuckDNS token on its disk (/etc/selfprivacy/duckdns.env, root only): its own
+# updater (selfprivacy-duckdns, backend nixos/sp-duckdns.nix) keeps <name>.duckdns.org's AAAA record pointed at it every 5 minutes,
+# and its certificate orders (acme-order-renew-<name>.duckdns.org, and the bare name's after it) prove the name at DuckDNS by
+# DNS-01 with the same token — Let's Encrypt's certificate, renewed by the server. This step only READS what each did, over SSH:
+# no token leaves this computer when the stick carried it (SP_DUCKDNS_ON_STICK=1). After another install the token goes into that
+# same file over SSH, on its input — never on a command line —, and the server does the rest (duckdns_token_to_server).
+duckdns_hint(){ printf 'ssh -i %s -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@%s %s' "$KEY" "$IP" "$1"; }   # (a changed host key: req 236)
+duckdns_token_to_server(){   # the token — DUCKDNS_TOKEN, asked hidden by selfprivacy (or read from your KeePass database), else here — into the
+  # server's root-only file on SSH's input; the result file of an earlier token is removed, the updater and the certificate order start
+  if [ -z "$DUCKDNS_TOKEN" ] && [ "$INTERACTIVE" = 1 ]; then
+    while :; do DUCKDNS_TOKEN=$(ask_secret "DuckDNS token (duckdns.org ▸ log in ▸ the token at the top of the page; hidden): ")
+      [ -n "$DUCKDNS_TOKEN" ] && break; msg "${Y}  this can't be empty — paste the token (Ctrl-C aborts)${X}"; done
+  fi
+  if ! [[ "$DUCKDNS_TOKEN" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+    msg "${R}no DuckDNS token (36 characters, 8-4-4-4-12 hex digits): selfprivacy asks it hidden, or reads it from your KeePass database${X}"
+    fail_later "no DuckDNS token for $DOMAIN"; return 1
+  fi
+  if printf 'DUCKDNS_TOKEN=%s\n' "${DUCKDNS_TOKEN,,}" | box "umask 077; mkdir -p /etc/selfprivacy; cat > /etc/selfprivacy/duckdns.env.new
+      if cmp -s /etc/selfprivacy/duckdns.env.new /etc/selfprivacy/duckdns.env; then rm -f /etc/selfprivacy/duckdns.env.new; echo same
+      else mv /etc/selfprivacy/duckdns.env.new /etc/selfprivacy/duckdns.env; rm -f /var/lib/selfprivacy/duckdns; echo new; fi
+      systemctl restart selfprivacy-duckdns.service; systemctl start --no-block 'acme-order-renew-$DOMAIN.service' 2>/dev/null; true" | grep -q same; then
+    detail "${G}✓ the server already holds this DuckDNS token; its updater was started again with it.${X}"
+  else msg "the DuckDNS token is on the server now (/etc/selfprivacy/duckdns.env, root only): its updater and its certificate order start with it."; fi
+}
+duckdns_look(){   # what the server's updater wrote, then what its certificate order did — nothing is sent
+  local dr="" dst dwhy cs="" load="" st="" res="" cond="" condat="" ran="" issuer
+  for _ in $(seq 1 "${SP_DUCKDNS_WAIT:-80}"); do   # (5 s each: 6 minutes 40 — more than one round of the updater's 5)
+    dr=$(box "cat /var/lib/selfprivacy/duckdns 2>/dev/null" 2>/dev/null)
+    case "$(sed -n 's/^state=//p' <<< "$dr" | head -1)" in ok|refused|failed) break ;; esac   # no-ipv6 / unreachable: it tries again
+    sleep 5
+  done
+  dst=$(sed -n 's/^state=//p' <<< "$dr" | head -1); dwhy=$(sed -n 's/^why=//p' <<< "$dr" | head -1)
+  case "$dst" in
+    ok) msg "${G}✓ AAAA ${B}$DOMAIN${G} → $(sed -n 's/^ipv6=//p' <<< "$dr" | head -1) — kept so by the server itself, every 5 minutes (with the token on its disk).${X}" ;;
+    *)  msg "${R}the server's DuckDNS updater: ${dst:-no word from it}${dwhy:+ — $dwhy}${X}"
+        msg "  ${GR}($(duckdns_hint "journalctl -u selfprivacy-duckdns"))${X}"
+        fail_later "the server does not keep $DOMAIN's AAAA record up to date"; return 1 ;;
+  esac
+  # the certificate (req 242): the order's unit — done, failed, never run (no token's file), not there, or still at it
+  for _ in $(seq 1 "${SP_CERT_WAIT:-60}"); do   # (5 s each: 5 minutes — DNS-01 at DuckDNS and Let's Encrypt take one or two)
+    cs=$(box "systemctl show -p LoadState -p ActiveState -p SubState -p Result -p ConditionResult -p ConditionTimestampMonotonic -p ExecMainExitTimestampMonotonic 'acme-order-renew-$DOMAIN.service' 2>/dev/null" 2>/dev/null)
+    load=$(sed -n 's/^LoadState=//p' <<< "$cs"); st=$(sed -n 's/^ActiveState=//p' <<< "$cs"); res=$(sed -n 's/^Result=//p' <<< "$cs")
+    cond=$(sed -n 's/^ConditionResult=//p' <<< "$cs"); condat=$(sed -n 's/^ConditionTimestampMonotonic=//p' <<< "$cs"); ran=$(sed -n 's/^ExecMainExitTimestampMonotonic=//p' <<< "$cs")
+    [ "$load" = loaded ] || break
+    [ "$cond" = no ] && [ "${condat:-0}" != 0 ] && break           # looked at its condition and did not run: no token's file
+    { [ "$res" != success ] || [ "$st" = failed ]; } && break        # failed (it tries again in 15 minutes: no use waiting)
+    [ "$st" = inactive ] && [ "${ran:-0}" != 0 ] && break           # done
+    sleep 5
+  done
+  if [ "$load" != loaded ]; then
+    msg "${R}this server's system orders no certificate at DuckDNS (an image from before req 242): its certificate is self-signed — a browser and the app refuse it${X}"
+    fail_later "no certificate from Let's Encrypt for $DOMAIN"; return 1
+  elif [ "$cond" = no ] && [ "${condat:-0}" != 0 ]; then
+    msg "${R}the certificate order did not run: the server has no DuckDNS token's file (/etc/selfprivacy/duckdns.env)${X}"
+    fail_later "no certificate from Let's Encrypt for $DOMAIN"; return 1
+  elif [ "$res" != success ] || [ "$st" = failed ]; then
+    msg "${R}the certificate order at Let's Encrypt failed (DNS-01 at DuckDNS with the token on the server): $res — the server tries again in 15 minutes${X}"
+    msg "  ${GR}($(duckdns_hint "journalctl -u acme-order-renew-$DOMAIN"))${X}"
+    fail_later "no certificate from Let's Encrypt for $DOMAIN"; return 1
+  elif [ "$st" != inactive ] || [ "${ran:-0}" = 0 ]; then
+    msg "${Y}the certificate order is still at it after $(( ${SP_CERT_WAIT:-60} * 5 / 60 )) minutes — it goes on by itself; this step does not wait longer${X}"
+    msg "  ${GR}($(duckdns_hint "journalctl -u acme-order-renew-$DOMAIN"))${X}"
+    fail_later "the certificate for $DOMAIN was not there in time"; return 1
+  fi
+  issuer=$(box "python3 -c \"import ssl;c=ssl._ssl._test_decode_cert('/var/lib/acme/$DOMAIN/cert.pem');i=dict(x[0] for x in c['issuer']);print(i.get('organizationName') or i.get('commonName') or '?');print(c.get('notAfter',''))\" 2>/dev/null" 2>/dev/null)
+  case "$issuer" in
+    "Let's Encrypt"*) msg "${G}✓ certificate for *.$DOMAIN from Let's Encrypt (DNS-01 at DuckDNS, with the token on the server; until $(sed -n 2p <<< "$issuer")), renewed by the server itself.${X}" ;;
+    *) msg "${R}the order says done, but the certificate nginx serves is not Let's Encrypt's: ${issuer:-unreadable}${X}"
+       msg "  ${GR}($(duckdns_hint "journalctl -u acme-order-renew-$DOMAIN"))${X}"
+       fail_later "no certificate from Let's Encrypt for $DOMAIN"; return 1 ;;
+  esac
+}
+duckdns_updater_old(){   # a server from an image before req 193: no updater of its own — one in /run (gone after a restart, as before),
+  # reading the token from a root-only file for curl's input (not on its command line any more)
+  if [ -z "$DUCKDNS_TOKEN" ] && [ "$INTERACTIVE" = 1 ]; then
+    DUCKDNS_TOKEN=$(ask_secret "DuckDNS token (auto-update the AAAA; blank = I'll set it manually; hidden): ")
+  fi
+  if [ -n "$DUCKDNS_TOKEN" ]; then
+    local sub="${DOMAIN%.duckdns.org}"; sub="${sub##*.}"
+    printf 'DUCKDNS_TOKEN=%s\n' "$DUCKDNS_TOKEN" | box 'umask 077; mkdir -p /etc/selfprivacy; cat > /etc/selfprivacy/duckdns.env'
+    putfile /root/duckdns-aaaa.sh <<EOS
+#!/bin/sh
+# keep the DuckDNS AAAA pointed at the box's lasting global IPv6 (prefix change); the token from /etc/selfprivacy/duckdns.env on curl's input
+while true; do
+  V=\$(ip -6 addr show scope global | awk '\$1 == "inet6" && !/temporary|deprecated/ {print \$2}' | cut -d/ -f1 | grep -E '^[23]' | head -1)
+  T=\$(sed -n 's/^DUCKDNS_TOKEN=//p' /etc/selfprivacy/duckdns.env)
+  [ -n "\$V" ] && printf 'url = "https://www.duckdns.org/update?domains=${sub}&token=%s&ipv6=%s"\\n' "\$T" "\$V" | curl -fsS --config - >/dev/null 2>&1
+  sleep 300
+done
+EOS
+    box "chmod +x /root/duckdns-aaaa.sh"
+    install_service duckdns-aaaa-sp "/bin/sh /root/duckdns-aaaa.sh"
+    msg "${G}✓ AAAA ${B}$DOMAIN${G} → $V6 (auto-updated every 5 min via DuckDNS).${X} ${Y}This server's image is from before req 193: the updater is gone after a restart, and its certificate is self-signed.${X}"
+  else
+    msg "Set an ${B}AAAA${X} record ${B}$DOMAIN → $V6${X} at your DNS host (DuckDNS: the token in the environment, DUCKDNS_TOKEN — selfprivacy asks it hidden — puts an updater on the server)."
+  fi
+}
+
 say_quiet "3/4  configuring: $METHOD"
 case "$METHOD" in
   cloudflare)
@@ -839,56 +938,36 @@ case "$METHOD" in
     msg "${GR}NOTE: Funnel gives a machine ONE name: the app connects at selfprivacy.<tailnet>.ts.net (HTTPS_APEX, below); on a stick install each web address is a machine of its own in your tailnet (req 234). Mail, and a Jitsi call's sound and picture, do not go through Funnel.${X}" ;;
   ipv6)
     # DECENTRALISED: reach B directly over its public IPv6 — no relay, no NAT, no port-forward. The box's own
-    # firewall already allows :443 (NixOS opens it for v4+v6), but a home router's IPv6 firewall blocks
-    # INBOUND by default: the user opens it for B (TCP 443, + 80 for an HTTP-01 cert). So: a server AT HOME
-    # only — on someone else's network (café, office) you can't open their router and the address changes.
-    # We publish/track the AAAA record.
+    # firewall already allows :443 (NixOS opens it for v4+v6, nginx listens on both), but a home router's IPv6 firewall blocks
+    # INBOUND by default: the user opens it for B (TCP 443). So: a server AT HOME only — on someone else's network (café, office)
+    # you can't open their router and the address changes. With a DuckDNS name the AAAA record and the certificate are the
+    # server's own (req 193, req 242: duckdns_look above); a bought domain's are still set by hand.
     DOMAIN=$(need "$DOMAIN" --domain "domain to point at the box (e.g. grandma-1.duckdns.org): ") || exit 2
-    V6=$(box_global_ipv6 "$IP" "$KEY")   # autodetect on the box's CURRENT (final) network
+    V6=$(box_global_ipv6 "$IP" "$KEY")   # the box's lasting address on its CURRENT (final) network — no temporary one (net_lib.sh)
     [ -n "$V6" ] || { msg "${R}no routable public IPv6 on the box's current network (IPv4-only / CGNAT). Use --method cloudflare instead.${X}"; exit 1; }
     msg "${G}box has a public IPv6:${X} ${B}$V6${X} — no NAT; :443 already open in the box's own (NixOS) firewall."
     msg "${Y}Your ROUTER's IPv6 firewall still blocks visitors${X} (most home routers block incoming IPv6 by default)."
     msg "  On your router (admin page ▸ firewall / IPv6 / 'permit access'), allow incoming ${B}TCP 443${X} to ${B}$V6${X}"
-    msg "  (+ ${B}TCP 80${X} if the certificate comes via Let's Encrypt HTTP-01; not needed for DNS-01)."
-    msg "${GR}  Server at home only: on someone else's network (café, office) you can't open their router, and the address changes per network.${X}"
-    if [ "${SP_DUCKDNS_ON_STICK:-}" = 1 ]; then   # req 193: the stick carried the token — the server's own updater (selfprivacy-duckdns,
-      # backend sp-duckdns.nix) keeps the AAAA record, from its first start on; this step only looks (no token over SSH)
-      _dr=""; for _ in $(seq 1 "${SP_DUCKDNS_WAIT:-80}"); do   # (5 s each: 6 minutes 40 — more than one round of the updater's 5)
-        _dr=$(box "cat /var/lib/selfprivacy/duckdns 2>/dev/null" 2>/dev/null)
-        case "$(sed -n 's/^state=//p' <<< "$_dr" | head -1)" in ok|refused|failed) break ;; esac   # no-ipv6 / unreachable: it tries again
-        sleep 5
-      done
-      _dst=$(sed -n 's/^state=//p' <<< "$_dr" | head -1); _dwhy=$(sed -n 's/^why=//p' <<< "$_dr" | head -1)
-      case "$_dst" in
-        ok) msg "${G}✓ AAAA ${B}$DOMAIN${G} → $(sed -n 's/^ipv6=//p' <<< "$_dr" | head -1) — kept so by the server itself, every 5 minutes (with the stick's token).${X}" ;;
-        *)  msg "${R}the server's DuckDNS updater: ${_dst:-no word from it}${_dwhy:+ — $_dwhy}${X}"
-            msg "  ${GR}(ssh -i $KEY root@$IP journalctl -u selfprivacy-duckdns)${X}"
-            fail_later "the server does not keep $DOMAIN's AAAA record up to date" ;;
-      esac
+    case "$DOMAIN" in
+      *.duckdns.org)
+        msg "  ${GR}(no port 80 to open: the certificate comes by DNS-01 — the server proves its name at DuckDNS with its token)${X}"
+        msg "${GR}  Server at home only: on someone else's network (café, office) you can't open their router, and the address changes per network.${X}"
+        if [ "${SP_DUCKDNS_ON_STICK:-}" = 1 ]; then duckdns_look     # req 193: the stick carried the token — this step only looks
+        elif box "systemctl cat selfprivacy-duckdns.service >/dev/null 2>&1"; then duckdns_token_to_server && duckdns_look   # req 242: over SSH into the same file
+        else duckdns_updater_old; fi ;;   # a server from an image before req 193
+      *)
+        msg "  (+ ${B}TCP 80${X} if the certificate comes via Let's Encrypt HTTP-01; not needed for DNS-01)."
+        msg "${GR}  Server at home only: on someone else's network (café, office) you can't open their router, and the address changes per network.${X}"
+        msg "Set an ${B}AAAA${X} record ${B}$DOMAIN → $V6${X} at your DNS host."
+        msg "${Y}The certificate: a bought domain's comes from Let's Encrypt only with its DNS provider's token on the server (upstream's way; not on the stick yet) — until then the server's certificate is self-signed and the look below fails.${X}" ;;
+    esac
+    msg "${GR}Visitors need IPv6 too.${X}"
+    if ip -6 route show default 2>/dev/null | grep -q .; then
+      prove_public "api.$DOMAIN" "is the router's IPv6 firewall open for $V6 on TCP 443?"
     else
-    if printf '%s' "$DOMAIN" | grep -q '\.duckdns\.org$' && [ -z "$DUCKDNS_TOKEN" ] && [ "$INTERACTIVE" = 1 ]; then
-      DUCKDNS_TOKEN=$(ask "DuckDNS token (auto-update the AAAA; blank = I'll set it manually): ")
+      msg "${Y}this computer has no IPv6 route: https://api.$DOMAIN cannot be looked at from here (a friend with IPv6 can) — run this step from a computer with IPv6, or with a VPN that gives one (--vpn v6)${X}"
+      fail_later "https://api.$DOMAIN not looked at: this computer has no IPv6"
     fi
-    if printf '%s' "$DOMAIN" | grep -q '\.duckdns\.org$' && [ -n "$DUCKDNS_TOKEN" ]; then
-      sub="${DOMAIN%.duckdns.org}"; sub="${sub##*.}"
-      putfile /root/duckdns-aaaa.sh <<EOF
-#!/bin/sh
-# keep the DuckDNS AAAA pointed at the box's current global IPv6 (survives reboot / prefix change)
-while true; do
-  V=\$(ip -6 addr show scope global | awk '{print \$2}' | cut -d/ -f1 | grep -E '^[23]' | head -1)
-  [ -n "\$V" ] && curl -fsS "https://www.duckdns.org/update?domains=${sub}&token=${DUCKDNS_TOKEN}&ipv6=\$V" >/dev/null 2>&1
-  sleep 300
-done
-EOF
-      box "chmod +x /root/duckdns-aaaa.sh"
-      install_service duckdns-aaaa-sp "/bin/sh /root/duckdns-aaaa.sh"
-      msg "${G}✓ AAAA ${B}$DOMAIN${G} → $V6 (auto-updated every 5 min via DuckDNS).${X}"
-    else
-      msg "Set an ${B}AAAA${X} record ${B}$DOMAIN → $V6${X} at your DNS host (DuckDNS: the token in the environment, DUCKDNS_TOKEN — selfprivacy asks it hidden — puts an updater on the server)."
-    fi
-    fi
-    msg "${GR}Cert: the box runs Let's Encrypt for $DOMAIN itself (HTTP-01 over :80 opened in the router as above, or DNS-01). Visitors need IPv6 too.${X}"
-    prove_public "api.$DOMAIN" "is the router's IPv6 firewall open for $V6 on TCP 443?"
     print_app_cmd "api.$DOMAIN" ;;
   router)
     PUB=$(box "curl -s --max-time 10 https://api.ipify.org"); LAN=$(box 'hostname -I' | awk '{print $1}')

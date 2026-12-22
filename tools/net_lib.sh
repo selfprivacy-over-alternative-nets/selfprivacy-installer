@@ -6,10 +6,11 @@
 # the internet. IMPORTANT: this reflects the network the box is CURRENTLY on, so only run it after the
 # box has rebooted onto its FINAL network (a different wifi/router gives a different answer).
 #   box_global_ipv6 <box-ip> <ssh-key>
-box_global_ipv6(){
+box_global_ipv6(){   # the server's public IPv6 address: its lasting one — not a temporary (privacy) address, which changes every day and
+  # which the updater (backend nixos/sp-duckdns.sh) leaves out too: the router's fire wall is opened for the address printed here (req 242)
   local ip="$1" key="${2/#\~/$HOME}"
   ssh -i "$key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o BatchMode=yes "root@$ip" "
-    v=\$(ip -6 addr show scope global 2>/dev/null | awk '{print \$2}' | cut -d/ -f1 | grep -E '^[23]' | head -1)
+    v=\$(ip -6 addr show scope global 2>/dev/null | awk '\$1 == \"inet6\" && !/temporary|deprecated/ {print \$2}' | cut -d/ -f1 | grep -E '^[23]' | head -1)
     [ -n \"\$v\" ] && curl -6 -s --max-time 6 https://api64.ipify.org >/dev/null 2>&1 && printf '%s' \"\$v\"
   " 2>/dev/null
 }
