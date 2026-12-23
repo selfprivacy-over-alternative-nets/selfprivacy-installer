@@ -2801,8 +2801,14 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       running said once) and `checks.tor-way` (a VM without internet: the control socket and cookie, no TCP port; the ladder said
       at the first look; obfs4 after the patience with lyrebird running inside Tor's sandbox and Tor talking to it; Tor restarted
       and obfs4 set again; Snowflake's client running, meek, the direct way again with the transports gone; the onion address the
-      same throughout), plus `checks.tor` and `fmt-check` as before. Not tried: whether any of the three ways gets through the
-      user's home network (the only place that can show it) — the installed server is to be upgraded to this and watched.
+      same throughout), plus `checks.tor` and `fmt-check` as before.
+    - Tried on the installed home server, 2026-12-23: upgraded through the API (the app's Upgrade, from a private script that then
+      read the ladder's lines through the API's log query, the laptop being off the server's network). After four days stuck at
+      5%, the ladder's lines: at 46 min *"Tor is not in after 46 min by the direct way (stuck at 5%: Connecting to a relay): this
+      network keeps it out. Trying: obfs4 bridges (7 lines, fetched today)"*, nine minutes later *"Tor is in the Tor network by
+      obfs4 bridges, after 9 min — this server keeps that way."* So that network blocks Tor's relays but not its built-in obfs4
+      bridges, and the bridge list is fetched fine from there. Not tried: the onion reached from outside after that (its address
+      is in KeePass and the app only).
 
 ## The DuckDNS route's own certificate (2026-12-23)
 
