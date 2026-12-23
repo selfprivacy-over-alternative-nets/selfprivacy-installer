@@ -2733,6 +2733,12 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       (*No more HSDir* each time, each sweep 3.5 s), then its Tor started for real — the wait as it is found the address 12 s later; a
       version that sent NEWNYM between the tries, 15 s later. What Test A saw was true: the desktop's Tor never published its address
       (stuck at 5 %, its own log). Left as it is; a false *did not answer through Tor* needs another cause.
+      **Later that day — req 241 on the real home server** (in by obfs4 bridges after 46 min by the direct way + 9 min): a server the
+      network keeps out publishes its onion only once its ladder got it in, an hour or more after the install, so step 10.b's *did not
+      answer* right after such an install is expected. Step 10.b now says so when the server has the ladder (its
+      `selfprivacy-tor-way.timer`): the ladder's own status line read from the server, and the command that looks again —
+      `./selfprivacy run reach.onion --on <SETUP> --ip <BOX_LAN_IP> --key <SSH_KEY>`. The step's answer stays a failure (exit 1): the
+      install's record says the truth of that moment. Test: `tools/test_onion_reach.sh` section 4 (with and without the ladder).
 
 240. **An install line saves what it makes and what you type in its KeePass database as soon as it is there — not only at the end of
      a run that passed.**

@@ -180,6 +180,12 @@ o=$(lib); check "…its Tor down: the unit it had then, to look at (selfprivacy-
 echo "== 4. through Tor: an onion that never answers, a token not taken"
 server new; here running works never
 o=$(WAIT=6 lib); check "the onion never answers: exit 1 after the wait, says where to look; the address still named for selfprivacy" "$(has "$o" "rc=1" && has "$o" "did not answer through Tor within" && has "$o" "the server's Tor: ssh -i $T/key -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@192.0.2.10 journalctl -u tor -n 30" && has "$o" "[dash-app] onion=$ONION"; echo $?)" "$o"
+check "…a server without req 241's ladder: no word of it" "$(! has "$o" "finds its own way" && ! has "$o" "selfprivacy-tor-way"; echo $?)" "$o"
+server new; touch "$SRV/fs/etc/systemd/system/selfprivacy-tor-way.timer"
+printf '#!/usr/bin/env bash\necho "Tor is not in after 12 min by the direct way (stuck at 5%%: Connecting to a relay): this network keeps it out. Next: obfs4 bridges"\n' > "$SRV/bin/selfprivacy-tor-way"; chmod +x "$SRV/bin/selfprivacy-tor-way"
+here running works never
+o=$(WAIT=6 lib); check "req 241: a server with the ladder — still exit 1, but says the onion comes only once the server is in (the ladder's own status line read from it), and the reach.onion command that looks again" "$(has "$o" "rc=1" && has "$o" "finds its own way into the Tor network" && has "$o" "where it is: Tor is not in after 12 min by the direct way" && has "$o" "./selfprivacy run reach.onion --on <SETUP> --ip 192.0.2.10 --key $T/key" && has "$o" "-o StrictHostKeyChecking=no root@192.0.2.10 selfprivacy-tor-way status"; echo $?)" "$o"
+rm -f "$SRV/bin/selfprivacy-tor-way"
 server new; here running works 0 refused
 o=$(lib); check "the token is not taken over Tor: exit 1" "$(has "$o" "rc=1" && has "$o" "token accepted over Tor" && has "$o" "FAIL"; echo $?)" "$o"
 

@@ -26,6 +26,8 @@
 #                           SP_TOR_NOTMINE=1: the Tor on the port is not selfprivacy's
 #   sp_onion_wait <addr> <seconds>   until the onion answers /api/version through it (a new address is published in the Tor network
 #                           within a few minutes); 1 = it did not in that time
+#                           (a server with req 241's ladder may be climbing it for an hour or more first — then sp_onion_way says so, with
+#                           `selfprivacy-tor-way status` from the server and the reach.onion command that looks again)
 #   sp_onion_short <addr>   the address as a run's log shows it: its first 8 and last 6 letters, as selfprivacy's published records do
 #   sp_tor_setting          what the server's userdata.json says: on | off (req 214); on for a server from before req 214 (no key)
 #
@@ -234,6 +236,14 @@ sp_onion_way(){
     echo "   ${sb}Verify the server runs Tor:"
     if [ "$rc" != 0 ]; then
       echo "      the onion did not answer through Tor within $(( ${SP_ONION_WAIT:-600} / 60 )) min — the server's Tor: $(ssh_hint "$k" "$IP") journalctl -u tor -n 30"
+      # req 241 (2026-12-23): a server this network keeps out of the Tor network finds its own way in by itself — the direct way for
+      # 46 min, then obfs4, Snowflake and meek bridges in turn — and its onion is published only once it is in; so right after an
+      # install on such a network this answer is expected, not the end: the ladder's own words, and the command that looks again
+      if box "test -e /etc/systemd/system/selfprivacy-tor-way.timer" 2>/dev/null; then
+        echo "      this server finds its own way into the Tor network when a network keeps it out (the direct way for 46 min, then obfs4, Snowflake and meek bridges in turn): its onion is up only once it is in — expected right after an install on such a network, not the end"
+        box "selfprivacy-tor-way status" 2>/dev/null | head -3 | sed 's/^/      where it is: /' || true
+        echo "      look again once it is in: ./selfprivacy run reach.onion --on ${SETUP:-<SETUP>} --ip $IP --key ${KEY:-<SSH_KEY>}   (its way, any time: $(ssh_hint "$k" "$IP") selfprivacy-tor-way status)"
+      fi
       rc=1
     else
       tok=$(box 'jq -r .api.token /etc/selfprivacy/secrets.json' 2>/dev/null)
