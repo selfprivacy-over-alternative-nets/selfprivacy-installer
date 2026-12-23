@@ -2780,6 +2780,8 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       same throughout), plus `checks.tor` and `fmt-check` as before. Not tried: whether any of the three ways gets through the
       user's home network (the only place that can show it) — the installed server is to be upgraded to this and watched.
 
+## The DuckDNS route's own certificate (2026-12-23)
+
 242. **On the Direct IPv6 + DuckDNS route the server gets its certificate from Let's Encrypt by itself — DNS-01 at DuckDNS with the
      token already on its disk — and the step reads what it did; the address the router is opened for is the lasting one.**
     - Asked 2026-12-23 (*"ensure and verify that the duckdns setup works correctly"*, with the decisions left to Claude). Found: on this
