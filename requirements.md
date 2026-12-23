@@ -1423,9 +1423,14 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
      `mint` (list, read, write; delete and other buckets refused by Backblaze), `count`, `prune`, `drop`; and restic 0.20 through
      rclone 1.76 exactly as the API runs them, with the server's limited key: init, two backups, a restore, `forget --prune` (restic's
      deletes become hidden files — the key may not delete, and need not), `check`, a wrong encryption key refused. The VM test
-     (`test_backup_vm.sh`, stand-in) passed with the fixes. **Still not run:** the step against the user's real server — that
-     evening the laptop was on another network than the server (no SSH), and the server's KeePass database is the user's to open;
-     the line to run is the catalog's, with `--env DOMAIN=<the --domain of its install>` (not the ts.net one).
+     (`test_backup_vm.sh`, stand-in) passed with the fixes. **Then run against the user's real server** (01:40, over the tailnet —
+     the laptop was on another network; `--ip <the server's tailnet address>`, `--env DOMAIN=<the --domain of its install>`, not the
+     ts.net one): the master key asked once and saved in KeePass, the bucket made, the server's key made, the repository made, the
+     encryption key saved as "SelfPrivacy backups <bucket>", daily backups on, the first snapshot counted at Backblaze — **pass**.
+     The req 212 gate stopped the first attempt (the server had rebuilt itself since its install, req 215) AFTER the key had been
+     asked and the bucket made; `--allow-dirty` ran it. Then a restore through the API, as the app does it: a marker file in
+     `/var/dkim`, a backup, the file deleted, `restoreBackup` of that snapshot — the file back, the API and nginx still up.
+     Open: the gate should look before the Backblaze questions; the app's restore screen was read, not clicked.
 
 206. **The Cloudflare route with ONE thing from you at Cloudflare — an API token: the install line makes the tunnel, its routes and the five names itself.**
    - **Asked 2026-12-10**, step 5 of the user's answers (`selfprivacy-private/feedback/answers1.md`): "Let the install line do the
