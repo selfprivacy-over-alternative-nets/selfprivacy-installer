@@ -2717,6 +2717,17 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       selfprivacy's: not restarted, said), `tools/test_install_args.py` (`{n}`; the line cut to the terminal, the time kept; the log's
       `left`), `tools/test_short_end.py` sections 1 and 3 (*stopped (Ctrl-C)*; *was stopped* and *Done. 0/1 pass, 1 stopped*; a failed
       install still *did not pass*). Not tried yet: a real run with a VPN switched on during the wait, and `tools/test_usb_vm.sh`.
+    - **2026-12-23 — step 10.b's wait, checked against Tor itself (no change)**: Test A (2026-12-22) raised the suspicion that the wait
+      (`sp_onion_wait`, a try every 5 s for 10 min) could not see an address published after its first tries, because Tor asks ONE of an
+      address's ~6 directories per try and the same one again only after 15 minutes (`hs_pick_hsdir`, `REND_HID_SERV_DIR_REQUERY_PERIOD`).
+      Read in Tor 0.4.9's source: a directory's "not found" goes straight on to the next (`dirclient.c` → `hs_client_refetch_hsdesc`), and
+      when none is left — *No more HSDir available to query* — `hs_client_refetch_hsdesc` **forgets them all again at once**
+      (`purge_hid_serv_request`: "so that we can retry later"), as does a connection that succeeds. So every try is a whole sweep of the
+      directories (3 to 5 s), never a 15-minute pause; `SIGNAL NEWNYM` would purge the same memory and nothing more. Tried on the real
+      Tor network: a throw-away onion service on this computer, its address swept by two throw-away Tors before anything was published
+      (*No more HSDir* each time, each sweep 3.5 s), then its Tor started for real — the wait as it is found the address 12 s later; a
+      version that sent NEWNYM between the tries, 15 s later. What Test A saw was true: the desktop's Tor never published its address
+      (stuck at 5 %, its own log). Left as it is; a false *did not answer through Tor* needs another cause.
 
 240. **An install line saves what it makes and what you type in its KeePass database as soon as it is there — not only at the end of
      a run that passed.**
