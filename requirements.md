@@ -2741,6 +2741,45 @@ A requirement is in the repo whose purpose it serves; the code of the engine eve
       before the install runs, the one handed to it; the onion while the install runs; the end), `tools/test_onion_reach.sh` (the
       address in full only in the `[dash-app]` line, now before "Verify this device runs Tor"). Not tried yet: a real install.
 
+## The server's Tor finds its own way in (2026-12-23)
+
+241. **When a network keeps the server's Tor out, the server tries Tor Browser's ways past a block by itself — obfs4 bridges, then
+     Snowflake, then meek — one rung every 46 minutes, keeps the way that got it in, and says each step in its log.**
+    - Asked 2026-12-23, after the server's own log (fetched over the API: `tor.service` "Bootstrapped 5% (conn): Connecting to a relay"
+      and 300 failed tries in four days, 0 visitors) showed the server installed on 2026-12-19 never got into the Tor network at the
+      user's home: *"would it be difficult to make the code verify if tor works and if not escalate the method with which it tries to
+      access tor?"* (https://support.torproject.org/tor-browser/circumvention/unblocking-tor/), and to the proposal (a small service
+      that moves up a ladder after a wait, remembers what worked, writes each step to the server's log): *"It is ok to make an
+      escalation step after 46 minutes. (Sometimes it just takes a bit longer to connect if a user tried tested and retried a few
+      times after eachother)"* — taken as 46 minutes per rung.
+    - **Where**: our nixos-config fork (`selfprivacy-over-alternative-nets/selfprivacy-nixos-config`, branch `flakes`; `FORK.md`):
+      `tor/way.py`, run every minute by the unit `selfprivacy-tor-way` (its timer) while Tor is on (`selfprivacy.tor.enable`).
+      Settings: `selfprivacy.tor.way.patience` (minutes, 46) and `selfprivacy.tor.way.ladder` (`direct obfs4 snowflake meek`).
+    - **The ladder**: Tor is asked over its control socket (`/run/tor/control`, a unix socket for root and the tor group, with Tor's
+      cookie) how far it is (`status/bootstrap-phase`) and whether its network is up (`network-liveness`). In (100 % and up): said
+      once — *Tor is in the Tor network by obfs4 bridges, after 3 min — this server keeps that way* — and the way is kept
+      (`/var/lib/selfprivacy-tor-way/state.json`). Not in for the whole patience: the next way is set with `SETCONF` (`UseBridges`,
+      `ClientTransportPlugin`, the `Bridge` lines) — *Tor is not in after 46 min by the direct way (stuck at 5%: Connecting to a
+      relay): this network keeps it out. Trying: obfs4 bridges (7 lines, the list of 2026-12-23)* — nothing is restarted and the
+      onion addresses stay. After meek, the direct way again (*Trying again: the direct way*). A Tor started again (a reboot, a
+      rebuild) gets the kept way set again at the next look (*Tor started again: set again, as it got in that way before: …*). A
+      way Tor refuses is said once and counts as tried. Lost after being in: said, and the patience runs again.
+    - **The transports**: obfs4 and meek through Tor's lyrebird (nixpkgs' `obfs4`), Snowflake through its client, all running inside
+      Tor's own sandbox (its chroot sees the Nix store). WebTunnel is not on the ladder: Tor Browser has no built-in WebTunnel
+      bridges (they are asked for by hand).
+    - **The bridges**: Tor's built-in ones, as Tor Browser gets them (`POST https://bridges.torproject.org/moat/circumvention/builtin`,
+      fetched when a bridge way is set and kept beside the state), else the copy shipped with the fork (`tor/builtin-bridges.json`,
+      2026-12-23: 7 obfs4, 2 Snowflake, 1 meek).
+    - `selfprivacy-tor-way status` on the server: the ladder, the way, how long since, the ways it got in by, and what Tor says.
+    - Checked: the fork's `checks.tor-way-unit` (`tor/test_way.py` against a stand-in Tor control socket: in the direct way; every
+      rung with the shipped bridges and the direct way again; in by obfs4 then Tor restarted and obfs4 set again; the network lost;
+      a refused way said once and not asked again every minute; a fetched list kept and preferred, a failed fetch said; Tor not
+      running said once) and `checks.tor-way` (a VM without internet: the control socket and cookie, no TCP port; the ladder said
+      at the first look; obfs4 after the patience with lyrebird running inside Tor's sandbox and Tor talking to it; Tor restarted
+      and obfs4 set again; Snowflake's client running, meek, the direct way again with the transports gone; the onion address the
+      same throughout), plus `checks.tor` and `fmt-check` as before. Not tried: whether any of the three ways gets through the
+      user's home network (the only place that can show it) — the installed server is to be upgraded to this and watched.
+
 242. **On the Direct IPv6 + DuckDNS route the server gets its certificate from Let's Encrypt by itself — DNS-01 at DuckDNS with the
      token already on its disk — and the step reads what it did; the address the router is opened for is the lasting one.**
     - Asked 2026-12-23 (*"ensure and verify that the duckdns setup works correctly"*, with the decisions left to Claude). Found: on this
